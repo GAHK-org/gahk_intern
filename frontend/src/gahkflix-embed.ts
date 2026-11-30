@@ -1,22 +1,17 @@
 // A GAHKFlix film in a post on opslagstavlen (templates/opslagstavle/_gahkflix_widget.html): with a
 // mouse over it, its picture follows the cursor. This only says where the cursor is: --flix-pan-x and
 // --flix-pan-y on the picture, from -0.5 to 0.5 either side of the middle. gahkflix.css does the rest
-// and decides where it applies at all (a fine pointer, no reduced motion): it animates those numbers
+// and decides where it applies at all (a mouse, not a touch screen): it animates those numbers
 // itself, so the picture glides after the cursor, and back to the middle when the mouse leaves. One
 // listener on the document, so widgets the live board or the composer's preview add later follow the
 // cursor too, with no setup of their own.
 
-const fine = window.matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+const fine = window.matchMedia("(hover: hover) and (pointer: fine)");
 
 let widget: HTMLElement | null = null;
 let picture: HTMLElement | null = null;
 let pending: { x: number; y: number } | null = null;
 let frame = 0;
-
-// An upcoming premiere the reader may not open does not lean in (gahkflix.css), so nor does it pan.
-function follows(candidate: HTMLElement): boolean {
-  return !candidate.classList.contains("is-premiere") || candidate.querySelector("a.flix-embed-title") !== null;
-}
 
 function release(): void {
   picture?.style.removeProperty("--flix-pan-x");
@@ -43,7 +38,7 @@ document.addEventListener(
     if (over !== widget) {
       release();
       const image = over?.querySelector<HTMLElement>(".flix-embed-img");
-      if (over && image && follows(over)) [widget, picture] = [over, image];
+      if (over && image) [widget, picture] = [over, image];
     }
     if (!widget) return;
     pending = { x: event.clientX, y: event.clientY };
