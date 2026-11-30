@@ -53,8 +53,10 @@ def _nav_intern(request: HttpRequest, roles: frozenset[str], user_pk: int) -> li
         oversigt.append((reverse("directory"), "Alumneliste", "list"))
     if opens(Feature.PHOTO_ALBUM) and photo_album_allowed(roles):
         oversigt.append((reverse("photo_album:index"), "Fotoalbum", "photo"))
+    # "gahkflix" is GAHKFlix's own sprite symbol (its favicon), and base.html also writes this entry's
+    # name as GAHKFlix's red wordmark.
     if opens(Feature.GAHKFLIX) and gahkflix_allowed(roles):
-        oversigt.append((reverse("gahkflix:home"), "GAHKFlix", "film"))
+        oversigt.append((reverse("gahkflix:home"), "GAHKFlix", "gahkflix"))
     vaerelser: list[NavItem] = []
     if opens(Feature.SOEGVAERELSE):
         vaerelser.append((reverse("soegvaerelse:soeg"), "Søg værelse", "house"))
