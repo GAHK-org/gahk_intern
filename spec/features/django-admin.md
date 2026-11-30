@@ -20,13 +20,14 @@ Everything in it can be read; very little can be changed.
 ## What can be deleted
 
 - Den Hurtige messages and replies — the only way to remove an archived one.
-- Begivenheder and their comments — the only way anyone can reach a private event.
+- Begivenheder and their comments — the only way anyone can reach a private event. A comment goes
+  with its replies and reactions.
 - Calendar subscription links — revokes it; the resident's next visit makes a new one.
 - Applications — erasing an applicant before the one-year retention removes them.
 
 ## Everything else is read-only
 
-Opslag, comments and reactions; repairs; GAHKFlix videos, series and requests; albums and pictures;
+Opslag, comments and their replies, and the reactions on both; repairs; GAHKFlix videos, series and requests; albums and pictures;
 notifications and their settings; push devices; the monthly list and roles; schedules; groups. The
 feature's own pages are where these change.
 

@@ -145,3 +145,43 @@ def test_a_room_keeps_its_numbers_once_it_exists(superuser: Resident) -> None:
     assert response.status_code == 302
     room.refresh_from_db()
     assert (room.number, room.legacy_index, room.floor) == (999, 999, "1. sal")
+
+
+@pytest.mark.django_db
+def test_comment_replies_and_their_reactions_open_read_only(superuser: Resident) -> None:
+    """A reply is a comment with a `parent`; it and the reactions on comments are read here, never
+    written. Deleting an event comment (allowed) takes its replies with it."""
+    import datetime
+
+    from django.utils import timezone
+
+    from events.models import Event, EventComment, EventCommentReaction
+    from opslagstavle.models import Notice, NoticeComment, NoticeCommentReaction
+
+    notice = Notice.objects.create(author=superuser, body="Opslag")
+    top = NoticeComment.objects.create(notice=notice, author=superuser, body="Spørgsmål")
+    reply = NoticeComment.objects.create(notice=notice, author=superuser, body="Svar", parent=top)
+    NoticeCommentReaction.objects.create(comment=top, author=superuser, emoji="👍")
+    event = Event.objects.create(
+        organiser=superuser, title="Fest", starts_at=timezone.now() + datetime.timedelta(days=3)
+    )
+    event_top = EventComment.objects.create(event=event, author=superuser, body="Hvornår?")
+    event_reply = EventComment.objects.create(event=event, author=superuser, body="Kl. 18", parent=event_top)
+    EventCommentReaction.objects.create(comment=event_top, author=superuser, emoji="🎉")
+
+    c = Client()
+    c.force_login(superuser)
+    for url in (
+        f"/django-admin/opslagstavle/notice/{notice.pk}/change/",
+        f"/django-admin/opslagstavle/noticecomment/{reply.pk}/change/",
+        f"/django-admin/events/event/{event.pk}/change/",
+        f"/django-admin/events/eventcomment/{event_reply.pk}/change/",
+    ):
+        page = c.get(url)
+        assert page.status_code == 200, url
+        assert 'name="parent"' not in page.content.decode(), url
+        assert 'name="comments-0-parent"' not in page.content.decode(), url
+
+    c.post(f"/django-admin/events/eventcomment/{event_top.pk}/delete/", {"post": "yes"})
+    assert not EventComment.objects.filter(pk__in=[event_top.pk, event_reply.pk]).exists()
+    assert not EventCommentReaction.objects.exists()
