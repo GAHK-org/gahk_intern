@@ -170,13 +170,13 @@ def test_the_feed_shows_the_excerpt_and_the_first_widget_under_it(beboer: Accoun
     ]
 
 
-def test_an_embed_in_a_sentence_is_drawn_after_its_paragraph(beboer: Account) -> None:
-    notice = post(beboer, f"Se {embed(album())} fra i går.")
+def test_an_embed_between_two_lines_is_drawn_between_them(beboer: Account) -> None:
+    notice = post(beboer, f"Se\n{embed(album())}\nfra i går.")
 
     text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
 
     [widget] = album_widgets(text)
-    assert text.index("<p>Se  fra i går.</p>") < text.index(widget)
+    assert text.index("<p>Se</p>") < text.index(widget) < text.index("<p>fra i går.</p>")
 
 
 def test_the_album_widget_counts_pictures_and_videos_all_the_way_down(beboer: Account) -> None:
@@ -410,6 +410,21 @@ def test_an_upcoming_premiere_is_drawn_for_everybody_as_its_premiere_card(
     assert f'href="/gahkflix/v/{film.pk}/afspil"' in out
     assert "Hemmeligt indhold." in out
     assert "flix-state" not in out
+
+
+def test_an_upcoming_premiere_between_two_lines_is_drawn_between_them(
+    beboer: Account, other: Account, videos_open: None
+) -> None:
+    film = make_video(other, title="Revy 2027", premiere_at=timezone.now() + timedelta(days=2))
+    notice = post(other, f"Premiere på fredag!\n{embed(film)}\nKom og se den.")
+
+    text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
+
+    assert (
+        text.index("<p>Premiere på fredag!</p>")
+        < text.index('<div class="flix-embed is-premiere">')
+        < text.index("<p>Kom og se den.</p>")
+    )
 
 
 def test_no_film_widget_for_a_reader_gahkflix_keeps_out(
