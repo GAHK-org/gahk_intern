@@ -9,6 +9,7 @@ import secrets
 import subprocess
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -233,7 +234,8 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
         "premiere_blur": current["premiere_blur"],
         "series": str(current["series"] or ""),
         "season": str(current["season"] or ""),
-        "episode": str(current["episode"] or ""),
+        "episode": "" if current["episode"] is None else str(current["episode"]),  # 0 is a trailer
+        "part": "" if current.get("part") is None else str(current["part"]),
         "cast": json.dumps(current["cast"]),
         "tags": json.dumps(current["tags"]),
     }
@@ -518,7 +520,7 @@ def test_season_and_episode_titles_of_drafts_you_cannot_see(
     make_video(admin, title="Hemmelig", series=series, season=1, episode=2, published=False)
     own = make_video(plain, title="Mit afsnit", published=False)
     numbers = client_for(plain).get(reverse("gahkflix:edit", args=[own.pk])).context["episode_numbers"]
-    assert numbers[str(series.pk)] == [{"season": 1, "episode": 2, "title": "Kladde"}]
+    assert numbers[str(series.pk)] == [{"season": 1, "episode": 2, "part": None, "title": "Kladde"}]
     response = client_for(plain).post(
         reverse("gahkflix:edit", args=[own.pk]), details(own, series=series.pk, season="1", episode="x")
     )
@@ -2174,6 +2176,221 @@ def test_up_next_is_the_next_episode_else_a_film_not_yet_watched(admin: Resident
     assert services.up_next(revy, admin) == revy2
     assert services.up_next(revy2, admin) == revy
     assert services.up_next(second, admin) == revy2
+
+
+# --- Trailers and parts -------------------------------------------------------------------------
+#
+# Episode 0 is a trailer; an episode, a trailer too, can be in parts I–X ("1.II", "0.I").
+
+
+@pytest.mark.parametrize(
+    ("season", "episode", "part", "label"),
+    [
+        (2, 3, None, "S2:A3"),  # unsuffixed, as before
+        (None, 3, None, "Afsnit 3"),
+        (2, None, None, "Sæson 2"),
+        (None, None, None, ""),
+        (1, 0, None, "S1:Trailer"),
+        (None, 0, None, "Trailer"),
+        (1, 0, 1, "S1:Trailer 0.I"),
+        (1, 0, 2, "S1:Trailer 0.II"),
+        (None, 0, 2, "Trailer 0.II"),
+        (1, 1, 1, "S1:A1.I"),
+        (1, 1, 2, "S1:A1.II"),
+        (None, 1, 4, "Afsnit 1.IV"),
+        (3, 12, 9, "S3:A12.IX"),
+        (3, 12, 10, "S3:A12.X"),
+    ],
+)
+def test_episode_labels_with_trailers_and_parts(
+    season: int | None, episode: int | None, part: int | None, label: str
+) -> None:
+    video = Video(title="Revy", season=season, episode=episode, part=part)
+    assert video.episode_label == label
+    assert video.is_trailer == (episode == 0)
+
+
+def test_episode_zero_is_accepted_as_a_trailer(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, title="Teaser", series=series, season=1, episode=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, season=1, episode=0)
+    )
+    assert response.status_code == 302, response.content.decode()
+    video.refresh_from_db()
+    assert (video.episode, video.part, video.episode_label) == (0, None, "S1:Trailer")
+    # A trailer still needs a series, like any episode number.
+    film = make_video(admin, title="Film")
+    refused = client_for(admin).post(reverse("gahkflix:edit", args=[film.pk]), details(film, episode=0))
+    assert refused.status_code == 200 and "Vælg en serie" in refused.content.decode()
+
+
+@pytest.mark.parametrize(("part", "accepted"), [("0", False), ("1", True), ("10", True), ("11", False)])
+def test_a_part_is_one_to_ten(admin: Resident, part: str, accepted: bool) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1, episode=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, part=part)
+    )
+    video.refresh_from_db()
+    if accepted:
+        assert response.status_code == 302
+        assert video.part == int(part)
+    else:
+        assert response.status_code == 200
+        assert video.part is None
+
+
+def test_a_part_needs_an_episode_and_the_database_keeps_it_in_range(admin: Resident) -> None:
+    from django.db import IntegrityError, transaction
+
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, part="2")
+    )
+    assert response.status_code == 200 and "Vælg et afsnit" in response.content.decode()
+    for bad in ({"episode": 1, "part": 11}, {"episode": 1, "part": 0}, {"episode": None, "part": 1}):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Video.objects.filter(pk=video.pk).update(**bad)
+    with pytest.raises(ValidationError):
+        Video(title="Revy", uploaded_by=admin, episode=1, part=11).full_clean()
+
+
+def test_the_edit_page_offers_parts_one_to_ten_in_roman_numerals(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1, episode=1, part=2)
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
+    assert 'name="part"' in page
+    assert '<option value="2" selected>II</option>' in page
+    assert '<option value="10">X</option>' in page
+    other = make_video(admin, title="Trailer", series=series, season=1, episode=0, part=1)
+    response = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert {"season": 1, "episode": 0, "part": 1, "title": "Trailer"} in response.context["episode_numbers"][
+        str(series.pk)
+    ]
+    assert other.pk
+
+
+def test_episode_numbers_are_unique_counting_the_part(admin: Resident) -> None:
+    """Within a season, an episode number is used once without a part, or only in parts."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer en", series=series, season=1, episode=0, part=1)
+    make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    make_video(admin, title="Finale del et", series=series, season=1, episode=2, part=1)
+    video = make_video(admin, title="Ny", series=series)
+    client = client_for(admin)
+    url = reverse("gahkflix:edit", args=[video.pk])
+
+    def refused(**numbers: Any) -> str:  # noqa: ANN401
+        response = client.post(url, details(video, series=series.pk, season=1, **numbers))
+        assert response.status_code == 200, numbers
+        return response.content.decode()
+
+    assert "Sæson 1, afsnit 0.I findes allerede" in refused(episode=0, part=1)
+    assert "findes allerede" in refused(episode=0)  # a trailer without a part beside 0.I
+    assert "findes allerede" in refused(episode=1, part=1)  # 1.I beside an unsuffixed 1
+    assert "findes allerede" in refused(episode=2)  # an unsuffixed 2 beside 2.I
+    assert "findes allerede" in refused(episode=2, part=1)
+
+    assert client.post(url, details(video, series=series.pk, season=1, episode=0, part=2)).status_code == 302
+    video.refresh_from_db()
+    assert video.episode_label == "S1:Trailer 0.II"
+    # The same numbers in another season are free.
+    assert client.post(url, details(video, series=series.pk, season=2, episode=1, part=1)).status_code == 302
+
+
+def test_trailers_and_parts_are_in_numeric_order_and_autoplay_follows_it(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    two = make_video(admin, title="2", series=series, season=1, episode=2)
+    one_b = make_video(admin, title="1.II", series=series, season=1, episode=1, part=2)
+    trailer_b = make_video(admin, title="0.II", series=series, season=1, episode=0, part=2)
+    ten = make_video(admin, title="10", series=series, season=1, episode=10)
+    one_a = make_video(admin, title="1.I", series=series, season=1, episode=1, part=1)
+    trailer_a = make_video(admin, title="0.I", series=series, season=1, episode=0, part=1)
+    s2_trailer = make_video(admin, title="S2 trailer", series=series, season=2, episode=0)
+    s2_one = make_video(admin, title="S2 1", series=series, season=2, episode=1)
+    assert [(season, [v.title for v in videos]) for season, videos in services.episodes(series)] == [
+        (1, ["0.I", "0.II", "1.I", "1.II", "2", "10"]),
+        (2, ["S2 trailer", "S2 1"]),
+    ]
+    chain = [trailer_a, trailer_b, one_a, one_b, two, ten, s2_trailer, s2_one]
+    for video, following in pairwise(chain):
+        assert services.next_episode(video) == following
+        assert services.up_next(video, admin) == following
+    config = client_for(admin).get(reverse("gahkflix:play", args=[one_a.pk]))
+    assert config.status_code == 200
+
+
+def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    trailer = make_video(admin, title="Første trailer", series=series, season=1, episode=0, part=1)
+    make_video(admin, title="Anden trailer", series=series, season=1, episode=0, part=2)
+    part = make_video(admin, title="Pilot, del to", series=series, season=1, episode=1, part=2)
+    make_video(admin, title="Afsnit to", series=series, season=1, episode=2)
+    client = client_for(admin)
+    page = client.get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert re.search(r'class="flix-episode-no[^"]*">0\.I<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">0\.II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">1\.II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">2<', page)
+    assert ">Trailer<" in page
+    assert "S1:Trailer 0.I" in client.get(reverse("gahkflix:detail", args=[trailer.pk])).content.decode()
+    assert "S1:A1.II" in client.get(reverse("gahkflix:detail", args=[part.pk])).content.decode()
+
+
+def test_a_late_change_of_part_is_proposed_and_applied_with_it(
+    admin: Resident, admin2: Resident, member: Resident
+) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(member, title="Pilot", series=series, season=1, episode=1, days_old=40)
+    response = client_for(member).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, episode=0, part=2)
+    )
+    assert response.status_code == 302
+    video.refresh_from_db()
+    assert (video.episode, video.part) == (1, None)
+    change = ChangeRequest.objects.get()
+    assert change.changes == {"episode": 0, "part": 2}
+    page = client_for(admin).get(reverse("gahkflix:request", args=[change.pk])).content.decode()
+    assert "Del" in page and ">II<" in page
+    services.vote(change, admin, approve=True)
+    video.refresh_from_db()
+    assert (video.episode, video.part, video.episode_label) == (0, 2, "S1:Trailer 0.II")
+    edit = video.events.get(kind=VideoEvent.Kind.EDITED)
+    assert edit.changes["part"] == {"before": None, "after": 2}
+    history = client_for(admin).get(reverse("gahkflix:history", args=[video.pk])).content.decode()
+    assert ">II<" in history
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_part_migration_keeps_existing_episodes_unsuffixed(admin: Resident) -> None:
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    before, after = [("gahkflix", "0010_file_date_guess")], [("gahkflix", "0011_episode_part")]
+    executor = MigrationExecutor(connection)
+    leaves = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate(before)
+        old = executor.loader.project_state(before).apps
+        old_series = old.get_model("gahkflix", "Series").objects.create(
+            title="Gangen", created_by_id=admin.pk
+        )
+        old_video = old.get_model("gahkflix", "Video")
+        pilot = old_video.objects.create(
+            title="Pilot", uploaded_by_id=admin.pk, series=old_series, season=2, episode=3
+        )
+        film = old_video.objects.create(title="Film", uploaded_by_id=admin.pk)
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(after)
+    finally:
+        executor = MigrationExecutor(connection)
+        executor.migrate(leaves)
+    migrated = Video.objects.get(pk=pilot.pk)
+    assert (migrated.season, migrated.episode, migrated.part, migrated.episode_label) == (2, 3, None, "S2:A3")
+    assert Video.objects.get(pk=film.pk).part is None
 
 
 def test_series_rules(open_gate: None, plain: Resident, make_resident: Callable[..., Resident]) -> None:

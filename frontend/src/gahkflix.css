@@ -215,9 +215,11 @@ div.flix-episode.is-upcoming:hover { background: none; }
 .flix-episodes { padding: 8px var(--flix-gutter) 0; max-width: 1100px; }
 .flix-season-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 8px; }
 .flix .flix-season-head select { width: auto; min-width: 160px; }
-.flix-episode { display: grid; grid-template-columns: 34px minmax(120px, 210px) 1fr auto; align-items: center; gap: 18px; padding: 16px; border-bottom: 1px solid #404040; border-radius: 4px; text-decoration: none; }
+.flix-episode { display: grid; grid-template-columns: 48px minmax(120px, 210px) 1fr auto; align-items: center; gap: 18px; padding: 16px; border-bottom: 1px solid #404040; border-radius: 4px; text-decoration: none; }
 .flix-episode:hover, .flix-episode.is-current { background: #333; }
 .flix-episode-no { font-size: 22px; color: #d2d2d2; text-align: center; }
+/* An episode in parts, "1.II" or a trailer's "0.VIII": smaller, to fit the column. */
+.flix-episode-no.has-part { font-size: 15px; white-space: nowrap; }
 .flix-episode .flix-card-img { width: 100%; }
 .flix-episode h3 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
 .flix-episode p { margin: 0; font-size: 14px; color: var(--flix-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

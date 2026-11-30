@@ -711,9 +711,10 @@ function initTagEditor(): void {
 // Digits only, and a dropdown under each field of what the series already has: its seasons, and the
 // episodes of the season chosen, each titled. Free numbers — the next one, and any gaps — can be
 // picked; taken ones are shown but cannot. Typing any number is still allowed: an earlier season or
-// episode is as good as the next.
+// episode is as good as the next. Episode 0 is the season's trailer; an episode already in parts
+// (1.I, 1.II) can still be picked, for another part (the "Del" select beside it).
 
-type EpisodeNumber = { season: number | null; episode: number | null; title: string };
+type EpisodeNumber = { season: number | null; episode: number | null; part: number | null; title: string };
 type NumberOption = { value: number; label: string; tag: string; taken: boolean };
 
 function numberOptions(
@@ -736,17 +737,34 @@ function numberOptions(
       { value: next, label: `Sæson ${next}`, tag: seasons.length ? "ny" : "første", taken: false },
     ];
   }
-  const episodes = new Map<number, string>();
-  for (const row of rows) if (row.episode && row.season === season) episodes.set(row.episode, row.title);
-  const highest = Math.max(0, ...episodes.keys());
+  // Each number's episode in one piece, and its parts as "I: title".
+  const whole = new Map<number, string>();
+  const parts = new Map<number, [number, string][]>();
+  for (const row of rows) {
+    if (row.episode === null || row.season !== season) continue;
+    if (row.part) {
+      const list = parts.get(row.episode) ?? [];
+      list.push([row.part, row.title]);
+      parts.set(row.episode, list);
+    } else whole.set(row.episode, row.title);
+  }
+  const highest = Math.max(0, ...whole.keys(), ...parts.keys());
   const options: NumberOption[] = [];
-  for (let value = 1; value <= highest + 1; value++) {
-    const title = episodes.get(value);
-    if (title !== undefined) options.push({ value, label: `Afsnit ${value} · ${title}`, tag: "findes", taken: true });
-    else options.push({ value, label: `Afsnit ${value}`, tag: value > highest ? "næste" : "ledigt", taken: false });
+  for (let value = 0; value <= highest + 1; value++) {
+    const name = value === 0 ? "Trailer (afsnit 0)" : `Afsnit ${value}`;
+    const title = whole.get(value);
+    const inParts = parts
+      .get(value)
+      ?.sort((a, b) => a[0] - b[0])
+      .map(([part, partTitle]) => `${ROMAN[part - 1]}: ${partTitle}`);
+    if (title !== undefined) options.push({ value, label: `${name} · ${title}`, tag: "findes", taken: true });
+    else if (inParts) options.push({ value, label: `${name} · ${inParts.join(", ")}`, tag: "i dele", taken: false });
+    else options.push({ value, label: name, tag: value > highest ? "næste" : "ledigt", taken: false });
   }
   return options;
 }
+
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
 function initNumberPickers(): void {
   const row = document.querySelector<HTMLElement>("[data-flix-numbers]");

@@ -763,6 +763,7 @@ DETAIL_FIELDS = (
     "series",
     "season",
     "episode",
+    "part",
     "cast",
     "tags",
 )
@@ -785,6 +786,7 @@ def snapshot(video: Video) -> dict[str, Any]:
         "series": video.series_id,
         "season": video.season,
         "episode": video.episode,
+        "part": video.part,
         "cast": cast_list(video),
         "tags": sorted(video.tags.values_list("name", flat=True), key=str.lower),
     }
@@ -859,10 +861,15 @@ def apply_changes(
     }
     notes: list[str] = []
     fields: list[str] = []
-    for name in ("title", "description", "season", "episode", "premiere_blur"):
+    for name in ("title", "description", "season", "episode", "part", "premiere_blur"):
         if name in changes:
             setattr(video, name, changes[name])
             fields.append(name)
+    if video.part is not None and video.episode is None:
+        # A part proposed for the episode it had, which has since lost its number: no part without one.
+        video.part = None
+        fields.append("part")
+        notes.append("Videoen har ikke længere et afsnitsnummer, så delen er ikke sat.")
     if "released_on" in changes:
         release = PartialDate.parse(changes["released_on"])
         video.released_on = release.start if release else None
@@ -1690,10 +1697,19 @@ def series_with_episodes() -> QuerySet[Series]:
 
 
 def episodes(series: Series) -> list[tuple[int | None, list[Video]]]:
-    """The published episodes, upcoming premieres included, season by season, in order."""
+    """The published episodes, upcoming premieres included, season by season, in order: by number,
+    the trailer (0) first, an episode in one piece before its parts and the parts I to X ("0", "0.I",
+    "0.II", "1", "1.I", "2" …); those without a number last, oldest first. Autoplay goes on in this
+    order (next_episode)."""
     ordered = sorted(
         published().filter(series=series),
-        key=lambda v: (v.season or 0, v.episode or 10**6, v.display_date, v.pk),
+        key=lambda v: (
+            v.season or 0,
+            10**6 if v.episode is None else v.episode,
+            v.part or 0,
+            v.display_date,
+            v.pk,
+        ),
     )
     seasons: dict[int | None, list[Video]] = defaultdict(list)
     for video in ordered:

@@ -41,6 +41,7 @@ from . import access, cache, dating, encoding, services
 from .forms import DeletionRequestForm, SeriesForm, VideoDetailsForm, VoteForm
 from .models import (
     MAX_DRAFTS,
+    PART_MAX,
     CastMember,
     ChangeRequest,
     FileState,
@@ -54,6 +55,7 @@ from .models import (
     VideoSubtitle,
     ViewEvent,
     key_of,
+    roman,
 )
 from .storage import STREAM_URL_TTL, get_video_storage, presigned_post, signed_url, stored_size
 from .templatetags.gahkflix import picture_url
@@ -871,7 +873,7 @@ def _episode_numbers(request: HttpRequest, video: Video) -> dict[str, list[dict[
     rows = (
         Video.objects.filter(series__isnull=False, deleted_at__isnull=True)
         .exclude(pk=video.pk)
-        .values("series_id", "season", "episode", "title", "published_at", "uploaded_by_id")
+        .values("series_id", "season", "episode", "part", "title", "published_at", "uploaded_by_id")
     )
     numbers: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
@@ -880,6 +882,7 @@ def _episode_numbers(request: HttpRequest, video: Video) -> dict[str, list[dict[
             {
                 "season": row["season"],
                 "episode": row["episode"],
+                "part": row["part"],
                 "title": row["title"] if visible else "Kladde",
             }
         )
@@ -1368,6 +1371,7 @@ DETAIL_LABELS = {
     "series": "Serie",
     "season": "Sæson",
     "episode": "Afsnit",
+    "part": "Del",
     "cast": "Medvirkende",
     "tags": "Tags",
     **{kind: names[0] for kind, names in PICTURES.items()},
@@ -1390,6 +1394,10 @@ def _shown(key: str, value: Any, series_names: dict[int, str]) -> str:  # noqa: 
         return dating.premiere_label(dating.parse_premiere(value)) or str(value)
     if key == "premiere_blur":
         return PremiereBlur(value).label if value in PremiereBlur.values else str(value)
+    if key == "episode" and value == 0:
+        return "0 (trailer)"
+    if key == "part" and isinstance(value, int) and 1 <= value <= PART_MAX:
+        return roman(value)
     return str(value)
 
 

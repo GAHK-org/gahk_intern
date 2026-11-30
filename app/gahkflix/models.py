@@ -33,6 +33,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.db.models.base import ModelBase
@@ -58,6 +59,17 @@ REQUEST_TTL = timedelta(days=30)
 # A draft never published is deleted this many days after the day it was uploaded. Counted in
 # calendar days, so its deletion date is one date anybody can be told (Video.draft_deleted_on).
 DRAFT_TTL_DAYS = 90
+# An episode may come in parts, I to X, written after a dot: "1.II". Episode 0 is a trailer, so a
+# season's trailers are "0.I", "0.II" (Video.part, Video.episode_number).
+PART_MAX = 10
+ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
+
+
+def roman(part: int) -> str:
+    """A part as the Roman numeral it is shown as: 2 → "II"."""
+    return ROMAN[part - 1]
+
+
 # Drafts older than this are in the weekly reminders; nobody is nagged about one they just uploaded.
 DRAFT_REMINDER_AFTER = timedelta(days=7)
 # How many unpublished drafts one resident may have at a time; uploads still being processed count.
@@ -269,7 +281,16 @@ class Video(models.Model):
         Series, null=True, blank=True, on_delete=models.PROTECT, related_name="videos", verbose_name="Serie"
     )
     season = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Sæson")
+    # 0 is the season's trailer.
     episode = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Afsnit")
+    # Which part of the episode, 1–10, shown as I–X after a dot ("1.II", trailer "0.I"); null for an
+    # episode in one piece, as every episode was before parts. Only an episode has parts.
+    part = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(PART_MAX)],
+        verbose_name="Del",
+    )
     tags = models.ManyToManyField(Tag, blank=True, related_name="videos")
     # The version that plays. Null until the first upload has been processed.
     file = models.OneToOneField(
@@ -302,6 +323,14 @@ class Video(models.Model):
 
     class Meta:
         ordering = ["-published_at", "-pk"]
+        constraints = [
+            # Which numbers a season may hold is the form's to say (forms.VideoDetailsForm.clean): no
+            # unique constraint, as videos from before it was checked may share one.
+            models.CheckConstraint(
+                condition=Q(part__isnull=True) | (Q(episode__isnull=False) & Q(part__range=(1, PART_MAX))),
+                name="gahkflix_video_part",
+            )
+        ]
 
     def __str__(self) -> str:
         return self.title
@@ -424,12 +453,27 @@ class Video(models.Model):
         return release.month if release is not None else self.display_date.month
 
     @property
+    def is_trailer(self) -> bool:
+        return self.episode == 0
+
+    @property
+    def episode_number(self) -> str:
+        """ "3", "1.II", "0.I", or "" — the episode with its part, if it has one."""
+        if self.episode is None:
+            return ""
+        return f"{self.episode}.{roman(self.part)}" if self.part else str(self.episode)
+
+    @property
     def episode_label(self) -> str:
-        """ "S2:E3", "Afsnit 3", or "" — Netflix's short form."""
+        """ "S2:A3", "Afsnit 3", "S1:A1.II", or "" — Netflix's short form. A trailer is called one:
+        "S1:Trailer", or with its number when the season has more of them, "S1:Trailer 0.II"."""
+        if self.is_trailer:
+            name = f"Trailer {self.episode_number}" if self.part else "Trailer"
+            return f"S{self.season}:{name}" if self.season else name
         if self.season and self.episode:
-            return f"S{self.season}:A{self.episode}"
+            return f"S{self.season}:A{self.episode_number}"
         if self.episode:
-            return f"Afsnit {self.episode}"
+            return f"Afsnit {self.episode_number}"
         if self.season:
             return f"Sæson {self.season}"
         return ""

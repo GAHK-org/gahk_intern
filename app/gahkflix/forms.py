@@ -4,6 +4,7 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 
 from core.danish import MONTHS
@@ -11,7 +12,7 @@ from photo_album.models import validate_tag_name
 from residents.models import Resident
 
 from .dating import FIRST_YEAR, DatePrecision, PartialDate, parse_premiere, premiere_value
-from .models import PREMIERE_MAX_AHEAD, PremiereBlur, Series, Video, normalize_name
+from .models import PART_MAX, PREMIERE_MAX_AHEAD, PremiereBlur, Series, Video, normalize_name, roman
 
 MAX_CREDITS = 100
 MAX_TAGS = 20
@@ -82,12 +83,23 @@ class VideoDetailsForm(forms.Form):
         label="Sæson",
         widget=forms.TextInput(attrs={**NUMBER_ATTRS, "maxlength": 2, "data-flix-number": "season"}),
     )
+    # 0 is the season's trailer.
     episode = forms.IntegerField(
-        min_value=1,
+        min_value=0,
         max_value=999,
         required=False,
         label="Afsnit",
         widget=forms.TextInput(attrs={**NUMBER_ATTRS, "maxlength": 3, "data-flix-number": "episode"}),
+    )
+    # An episode in parts: I–X after the episode's number ("1.II", "0.I"); none for one in one piece.
+    part = forms.TypedChoiceField(
+        choices=[("", "—"), *((number, roman(number)) for number in range(1, PART_MAX + 1))],
+        coerce=int,
+        empty_value=None,
+        required=False,
+        label="Del",
+        error_messages={"invalid_choice": f"Delen skal være I–{roman(PART_MAX)} (1–{PART_MAX})."},
+        widget=forms.Select(attrs={"aria-label": "Del"}),
     )
     cast = forms.CharField(required=False, widget=forms.HiddenInput)
     tags = forms.CharField(required=False, widget=forms.HiddenInput)
@@ -235,18 +247,38 @@ class VideoDetailsForm(forms.Form):
         data = super().clean() or {}
         self._clean_release(data)
         series, season, episode = data.get("series"), data.get("season"), data.get("episode")
-        if series is None and (season or episode):
+        part = data.get("part")
+        if series is None and (season or episode is not None):
             raise ValidationError("Vælg en serie for at angive sæson og afsnit.")
-        if series is not None and episode:
-            clash = (
-                Video.objects.filter(series=series, season=season, episode=episode, deleted_at__isnull=True)
-                .exclude(pk=self.video.pk)
-                .first()
-            )
-            if clash is not None:
-                where = f"Sæson {season}, afsnit {episode}" if season else f"Afsnit {episode}"
-                raise ValidationError(f"{where} findes allerede i {series}: {clash.title}.")
+        if part is not None and episode is None:
+            self.add_error("part", "Vælg et afsnit for at angive en del.")
+        elif series is not None and episode is not None:
+            self._clean_number(series, season, episode, part)
         return data
+
+    def _clean_number(self, series: Series, season: int | None, episode: int, part: int | None) -> None:
+        """Within a season, an episode number is used once in one piece, or only in parts, each part
+        once: 1, or 1.I and 1.II — never 1 beside 1.I, which would leave it unclear which comes first.
+        So, too, a season's trailers: one "0", or "0.I", "0.II"."""
+        same_number = Video.objects.filter(
+            series=series, season=season, episode=episode, deleted_at__isnull=True
+        ).exclude(pk=self.video.pk)
+        clash = (same_number if part is None else same_number.filter(Q(part=part) | Q(part=None))).first()
+        if clash is None:
+            return
+        number = f"{episode}.{roman(part)}" if part else str(episode)
+        where = f"Sæson {season}, afsnit {number}" if season else f"Afsnit {number}"
+        if clash.part == part:
+            raise ValidationError(f"{where} findes allerede i {series}: {clash.title}.")
+        if part is None:
+            raise ValidationError(
+                f"{where} findes allerede i {series} i dele ({clash.episode_number}: {clash.title}). "
+                "Vælg også en del, eller et andet afsnit."
+            )
+        raise ValidationError(
+            f"{where} findes allerede i {series} uden del ({clash.title}). Giv det afsnit en del "
+            "først, eller vælg et andet afsnit."
+        )
 
     def details(self) -> dict[str, Any]:
         data = self.cleaned_data
@@ -259,6 +291,7 @@ class VideoDetailsForm(forms.Form):
             "series": data["series"].pk if data["series"] else None,
             "season": data["season"],
             "episode": data["episode"],
+            "part": data["part"],
             "cast": data["cast"],
             "tags": data["tags"],
         }
