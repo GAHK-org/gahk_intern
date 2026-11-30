@@ -25,7 +25,7 @@ share nothing else.
 
 | Action | Who |
 | --- | --- |
-| Read, post, comment, react | every logged-in resident |
+| Read, post, comment, reply to a comment, react (to a post or a comment) | every logged-in resident |
 | Edit a post | **the author only** |
 | Delete a post | the author, or `administrator` / `inspektion` |
 | Delete a comment | the comment's author, or `administrator` / `inspektion` |
@@ -43,15 +43,16 @@ disputes Inspektionen exists to settle.
 ## Routes
 
 `/opslagstavle/` (board), `<pk>` (permalink), `opret`, `<pk>/rediger`, `<pk>/slet`,
-`<pk>/fastgoer`, `<pk>/kommentar`, `kommentar/<pk>/slet`, `<pk>/reaktion`, `forhaandsvisning`,
-`billede`, `abonner`, `indlejret`, `indlejr/album`, `indlejr/album/<pk>/billeder`, `indlejr/gahkflix`,
-`indlejr/drive`. `opret?album=<pk>`, `opret?gahkflix=<pk>` and `opret?drive=<uuid>` open the composer
-with that album, film, file or folder embedded. Namespaced `opslagstavle:`.
+`<pk>/fastgoer`, `<pk>/kommentar`, `kommentar/<pk>/slet`, `kommentar/<pk>/reaktion`, `<pk>/reaktion`,
+`forhaandsvisning`, `billede`, `abonner`, `indlejret`, `indlejr/album`, `indlejr/album/<pk>/billeder`,
+`indlejr/gahkflix`, `indlejr/drive`. `opret?album=<pk>`, `opret?gahkflix=<pk>` and `opret?drive=<uuid>`
+open the composer with that album, film, file or folder embedded. Namespaced `opslagstavle:`.
 
 ## Data model
 
 `Notice` (author, title, category, Markdown body, `created_at`, `edited_at`, `pinned_at`,
-`pinned_by`, `event`), `NoticeComment`, `NoticeReaction`, `NoticeImage`. Category is a fixed
+`pinned_by`, `event`), `NoticeComment` (with an optional `parent`), `NoticeReaction`,
+`NoticeCommentReaction`, `NoticeImage`. Category is a fixed
 `TextChoices` set with ASCII values (they appear in `?kategori=`) and Danish labels.
 
 **Pinning is a nullable timestamp, not a boolean.** One column answers three questions: is it
@@ -102,7 +103,10 @@ its feature's own widget where it stands:
   get a layout that fills the tile.
 - **A film** as a small GAHKFlix hero: the banner, the red wordmark, series, title, episode, release
   date, length, quality and description, `Afspil` (the player) and `Mere info` (the film's page), and
-  the reader's red progress bar. On a phone the words go under the banner.
+  the reader's red progress bar. On a phone the words go under the banner. An upcoming premiere is
+  drawn as GAHKFlix's premiere card: its thumbnail blurred as its uploader chose (never the banner),
+  series, title, episode and `Premiere <moment>`, with nothing to play; its title opens the film's
+  page only for its uploader and the administrators. From the premiere on it is an ordinary film.
 - **A Drive file or folder** as a card like a row of Drive's list: the thumbnail or the type's icon,
   where it lives, a file's size and last change with `Hent`, or a folder's file count and its first
   five subfolders and files, and `Åbn i Drive →`.
@@ -111,12 +115,12 @@ its feature's own widget where it stands:
   in the middle of a sentence is drawn right after its paragraph. The feed shows the text and the
   first widget under it; the post's own page draws up to ten, each where it stands.
 - In the composer, `Indsæt` → `Fotoalbum` / `Video fra GAHKFlix` / `Fil fra Drive` opens a picker of
-  the newest albums, published films, or the Drive files you can open that changed most recently,
-  searched by name (and series) as you type; Drive's search finds files and folders. Picking one puts
-  its embed at the cursor. The widgets show under the text as they will in the post, each with
-  `Fjern`, and the preview tab draws them in place. `Del på opslagstavlen` on an album's page, a
-  published film's page, or a Drive file's or folder's page opens the composer with it embedded and
-  the cursor above it.
+  the newest albums, published films (upcoming premieres too, marked so), or the Drive files you can
+  open that changed most recently, searched by name (and series) as you type; Drive's search finds
+  files and folders. Picking one puts its embed at the cursor. The widgets show under the text as they
+  will in the post, each with `Fjern`, and the preview tab draws them in place. `Del på opslagstavlen`
+  on an album's page, a published film's page (an upcoming premiere's too), or a Drive file's or
+  folder's page opens the composer with it embedded and the cursor above it.
 - `Vælg billeder` on an album's widget in the composer picks its pictures: every picture the tile may
   show, newest first, a page at a time; picking one adds it, picking it again takes it out, and each
   wears its place. The first is the large one, and a phone shows the first three. `Gem` writes them
@@ -127,8 +131,8 @@ its feature's own widget where it stands:
 - Each widget follows its feature's rules for the reader. Albums for every resident, counting and
   showing only approved, unbinned items, so everyone sees the same tile. Films only for those
   GAHKFlix's rollout gate lets in, and only while they may see the film: a draft for its uploader and
-  the administrators (`Kladde`), a binned one for the administrators (`I papirkurven`). The kitchen
-  account gets neither.
+  the administrators (`Kladde`), a binned one for the administrators (`I papirkurven`), an upcoming
+  premiere for all of them as its card. The kitchen account gets none.
 - A Drive file or folder is drawn for every reader, by Drive's access rules. One who may not open it
   (outside its group or Delt mappe, outside Drive's trial, moved out, the kitchen account) gets the
   widget with its name and `Du har ikke adgang til denne fil` (or `mappe`), and nothing of where it
@@ -208,12 +212,27 @@ push endpoint per service-worker registration, so consent is two boolean columns
 
 New post → all board subscribers except the author. New comment → **the post's author only** (a
 thread with twenty replies must not be twenty dorm-wide pushes, which is why there is no "underret
-alle" checkbox here). Reactions → nobody, ever. The notification links to the individual post.
+alle" checkbox here). A reply also tells **the comment it answers**. A reaction tells the author of
+the post or comment it is on, and only when it is new. Comment notifications link to the comment.
+
+## Comment threads
+
+- A comment can be answered with "Svar". Replies are **one level deep**: a reply to a reply joins
+  the same thread, under the top-level comment, and its box starts with an @-mention of the person
+  answered (which is also what notifies them).
+- Every comment and reply has its own reaction row, with the same one-emoji-per-person rule as posts.
+- Deleting a comment deletes its replies; the confirmation says how many.
+- A reply to a comment that was deleted meanwhile is kept as a top-level comment, with a notice.
+- The same threads, rows and rules apply to comments on begivenheder.
 
 ## Decisions and rejected alternatives
 
 Each of these is something a future contributor will reasonably want to "improve". They were
 considered and rejected on purpose.
+
+**Nested replies of any depth.** Rejected. On a phone each level of indent narrows the column, and
+deep trees make "where did my answer go" a real question. One level plus an @-mention covers
+answering a specific person, as Facebook does.
 
 **Storing rendered HTML in a `body_html` column.** Rejected. The sanitiser allowlist is security
 config and *will* change; render-on-read means a tightening applies to every existing post the
