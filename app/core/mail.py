@@ -587,16 +587,17 @@ def _from_the_sender(payload: dict[str, Any]) -> dict[str, Any]:
     with AUTOMATIC_HEADERS. A mail stored before — from a group's own address, or a refused sender like
     the one it may have failed on — would otherwise be refused again. Without a Reply-To, replies go
     where they went before, to the address it came from, or to DEFAULT_REPLY_TO if that was MAIL_SENDER."""
-    name, address = parseaddr(payload["from_email"])
-    if not payload["reply_to"] and address.lower() != settings.MAIL_SENDER.lower():
+    name, address = parseaddr(payload.get("from_email") or settings.DEFAULT_FROM_EMAIL)
+    reply_to = payload.get("reply_to") or []
+    if not reply_to and address.lower() != settings.MAIL_SENDER.lower():
         reply_to = [address]
-    else:
-        reply_to = payload["reply_to"] or ([settings.DEFAULT_REPLY_TO] if settings.DEFAULT_REPLY_TO else [])
+    elif not reply_to and settings.DEFAULT_REPLY_TO:
+        reply_to = [settings.DEFAULT_REPLY_TO]
     return {
         **payload,
         "from_email": sender(name or parseaddr(settings.DEFAULT_FROM_EMAIL)[0]),
         "reply_to": reply_to,
-        "headers": {**AUTOMATIC_HEADERS, **payload["headers"]},
+        "headers": {**AUTOMATIC_HEADERS, **(payload.get("headers") or {})},
     }
 
 
