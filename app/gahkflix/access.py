@@ -29,7 +29,7 @@ from core.rollout import Gate
 from residents.models import Resident, Role, RoleAssignment, active_period
 from residents.permissions import current_resident, request_has_role
 
-from .models import ChangeRequest, Series, Video
+from .models import CastMember, ChangeRequest, Series, Video
 
 # None = every logged-in resident. A tuple = only those roles; list Role.ADMINISTRATOR in it too,
 # because the notification audience is matched on role assignments (for the views an administrator
@@ -86,16 +86,31 @@ def _owns_or_administers(request: HttpRequest, video: Video) -> bool:
     return is_uploader(request, video) or is_administrator(request)
 
 
-def is_credited(request: HttpRequest, video: Video) -> bool:
-    """Whether the reader is in the video's cast as themselves — a credit by name only is nobody's."""
-    return video.cast.filter(resident=current_resident(request)).exists()
+def _credited_in_upcoming(request: HttpRequest, video: Video) -> bool:
+    """Whether the reader is in the cast of this upcoming premiere as themselves — a credit by name
+    only is nobody's. One query per request, however many premiere cards a page asks about: the
+    reader's credits in premieres still to come, kept on the request."""
+    credited: set[int] | None = getattr(request, "_gahkflix_upcoming_credits", None)
+    if credited is None:
+        credited = set(
+            CastMember.objects.filter(
+                resident=current_resident(request), video__premiere_at__gt=timezone.now()
+            ).values_list("video_id", flat=True)
+        )
+        request._gahkflix_upcoming_credits = credited  # type: ignore[attr-defined]
+    return video.pk in credited
 
 
 def can_preview_as_cast(request: HttpRequest, video: Video) -> bool:
     """The cast watching an upcoming premiere before everybody else (Video.cast_preview): a published
     video whose premiere is still ahead, not a draft and not binned. It opens the page and the player
     — streams, subtitles, the progress it reports — and nothing more; see can_download."""
-    return video.cast_preview and video.is_upcoming and not video.is_binned and is_credited(request, video)
+    return (
+        video.cast_preview
+        and video.is_upcoming
+        and not video.is_binned
+        and _credited_in_upcoming(request, video)
+    )
 
 
 def can_see(request: HttpRequest, video: Video) -> bool:
@@ -112,9 +127,17 @@ def can_see(request: HttpRequest, video: Video) -> bool:
     return True
 
 
+def sees_only_as_cast(request: HttpRequest, video: Video) -> bool:
+    """Whether the reader sees this video only because they are in an upcoming premiere's cast. What
+    they are sent is then never cached (views.picture, views.stream): the uploader may turn the
+    preview off, or take them out of the cast, and that must hold from the next request."""
+    return video.is_upcoming and not _owns_or_administers(request, video) and can_see(request, video)
+
+
 def can_download(request: HttpRequest, video: Video) -> bool:
-    """A file to keep ("Hent"): whoever may see the video — except the cast watching a premiere
-    early, as a file kept would be out before the premiere is."""
+    """The "Hent" menu: whoever may see the video — except the cast watching a premiere early, who
+    are shown it rather than handed it. That is a courtesy, not a lock: what a browser plays can be
+    saved (the stream is a signed MP4 URL), so this keeps the easy way out of the premiere, no more."""
     if not can_see(request, video):
         return False
     return not video.is_upcoming or _owns_or_administers(request, video)

@@ -2891,6 +2891,7 @@ def premiere_with_cast(owner: Resident, *cast: Resident, **fields: Any) -> Video
     """An upcoming premiere two days ahead, with a subtitle track, crediting `cast` (and somebody
     from outside, known only by name)."""
     fields.setdefault("premiere_at", evening(2))
+    fields.setdefault("cast_preview", True)  # turned on, as the tests below are about it
     video = make_video(owner, title="Julerevyen", **fields)
     assert video.file is not None
     track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
@@ -2947,20 +2948,20 @@ def can_download(resident: Resident, video: Video) -> bool:
     return got[0]
 
 
-def test_cast_preview_is_on_by_default(admin: Resident) -> None:
+def test_cast_preview_is_off_by_default(admin: Resident) -> None:
     from gahkflix.forms import VideoDetailsForm
 
-    assert Video._meta.get_field("cast_preview").default is True
+    assert Video._meta.get_field("cast_preview").default is False
     video = make_video(admin, premiere_at=evening(2))
-    assert video.cast_preview is True
-    assert services.snapshot(video)["cast_preview"] is True
-    # The edit page offers it ticked, under the premiere.
+    assert video.cast_preview is False
+    assert services.snapshot(video)["cast_preview"] is False
+    # The edit page offers it unticked, under the premiere.
     page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
-    assert page.context["form"]["cast_preview"].value() is True
+    assert page.context["form"]["cast_preview"].value() is False
     assert 'name="cast_preview"' in page.content.decode()
     assert "Medvirkende må se den før premieren" in page.content.decode()
-    # A form that never saw it keeps it on.
-    assert VideoDetailsForm(video=video).fields["cast_preview"].initial is True
+    # A form that never saw it keeps it off.
+    assert VideoDetailsForm(video=video).fields["cast_preview"].initial is False
 
 
 def test_the_cast_may_watch_an_upcoming_premiere_early(
@@ -2988,7 +2989,7 @@ def test_the_cast_may_watch_an_upcoming_premiere_early(
 def test_the_cast_gets_nothing_more_than_watching(
     open_gate: None, uploader: Resident, plain: Resident
 ) -> None:
-    """No download — a file kept outlives the premiere — no editing, no history, no statistics."""
+    """No "Hent" — they are shown it, not handed it — no editing, no history, no statistics."""
     video = premiere_with_cast(uploader, plain)
     reader = client_for(plain)
     assert not can_download(plain, video)
@@ -3112,7 +3113,7 @@ def test_an_administrator_may_turn_cast_preview_off(
 def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: Resident) -> None:
     """The box shows only with a premiere: a video saved without one keeps the setting it has, so
     giving it a premiere later starts from it."""
-    video = make_video(uploader, released_on=date(2020, 1, 1))
+    video = make_video(uploader, released_on=date(2020, 1, 1), cast_preview=True)
     edit = reverse("gahkflix:edit", args=[video.pk])
     posted = details(video)
     posted.pop("cast_preview", None)
@@ -3124,7 +3125,74 @@ def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: R
 def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) -> None:
     from gahkflix.views import describe
 
-    video = make_video(admin, premiere_at=evening(2))
+    video = make_video(admin, premiere_at=evening(2), cast_preview=True)
     change = ChangeRequest(kind=ChangeRequest.Kind.EDIT, video=video, changes={"cast_preview": False})
     [row] = describe(change)
     assert row == {"label": "Medvirkende må se den før premieren", "before": "Ja", "after": "Nej"}
+
+
+def test_what_the_cast_fetches_early_is_never_cached(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    """Turning the preview off, or taking somebody out of the cast, holds from their next request:
+    their browser keeps no banner, stream redirect or subtitles from before. The uploader's may."""
+    video = premiere_with_cast(uploader, plain)
+    assert video.file is not None
+    urls = [
+        reverse("gahkflix:picture", args=[video.pk, "banner"]),
+        reverse("gahkflix:picture", args=[video.pk, "thumbnail"]) + "?premiere=none",
+        reverse("gahkflix:stream", args=[video.pk, "hd"]),
+        reverse("gahkflix:subtitles", args=[video.pk, video.file.subtitles.get().pk]),
+    ]
+    for url in urls:
+        cast_response = client_for(plain).get(url)
+        assert cast_response.status_code in (200, 302), url
+        assert cast_response.headers["Cache-Control"] == "no-store", url
+        assert client_for(uploader).get(url).headers.get("Cache-Control") != "no-store", url
+
+
+def test_premiere_cards_ask_about_the_cast_once_per_page(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    from django.db import connection
+    from django.test import RequestFactory
+    from django.test.utils import CaptureQueriesContext
+
+    from gahkflix import access
+
+    premieres = [premiere_with_cast(uploader, plain) for _ in range(3)]
+    request = RequestFactory().get("/")
+    request.user = plain
+    request.session = {}  # type: ignore[assignment]
+    with CaptureQueriesContext(connection) as queries:
+        assert all(access.can_see(request, video) for video in premieres)
+        assert all(access.can_see(request, video) for video in premieres)
+    assert len([q for q in queries.captured_queries if "gahkflix_castmember" in q["sql"]]) == 1
+
+
+def test_the_pages_promise_the_cast_only_when_a_resident_is_in_it(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    named_only = premiere_with_cast(uploader)  # a credit by name only lets nobody in
+    with_resident = premiere_with_cast(uploader, plain)
+    client = client_for(uploader)
+    for video, promised in ((named_only, False), (with_resident, True)):
+        for name in ("gahkflix:detail", "gahkflix:edit"):
+            page = client.get(reverse(name, args=[video.pk])).content.decode()
+            assert ("administratorerne og de medvirkende" in page) is promised, (name, promised)
+
+
+def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
+    open_gate: None, uploader: Resident
+) -> None:
+    """The box is hidden without a premiere, so it is not sent: the form drawn again after an error
+    shows what is stored, and ticking Premiere then does not turn it off."""
+    from gahkflix.forms import VideoDetailsForm
+
+    video = make_video(uploader, released_on=date(2020, 1, 1), cast_preview=True)
+    posted = details(video, title="")  # an error: a title is required
+    posted.pop("cast_preview", None)
+    response = client_for(uploader).post(reverse("gahkflix:edit", args=[video.pk]), posted)
+    assert response.status_code == 200
+    assert response.context["form"]["cast_preview"].value() is True
+    assert VideoDetailsForm(posted, video=video)["cast_preview"].value() is True

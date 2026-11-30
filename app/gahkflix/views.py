@@ -558,7 +558,12 @@ def play(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 def _serve(
-    key: str, *, content_type: str, attachment: str = "", expire: int | None = None
+    key: str,
+    *,
+    content_type: str,
+    attachment: str = "",
+    expire: int | None = None,
+    cache_control: str = REDIRECT_CACHE_CONTROL,
 ) -> HttpResponseBase:
     parameters = {"ResponseContentType": content_type}
     if attachment:
@@ -566,7 +571,7 @@ def _serve(
     target = signed_url(key, expire=expire, parameters=parameters)
     if target is not None:
         response = HttpResponseRedirect(target)
-        response.headers["Cache-Control"] = REDIRECT_CACHE_CONTROL
+        response.headers["Cache-Control"] = cache_control
         response.headers["Vary"] = "Cookie"
         return response
     storage = get_video_storage()
@@ -576,7 +581,10 @@ def _serve(
         raise Http404("file not found") from exc
     if attachment:
         return FileResponse(handle, as_attachment=True, filename=attachment, content_type=content_type)
-    return FileResponse(handle, content_type=content_type)
+    served = FileResponse(handle, content_type=content_type)
+    if cache_control == "no-store":  # served from here (no bucket): not kept either
+        served.headers["Cache-Control"] = cache_control
+    return served
 
 
 @access.access_required
@@ -585,7 +593,12 @@ def stream(request: HttpRequest, pk: int, quality: str) -> HttpResponseBase:
     field = {"fullhd": "full_hd", "hd": "hd"}.get(quality)
     if video.file is None or field is None or not getattr(video.file, field):
         raise Http404("no such rendition")
-    return _serve(key_of(getattr(video.file, field)), content_type="video/mp4", expire=STREAM_URL_TTL)
+    return _serve(
+        key_of(getattr(video.file, field)),
+        content_type="video/mp4",
+        expire=STREAM_URL_TTL,
+        cache_control=_uncached_for_cast(request, video, REDIRECT_CACHE_CONTROL),
+    )
 
 
 @access.access_required
@@ -602,7 +615,7 @@ def subtitles(request: HttpRequest, pk: int, track: int) -> HttpResponseBase:
     except (FileNotFoundError, OSError) as exc:
         raise Http404("subtitle file not found") from exc
     response = HttpResponse(body, content_type="text/vtt; charset=utf-8")
-    response.headers["Cache-Control"] = "private, max-age=3600"
+    response.headers["Cache-Control"] = _uncached_for_cast(request, video, "private, max-age=3600")
     return response
 
 
@@ -637,7 +650,13 @@ def download(request: HttpRequest, pk: int, variant: str) -> HttpResponseBase:
     return _serve(key_of(field), content_type=content_type, attachment=filename)
 
 
-def _picture_response(key: str) -> HttpResponseBase:
+def _uncached_for_cast(request: HttpRequest, video: Video, cache_control: str) -> str:
+    """`cache_control`, or no-store for a reader who sees the video only as its cast before the
+    premiere (access.sees_only_as_cast): turning that off holds from their next request."""
+    return "no-store" if access.sees_only_as_cast(request, video) else cache_control
+
+
+def _picture_response(key: str, cache_control: str = PICTURE_CACHE_CONTROL) -> HttpResponseBase:
     if not key:
         raise Http404("no picture")
     cached = cache.cached_picture(key)
@@ -648,17 +667,21 @@ def _picture_response(key: str) -> HttpResponseBase:
             pass
         else:
             response = HttpResponse(body, content_type=mimetypes.guess_type(key)[0] or "image/jpeg")
-            response.headers["Cache-Control"] = PICTURE_CACHE_CONTROL
+            response.headers["Cache-Control"] = cache_control
             response.headers["Vary"] = "Cookie"
             return response
-    return _serve(key, content_type="image/jpeg")
+    return _serve(
+        key,
+        content_type="image/jpeg",
+        cache_control=REDIRECT_CACHE_CONTROL if cache_control == PICTURE_CACHE_CONTROL else cache_control,
+    )
 
 
 def _premiere_response(video: Video, level: str, *, cacheable: bool) -> HttpResponseBase:
     """The thumbnail as an upcoming premiere shows it: blurred as `level` says."""
     key = key_of(video.thumbnail)
     if level == PremiereBlur.NONE:
-        return _picture_response(key)
+        return _picture_response(key, PICTURE_CACHE_CONTROL if cacheable else "no-store")
     if not key:
         raise Http404("no picture")
     data = None
@@ -690,9 +713,12 @@ def picture(request: HttpRequest, pk: int, kind: str) -> HttpResponseBase:
         raise Http404("no such picture")
     level = request.GET.get("premiere", "")
     if access.can_see(request, video):
+        cached = not access.sees_only_as_cast(request, video)
         if kind == "thumbnail" and level in PremiereBlur.values:
-            return _premiere_response(video, level, cacheable=True)
-        return _picture_response(key_of(getattr(video, kind)))
+            return _premiere_response(video, level, cacheable=cached)
+        return _picture_response(
+            key_of(getattr(video, kind)), PICTURE_CACHE_CONTROL if cached else "no-store"
+        )
     if kind == "thumbnail" and access.can_see_premiere(video):
         # A URL that names the blur it gets may be kept; any other must not outlive the premiere.
         return _premiere_response(video, video.premiere_blur, cacheable=level == video.premiere_blur)
@@ -1098,7 +1124,7 @@ def publish(request: HttpRequest, pk: int) -> HttpResponse:
             request,
             f"{video.title} er udgivet og har premiere {video.premiere_label}. Indtil da kan alle se titlen, "
             "tidspunktet og miniaturen, men kun du og administratorerne"
-            f"{' og de medvirkende' if video.cast_preview else ''} kan åbne den.",
+            f"{' og de medvirkende' if video.cast_may_preview else ''} kan åbne den.",
         )
     else:
         messages.success(request, f"{video.title} er udgivet.")

@@ -4,6 +4,7 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.http import QueryDict
 from django.utils import timezone
 
 from core.danish import MONTHS
@@ -83,7 +84,7 @@ class VideoDetailsForm(forms.Form):
     )
     # Shown under the premiere only (edit.html); see access.can_preview_as_cast.
     cast_preview = forms.BooleanField(
-        required=False, initial=True, label="Medvirkende må se den før premieren"
+        required=False, initial=False, label="Medvirkende må se den før premieren"
     )
     series = forms.ModelChoiceField(
         queryset=Series.objects.all(), required=False, label="Serie", empty_label="Ingen serie"
@@ -122,6 +123,13 @@ class VideoDetailsForm(forms.Form):
         self.release: PartialDate | None = None
         self.premiere_at: datetime | None = None
         super().__init__(*args, **kwargs)
+        if self.is_bound and not self.data.get("premiere"):
+            # The cast_preview box is shown only with a premiere, and a box not ticked is not sent at
+            # all. Without a premiere it keeps what is stored (clean), and so must the form drawn
+            # again after an error, or ticking Premiere then would bring it back off.
+            data = self.data.copy() if isinstance(self.data, QueryDict) else dict(self.data)
+            data["cast_preview"] = "on" if video.cast_preview else ""
+            self.data = data
 
     @staticmethod
     def release_initial(value: str | None, premiere: str | None = None) -> dict[str, Any]:

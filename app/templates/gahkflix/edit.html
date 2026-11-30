@@ -14,7 +14,7 @@
     {% if video.is_draft %}
       <p class="muted" style="margin:-8px 0 18px;font-size:14px">Kun du og administratorerne kan se kladden. Den slettes med alle sine filer {{ video.draft_deleted_on|date:"j. F Y" }}, hvis den ikke er udgivet inden.</p>
     {% elif video.is_upcoming %}
-      <p class="muted" style="margin:-8px 0 18px;font-size:14px">Videoen har premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_preview %} og de medvirkende{% endif %} åbne den; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Når premieren begynder, får alle besked.</p>
+      <p class="muted" style="margin:-8px 0 18px;font-size:14px">Videoen har premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_may_preview %} og de medvirkende{% endif %} åbne den; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Når premieren begynder, får alle besked.</p>
     {% endif %}
 
     {# --- Processing and publishing ------------------------------------------------------------ #}

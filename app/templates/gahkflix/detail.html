@@ -56,7 +56,7 @@
   {% elif video.is_upcoming and cast_preview %}
     <p class="flix-banner-note">Premiere {{ video.premiere_label }}. Du medvirker, så du må se den allerede nu – alle andre må vente til premieren. Den kan først hentes, når den er ude.</p>
   {% elif video.is_upcoming %}
-    <p class="flix-banner-note">Premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_preview %} og de medvirkende{% endif %} åbne siden; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). <a href="{% url 'gahkflix:edit' video.pk %}">Rediger</a></p>
+    <p class="flix-banner-note">Premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_may_preview %} og de medvirkende{% endif %} åbne siden; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). <a href="{% url 'gahkflix:edit' video.pk %}">Rediger</a></p>
   {% elif video.is_binned %}
     <div class="flix-banner-note">
       Videoen ligger i papirkurven og slettes helt {{ video.purge_at|date:"j. F Y" }}.

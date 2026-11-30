@@ -273,9 +273,9 @@ class Video(models.Model):
         verbose_name="Miniature før premieren",
     )
     # Whether the residents credited in it (CastMember.resident) may watch it before its premiere,
-    # as its uploader and the administrators may (access.can_preview_as_cast). On unless they turn
-    # it off; it does nothing for a draft, nor once the video is out.
-    cast_preview = models.BooleanField(default=True, verbose_name="Medvirkende må se den før premieren")
+    # as its uploader and the administrators may (access.can_preview_as_cast). Off unless the uploader
+    # or an administrator turns it on; it does nothing for a draft, nor once the video is out.
+    cast_preview = models.BooleanField(default=False, verbose_name="Medvirkende må se den før premieren")
     # When everybody was told it is out: when it was published, or at its premiere (services.announce).
     announced_at = models.DateTimeField(null=True, blank=True)
     # When it was last made a draft again (services.unpublish). Its time as a draft — the deletion date,
@@ -374,8 +374,9 @@ class Video(models.Model):
 
     @property
     def take_back_until(self) -> datetime | None:
-        """Until when it may be made a draft again, or given a premiere later; None while nobody has
-        seen it (a draft, or an upcoming premiere, which may be taken back at any time)."""
+        """Until when it may be made a draft again, or given a premiere later; None while it is not
+        out (a draft, or an upcoming premiere, which may be taken back at any time — its cast's early
+        look included, which is a preview of something not yet out)."""
         out_at = self.out_at
         return out_at + TAKE_BACK_WINDOW if out_at else None
 
@@ -401,9 +402,9 @@ class Video(models.Model):
 
     @property
     def window_start(self) -> datetime:
-        """Where the time windows run from: the upload, or the premiere it comes out at. Nobody sees a
-        premiere before its minute, so until then it is open as a draft is, and its windows run from
-        then."""
+        """Where the time windows run from: the upload, or the premiere it comes out at. Nobody but its cast
+        (cast_preview) sees a premiere before its minute, and they are shown it early, not given it: until
+        then it is open as a draft is, and its windows run from then."""
         if self.comes_out_at_premiere and self.premiere_at is not None:
             return self.premiere_at
         return self.created_at
@@ -481,6 +482,12 @@ class Video(models.Model):
         if self.season:
             return f"Sæson {self.season}"
         return ""
+
+    @property
+    def cast_may_preview(self) -> bool:
+        """Whether anybody may watch it early as its cast (access.can_preview_as_cast): the preview is
+        on, and a resident is credited — a name alone lets nobody in. What the pages tell the uploader."""
+        return self.cast_preview and self.cast.exclude(resident=None).exists()
 
     @property
     def part_numeral(self) -> str:
