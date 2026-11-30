@@ -18,6 +18,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
+from access.api import may_open
 from ak.models import AkEntry
 from audit import trail
 from core.models import OutgoingMail
@@ -306,6 +307,8 @@ def alumneregninger_status_view(request: HttpRequest) -> HttpResponse:
             "failed": sum(1 for _resident, send in rows if send is not None and send.outcome == "failed")
             + sum(1 for mail in mails if mail.status in (Status.FAILED, Status.EXPIRED)),
             "rate_limit": settings.MAIL_RATE_LIMIT,
+            # The mail page is the administrators'; regnskab without that role would get a 403.
+            "can_see_mails": may_open(request.user, reverse("siteadmin:mails")),
         },
     )
 

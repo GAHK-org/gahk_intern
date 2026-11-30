@@ -8,6 +8,7 @@ from itertools import count
 
 import pytest
 from django.test import Client
+from django.urls import reverse
 
 from access.api import ADMINISTRATOR, KITCHEN, RESIDENT, Stage, holders, real_roles, roles_of_many, sync
 from access.models import Grant
@@ -203,7 +204,7 @@ def test_never_on_a_list_has_no_access(house: dict[str, Account]) -> None:
     c = _client(house["never"])
     response = c.get("/")
     assert response.status_code == 403 and "Ingen adgang" in response.content.decode()
-    assert c.get("/admin/password-change").status_code == 200
+    assert c.get(reverse("password_change")).status_code == 200
 
 
 def test_nobody_is_told_about_a_page_they_cannot_open(house: dict[str, Account]) -> None:
