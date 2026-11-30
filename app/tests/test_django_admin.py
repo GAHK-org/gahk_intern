@@ -31,10 +31,9 @@ EXCEPTIONS = {
     "django_celery_beat.periodictask": (False, True, False),  # enabled only
 }
 # Admin actions are writes too. Every one besides Django's own delete_selected (which follows the
-# delete right above) is listed; any other model offers none.
-ACTIONS = {
-    "core.outgoingmail": {"send_again"},  # until /admin/mails can send a failed mail again
-}
+# delete right above) is listed; any other model offers none. (A failed mail is sent again on
+# /admin/mails, which replaced the mail queue's admin.)
+ACTIONS: dict[str, set[str]] = {}
 
 
 @pytest.fixture
