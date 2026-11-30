@@ -1265,7 +1265,9 @@
     .grid2 { grid-template-columns:1fr; }
     .page-head { flex-direction:column; align-items:flex-start; }
   }
-  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+  /* Except the picture of a GAHKFlix film in a post (gahkflix.css .flix-embed-img): it moves only as the
+     mouse does, and without its own easing it would jump after the cursor instead. */
+  @media (prefers-reduced-motion:reduce) { *:not(.flix-embed-img) { transition:none !important; } }
 
   /* Readable rendering for migrated CMS body HTML. */
   .prose-gahk { @apply leading-relaxed text-ink; }
