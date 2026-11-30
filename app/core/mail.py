@@ -28,6 +28,7 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.mime.base import MIMEBase
+from email.utils import parseaddr
 from typing import Any, Literal
 
 from django.conf import settings
@@ -559,15 +560,44 @@ def can_send_again(mail: OutgoingMail, now: datetime | None = None) -> bool:
 
 
 def send_again(mails: Collection[OutgoingMail]) -> int:
-    """Queue these failed or cut-off mails again, as they were (can_send_again). Returns how many."""
+    """Queue these failed or cut-off mails again, as they were (can_send_again) but from today's sender
+    (_from_the_sender). Returns how many."""
     now = timezone.now()
-    ids = [mail.pk for mail in mails if can_send_again(mail, now)]
-    count = OutgoingMail.objects.filter(pk__in=ids).update(
-        status=Status.QUEUED, attempts=0, next_attempt_at=now, error=""
-    )
+    count = 0
+    for mail in mails:
+        if can_send_again(mail, now):
+            count += (
+                OutgoingMail.objects.filter(pk=mail.pk, status__in=(Status.FAILED, Status.UNKNOWN))
+                .exclude(payload={})
+                .update(
+                    status=Status.QUEUED,
+                    attempts=0,
+                    next_attempt_at=now,
+                    error="",
+                    payload=_from_the_sender(mail.payload),
+                )
+            )
     if count:
         _schedule_delivery(None)
     return count
+
+
+def _from_the_sender(payload: dict[str, Any]) -> dict[str, Any]:
+    """A stored mail as queue() would store it now: from MAIL_SENDER under the name it had (sender),
+    with AUTOMATIC_HEADERS. A mail stored before — from a group's own address, or a refused sender like
+    the one it may have failed on — would otherwise be refused again. Without a Reply-To, replies go
+    where they went before, to the address it came from, or to DEFAULT_REPLY_TO if that was MAIL_SENDER."""
+    name, address = parseaddr(payload["from_email"])
+    if not payload["reply_to"] and address.lower() != settings.MAIL_SENDER.lower():
+        reply_to = [address]
+    else:
+        reply_to = payload["reply_to"] or ([settings.DEFAULT_REPLY_TO] if settings.DEFAULT_REPLY_TO else [])
+    return {
+        **payload,
+        "from_email": sender(name or parseaddr(settings.DEFAULT_FROM_EMAIL)[0]),
+        "reply_to": reply_to,
+        "headers": {**AUTOMATIC_HEADERS, **payload["headers"]},
+    }
 
 
 def purge(now: datetime | None = None) -> tuple[int, int]:

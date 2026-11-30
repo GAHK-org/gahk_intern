@@ -64,7 +64,9 @@ pace the account can take, and retried when it does not go through.
   - The list filters by status ("Ikke sendt" gathers failed, expired and Ukendt), kind, period (24
     hours, 7 days, 30 days, everything kept) and recipient or subject; 25 per page, newest first.
   - A mail's page shows its times, attempts, kind, whether its content is kept, and its full error.
-    A failed or Ukendt mail still within its lifetime can be sent again from there, as it was.
+    A failed or Ukendt mail still within its lifetime can be sent again from there, as it was. One
+    queued before all mail came from besked@ goes out from besked@ under its old name, and replies to it
+    still reach the address it came from: one.com would refuse that address now.
 - The administration front page shows how many mails were not sent in the last 24 hours. A failed
   mail job links to the mails not sent; the monthly admin summary counts the month's mail.
 - The alumneregninger status page shows each alumne's mail: in the queue, sent, failed or Ukendt,

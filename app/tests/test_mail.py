@@ -458,6 +458,38 @@ def test_a_failed_mail_can_be_sent_again_while_it_has_content_and_lifetime() -> 
 
 
 @pytest.mark.django_db
+def test_a_mail_sent_again_goes_out_from_todays_sender() -> None:
+    """A mail stored before the one sending address — from a group's own address, which the server now
+    refuses — goes out again from MAIL_SENDER under its old name, replies going where they went before.
+    One already from MAIL_SENDER keeps its own Reply-To."""
+    for from_email, to in (
+        ("Regnskabsgruppen <regnskab@gahk.dk>", "r0@gahk.dk"),
+        ("bierkeller@gahk.dk", "r1@gahk.dk"),
+        (settings.MAIL_SENDER, "r2@gahk.dk"),
+    ):
+        send_mail("Mail", "Hej", from_email, [to])
+    for old in OutgoingMail.objects.all():  # as queue() stored mail before it set a Reply-To and headers
+        old.payload |= {"reply_to": [], "headers": {}}
+        old.save(update_fields=["payload"])
+    EmailMessage(
+        "Mail", "Hej", outbox.sender("GAHK Indstillingen"), ["r3@gahk.dk"], reply_to=["indstillingen@gahk.dk"]
+    ).send()
+    OutgoingMail.objects.update(status=Status.FAILED, error="550 5.7.1 [M9] not authorized")
+
+    assert outbox.send_again(list(OutgoingMail.objects.all())) == 4
+    outbox.deliver()
+
+    sent = {m.to[0]: m for m in mail.outbox}
+    assert {to: (m.from_email, m.reply_to) for to, m in sent.items()} == {
+        "r0@gahk.dk": (f"Regnskabsgruppen <{settings.MAIL_SENDER}>", ["regnskab@gahk.dk"]),
+        "r1@gahk.dk": (f"GAHK Intern <{settings.MAIL_SENDER}>", ["bierkeller@gahk.dk"]),
+        "r2@gahk.dk": (f"GAHK Intern <{settings.MAIL_SENDER}>", [settings.DEFAULT_REPLY_TO]),
+        "r3@gahk.dk": (f"GAHK Indstillingen <{settings.MAIL_SENDER}>", ["indstillingen@gahk.dk"]),
+    }
+    assert all(m.extra_headers == outbox.AUTOMATIC_HEADERS for m in sent.values())
+
+
+@pytest.mark.django_db
 def test_purge_empties_failed_mail_past_its_lifetime_and_deletes_old_mail() -> None:
     _queue(4)
     now = timezone.now()
