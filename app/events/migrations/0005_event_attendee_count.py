@@ -10,7 +10,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("events", "0003_eventcomment_image_alter_eventcomment_body"),
+        ("events", "0004_eventcomment_parent_eventcommentreaction"),
     ]
 
     operations = [
