@@ -275,6 +275,26 @@ def test_every_resident_is_let_in_as_shipped(plain: Resident) -> None:
     assert plain in access.audience(Resident.objects.all())
 
 
+def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
+    """The left menu's GAHKFlix entry shows GAHKFlix's own icon and red wordmark, not the generic film
+    icon, and is still an ordinary link named "GAHKFlix" — on a phone's drawer too, which is the same
+    menu."""
+    html = client_for(plain).get("/").content.decode()
+    sidebar = html[html.index('<nav class="sidebar"') :]
+    sidebar = sidebar[: sidebar.index("</nav>")]
+    entry = re.search(r'<a class="nav-item[^"]*"[^>]*href="/gahkflix/"[^>]*>(.*?)</a>', sidebar, re.DOTALL)
+    assert entry is not None
+    assert "nav-item-flix" in entry.group(0)
+    inner = entry.group(1)
+    # The brand's icon, decorative: the link's name comes from its text.
+    assert '<svg class="ni" aria-hidden="true"><use href="#i-gahkflix"></use></svg>' in inner
+    assert "#i-film" not in inner
+    assert re.sub(r"<[^>]+>", "", inner).strip() == "GAHKFlix"
+    assert '<span class="nav-flix-wordmark">GAHKFlix</span>' in inner
+    # No new tab, no aria-label to drift from the text: the link behaves as the others do.
+    assert "target=" not in entry.group(0) and "aria-label" not in entry.group(0)
+
+
 # --- Uploading and processing -------------------------------------------------------------------
 
 

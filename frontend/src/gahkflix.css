@@ -11,8 +11,7 @@ body.flix, .flix-embed {
   --flix-ink: #e5e5e5;
   --flix-muted: #a3a3a3;
   --flix-faint: #737373;
-  --flix-red: #e50914;
-  --flix-red-dark: #b20710;
+  --flix-red-dark: #b20710;  /* --flix-red itself is a site token (styles.css :root) */
 }
 body.flix {
   --flix-gutter: 4vw;
@@ -41,7 +40,7 @@ body.flix {
 }
 .flix-header.is-solid { background-color: var(--flix-bg); }
 .flix-logo {
-  font-family: "Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif;
+  font-family: var(--flix-wordmark);
   font-size: 32px; line-height: 1; letter-spacing: .02em; color: var(--flix-red) !important; text-decoration: none;
   text-shadow: 0 2px 10px rgba(0,0,0,.45); white-space: nowrap;
 }
@@ -246,7 +245,7 @@ div.flix-episode.is-upcoming:hover { background: none; }
 .flix-bars { position: relative; display: flex; align-items: stretch; gap: 2px; height: 90px; border-bottom: 1px solid #444; }
 /* The whole column is the hit target; the bar inside it is the mark. */
 .flix-bar { flex: 1 1 0; display: flex; align-items: flex-end; justify-content: center; cursor: default; }
-.flix-bar i { display: block; width: 100%; max-width: 24px; min-height: 2px; border-radius: 4px 4px 0 0; background: #e50914; }
+.flix-bar i { display: block; width: 100%; max-width: 24px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--flix-red); }
 .flix-bar:hover i, .flix-bar:focus-visible i { background: #ff4d55; }
 .flix-bar:focus-visible { outline: 1px solid #fff; outline-offset: 1px; border-radius: 2px; }
 .flix-bars-axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--flix-faint); }
@@ -381,7 +380,7 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-autoplay { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #ccc; cursor: pointer; flex: none; }
 .flix-autoplay input { appearance: none; position: relative; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: #555; cursor: pointer; transition: background .2s; }
 .flix-autoplay input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .2s; }
-.flix-autoplay input:checked { background: #e50914; }
+.flix-autoplay input:checked { background: var(--flix-red); }
 .flix-autoplay input:checked::after { transform: translateX(14px); }
 .flix-autoplay input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .flix-upnext { position: absolute; right: 4vw; bottom: max(12vh, calc(var(--flix-bar) + 16px)); display: flex; gap: 18px; width: min(620px, calc(100% - 32px)); box-sizing: border-box; padding: 16px; border-radius: 8px; background: rgba(20,20,20,.92); box-shadow: 0 10px 40px rgba(0,0,0,.6); }
@@ -569,7 +568,7 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-embed-img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; max-width: none; margin: 0; border-radius: 0; object-fit: cover; object-position: center 20%; transition: transform .6s ease; }
 .flix-embed:hover .flix-embed-img { transform: scale(1.03); }
 .flix-embed::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(77deg, rgba(0,0,0,.86) 0%, rgba(0,0,0,.42) 48%, rgba(0,0,0,0) 72%), linear-gradient(0deg, rgba(20,20,20,.92) 0%, rgba(20,20,20,0) 45%); }
-.flix-embed-logo { position: absolute; top: 14px; left: 20px; font-family: "Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif; font-size: 26px; line-height: 1; letter-spacing: .02em; color: var(--flix-red); text-shadow: 0 2px 10px rgba(0,0,0,.45); }
+.flix-embed-logo { position: absolute; top: 14px; left: 20px; font-family: var(--flix-wordmark); font-size: 26px; line-height: 1; letter-spacing: .02em; color: var(--flix-red); text-shadow: 0 2px 10px rgba(0,0,0,.45); }
 .flix-embed-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: min(480px, 78%); padding: 64px 22px 22px; }
 .flix-embed-kicker { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: #ddd; }
 .flix-embed-kicker b { font-family: "Bebas Neue", Impact, "Arial Narrow Bold", sans-serif; font-size: 20px; font-weight: 400; letter-spacing: .02em; color: var(--flix-red); }
