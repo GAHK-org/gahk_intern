@@ -75,8 +75,8 @@ def test_the_rest_of_the_site_is_closed(kitchen: Account, path: str) -> None:
         "/media/quick_posts/2026/09/kaffe.jpg",
         "/static/manifest.json",
         "/kalender/no-such-token.ics",
-        "/admin/password-change",
-        "/admin/password-reset",
+        "/password-change",
+        "/password-reset",
     ],
 )
 def test_what_its_pages_need_is_not_gated(kitchen: Account, path: str) -> None:
@@ -209,7 +209,7 @@ def test_its_settings_list_only_what_it_can_be_sent(kitchen: Account) -> None:
     """Its own channel, posts addressed to the kitchen and comments on its own, broadcasts; nothing
     of a channel or feature it cannot open."""
     html = _client(kitchen).get("/notifikationer/indstillinger").content.decode()
-    assert "Køkkenet" in html and "Kommentarer på dine opslag" in html and "Generelle beskeder" in html
+    assert "Køkkenet" in html and "Kommentarer og svar" in html and "Generelle beskeder" in html
     assert "Nye opslag" in html
     assert "TV-Rezz" not in html and "Nye begivenheder" not in html and "Nævnt" not in html
 

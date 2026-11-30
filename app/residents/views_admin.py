@@ -57,8 +57,18 @@ from .permissions import View, current_resident
 
 def home(request: HttpRequest) -> HttpResponse:
     # The pending list rides on the front page as well as its own screen: the mail in
-    # residents.tasks is best-effort, and this is the one page every administrator opens.
-    return render(request, "siteadmin/home.html", {"pending_grants": admin_access.pending()})
+    # residents.tasks is best-effort, and this is the one page every administrator opens. Mails that
+    # did not go out lately are counted here for the same reason.
+    from core.views_admin import not_sent_since
+
+    return render(
+        request,
+        "siteadmin/home.html",
+        {
+            "pending_grants": admin_access.pending(),
+            "mails_not_sent": not_sent_since(timezone.now() - datetime.timedelta(hours=24)),
+        },
+    )
 
 
 # ---- Worker jobs: what waits, what runs, what ran, and what Beat will send next ----
@@ -193,6 +203,10 @@ class Job(_TaskName):
     progress: float | None = None
     progress_step: str = ""
     progressed_at: datetime.datetime | None = None
+    # From the worker's record: the job's peak memory, in bytes (core/job_memory.py).
+    peak_memory: int | None = None
+    peak_program: str = ""
+    peak_program_memory: int | None = None
 
     @property
     def state_label(self) -> str:
@@ -266,6 +280,9 @@ class Job(_TaskName):
         self.progress = record.progress
         self.progress_step = record.progress_step
         self.progressed_at = record.progressed_at
+        self.peak_memory = record.peak_memory
+        self.peak_program = record.peak_program
+        self.peak_program_memory = record.peak_program_memory
 
 
 class _ResultUnpickler(pickle.Unpickler):
