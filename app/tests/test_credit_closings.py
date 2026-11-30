@@ -9,11 +9,13 @@ from collections.abc import Iterator
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from django.conf import settings
 from django.core import mail
 from django.db import DatabaseError, connection, transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from core import mail as outbox
 from credit import anchors, closing, ledger, signing, statements
 from credit.ledger import LedgerError
 from credit.models import Anchor, AnchorDelivery, Book, Closing, CreditAccount, Posting, Statement, Transfer
@@ -178,6 +180,10 @@ def test_closing_delivers_its_anchor_by_mail_when_no_locked_bucket(
     delivery = AnchorDelivery.objects.get(anchor=made.anchor)
     assert delivery.way == "mail" and delivery.ok
     assert mail.outbox[-1].to == ["kasserer@gahk.dk"]
+    # A program's mail to the treasurers, no group's: the default sender, and replies to nobody.
+    assert mail.outbox[-1].from_email == settings.DEFAULT_FROM_EMAIL
+    assert mail.outbox[-1].reply_to == [settings.DEFAULT_REPLY_TO]
+    assert mail.outbox[-1].extra_headers["Auto-Submitted"] == "auto-generated"
     attached = mail.outbox[-1].attachments[0][1]
     assert bytes(made.anchor.anchor_hash).hex() in (
         attached.decode() if isinstance(attached, bytes) else attached
@@ -257,6 +263,8 @@ def test_last_months_statements_go_out_once_signed(history) -> None:  # noqa: AN
     assert statements.send_month(first.year, first.month) >= 1
     bobs = [m for m in mail.outbox if m.to == ["bob@gahk.dk"]]
     assert len(bobs) == 1
+    assert bobs[0].from_email == outbox.sender("GAHK Regnskabsgruppen")
+    assert bobs[0].reply_to == [settings.REGNSKAB_EMAIL]
     _name, pdf, kind = bobs[0].attachments[0]
     assert kind == "application/pdf" and _signed(pdf)
     sent = Statement.objects.get(holder=history.bob_o.holder, year=first.year, month=first.month)

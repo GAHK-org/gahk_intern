@@ -14,6 +14,7 @@ import datetime
 import hashlib
 import logging
 
+from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -136,7 +137,10 @@ def send_month(year: int, month: int) -> int:
                         f"Hej {holder.name}\n\nHer er kontoudtoget for dine GAHK-konti for {MONTHS[month - 1]} {year}. "
                         "Gem det: kontrolnumrene på det bruges til at tjekke, at ingen har ændret i historikken.\n"
                     ),
+                    # Regnskabsgruppen keeps the house's books, so a question about a statement goes to them.
+                    from_email=outbox.sender("GAHK Regnskabsgruppen"),
                     to=to,
+                    reply_to=[settings.REGNSKAB_EMAIL],
                 )
                 message.attach(f"gahk-konto-{year}-{month:02d}.pdf", pdf, "application/pdf")
                 with outbox.kind(outbox.Kind.BULK):
