@@ -434,17 +434,20 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         return redirect("opslagstavle:detail", pk=notice.pk)
 
     with send_once(request) as send:
-        if send.repeated:  # the same send, arriving twice (core.send_once)
-            return redirect("opslagstavle:detail", pk=notice.pk)
+        # The same send, arriving twice (core.send_once): the copy goes to the comment the first
+        # saved, a reply mid-thread included.
+        if send.repeated:
+            return redirect(send.landed or reverse("opslagstavle:detail", args=[notice.pk]))
         comment.notice = notice
         comment.author = current_resident(request)
         comment.parent = reply_parent(request, notice.comments.all())
         if image is not None:
             comment.image = image
         comment.save()
+        send.landed = services.comment_url(comment)
     services.notify_new_comment(comment)
     live.notice_changed(notice.pk)
-    return HttpResponseRedirect(services.comment_url(comment))
+    return HttpResponseRedirect(send.landed)
 
 
 @require_POST

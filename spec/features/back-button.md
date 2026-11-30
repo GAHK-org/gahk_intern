@@ -25,6 +25,7 @@ every page of intern.
 - "After a write" compares two times from the server's clock, the page's own and the last write's,
   so a phone with a wrong clock cannot fool it.
 - Previews and the push check the browser sends by itself are not writes; counting them would
-  reload pages for nothing.
+  reload pages for nothing. A reaction is a write, on a post or a comment alike: it is pressed by
+  the reader and shows on the pages before it.
 - Pages are not marked `no-store`. That would make Chrome load every page again on Back, and Chrome
   would still type sent text back into the form.

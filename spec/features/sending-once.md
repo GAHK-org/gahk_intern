@@ -2,7 +2,8 @@
 
 A message, reply, post or comment is saved once, however many times its button is pressed while it
 is being sent. Applies to every form on intern; the server-side guarantee covers Den Hurtige messages
-and replies and opslagstavle posts and comments.
+and replies, opslagstavle posts, and the comments and replies to comments on opslagstavlen and
+begivenheder.
 
 ## Rules
 
@@ -14,7 +15,7 @@ and replies and opslagstavle posts and comments.
   again at once.
 - Each form carries a send token, made when the form is drawn. A send whose token was already saved
   by the same person is not saved again; it is answered as the first was (the new post's page, the
-  updated feed or replies).
+  comment or reply just written, the updated feed or replies).
 - Sending the same text, or the same photo, again on purpose is a new send with a new token, and is
   saved.
 - A form that stays on the page after sending (Den Hurtige's composer and reply box) gets a new

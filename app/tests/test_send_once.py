@@ -9,10 +9,12 @@ from datetime import timedelta
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
+from django.utils import timezone
 
 from core.models import SentForm
 from core.send_once import KEPT
 from den_hurtige.models import QuickComment, QuickPost
+from events.models import Event, EventComment
 from opslagstavle import access as board_access
 from opslagstavle.models import Category, Notice, NoticeComment
 from residents.models import Resident
@@ -51,6 +53,14 @@ def media(settings: object, tmp_path: object) -> None:
     settings.MEDIA_ROOT = tmp_path  # type: ignore[attr-defined]
 
 
+def an_event(organiser: Resident) -> Event:
+    return Event.objects.create(
+        organiser=organiser,
+        title="Fællesspisning",
+        starts_at=(timezone.now() + timedelta(days=3)).replace(second=0, microsecond=0),
+    )
+
+
 def png() -> SimpleUploadedFile:
     return SimpleUploadedFile("billede.png", b"\x89PNG\r\n\x1a\n" + b"x" * 64, content_type="image/png")
 
@@ -61,16 +71,22 @@ def png() -> SimpleUploadedFile:
 def test_every_send_form_carries_its_own_token(client: Client, me: Resident) -> None:
     post = QuickPost.objects.create(author=me, content="Kaffe?")
     notice = Notice.objects.create(author=me, body="Fællesspisning")
+    NoticeComment.objects.create(notice=notice, author=me, body="Hvad skal vi have?")
+    event = an_event(me)
+    EventComment.objects.create(event=event, author=me, body="Hvornår starter vi?")
 
     pages = {
         "Den Hurtige": client.get("/den-hurtige/"),
         "thread panel": client.get(f"/den-hurtige/{post.pk}/traad", headers=HX),
         "new post": client.get("/opslagstavle/opret"),
         "post page": client.get(f"/opslagstavle/{notice.pk}"),
+        "event page": client.get(f"/begivenheder/{event.pk}"),
     }
 
     found = {name: tokens_in(page.content.decode()) for name, page in pages.items()}
     assert all(found.values()), found
+    # A comment box and the reply box under the one thread, each with its own.
+    assert len(found["post page"]) == len(found["event page"]) == 2, found
     every = [t for ts in found.values() for t in ts]
     assert len(set(every)) == len(every)  # a token per form, never shared
 
@@ -175,3 +191,53 @@ def test_a_comment_arriving_twice_is_saved_once(client: Client, me: Resident) ->
         client.post(f"/opslagstavle/{notice.pk}/kommentar", data)
 
     assert NoticeComment.objects.count() == 1
+
+
+def test_a_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Resident) -> None:
+    notice = Notice.objects.create(author=me, body="Fællesspisning fredag")
+    question = NoticeComment.objects.create(notice=notice, author=me, body="Hvad skal vi have?")
+    data = {"body": "Lasagne", "parent": str(question.pk), "send_token": token()}
+
+    first = client.post(f"/opslagstavle/{notice.pk}/kommentar", data)
+    second = client.post(f"/opslagstavle/{notice.pk}/kommentar", data)
+
+    reply = NoticeComment.objects.get(parent=question)
+    assert first["Location"] == second["Location"] == f"/opslagstavle/{notice.pk}#kommentar-{reply.pk}"
+
+
+# --- begivenheder -----------------------------------------------------------------------------------
+
+
+def test_an_event_comment_arriving_twice_is_saved_once(client: Client, me: Resident, media: None) -> None:
+    event = an_event(me)
+    sent = token()
+
+    for _ in range(2):
+        client.post(f"/begivenheder/{event.pk}/kommentar", {"body": "", "image": png(), "send_token": sent})
+
+    assert EventComment.objects.count() == 1
+
+
+def test_an_event_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Resident) -> None:
+    event = an_event(me)
+    question = EventComment.objects.create(event=event, author=me, body="Hvornår starter vi?")
+    data = {"body": "Kl. 18", "parent": str(question.pk), "send_token": token()}
+
+    first = client.post(f"/begivenheder/{event.pk}/kommentar", data)
+    second = client.post(f"/begivenheder/{event.pk}/kommentar", data)
+
+    reply = EventComment.objects.get(parent=question)
+    assert first["Location"] == second["Location"] == f"/begivenheder/{event.pk}#kommentar-{reply.pk}"
+
+
+def test_the_same_reply_sent_again_on_purpose_is_a_new_reply(client: Client, me: Resident) -> None:
+    event = an_event(me)
+    question = EventComment.objects.create(event=event, author=me, body="Hvornår starter vi?")
+
+    for _ in range(2):
+        client.post(
+            f"/begivenheder/{event.pk}/kommentar",
+            {"body": "Kl. 18", "parent": str(question.pk), "send_token": token()},
+        )
+
+    assert EventComment.objects.filter(parent=question).count() == 2
