@@ -567,6 +567,17 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 /* margin, radius and max-width undo a post's .prose-gahk img, which an embed is drawn inside. */
 .flix-embed-img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; max-width: none; margin: 0; border-radius: 0; object-fit: cover; object-position: center 20%; transition: transform .6s ease; }
 .flix-embed:hover .flix-embed-img { transform: scale(1.03); }
+/* With a mouse, the picture leans in further and follows it (gahkflix-embed.ts): --flix-pan-x and -y
+   say where the cursor is, -0.5 to 0.5 from the middle, and the picture moves the other way, so the
+   part under the cursor comes into view. Never further than the zoom leaves room for, so no edge
+   shows. Not on touch screens, where a tap opens the film, nor for anyone who asks for less motion. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .flix-embed { --flix-zoom: 1.08; }
+  .flix-embed-img { transition: transform .5s cubic-bezier(.2, .6, .2, 1); }
+  .flix-embed:hover .flix-embed-img {
+    transform: translate(calc(var(--flix-pan-x, 0) * (1 - var(--flix-zoom)) * 100%), calc(var(--flix-pan-y, 0) * (1 - var(--flix-zoom)) * 100%)) scale(var(--flix-zoom));
+  }
+}
 .flix-embed::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(77deg, rgba(0,0,0,.86) 0%, rgba(0,0,0,.42) 48%, rgba(0,0,0,0) 72%), linear-gradient(0deg, rgba(20,20,20,.92) 0%, rgba(20,20,20,0) 45%); }
 .flix-embed-logo { position: absolute; top: 14px; left: 20px; font-family: var(--flix-wordmark); font-size: 26px; line-height: 1; letter-spacing: .02em; color: var(--flix-red); text-shadow: 0 2px 10px rgba(0,0,0,.45); }
 .flix-embed-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: min(480px, 78%); padding: 64px 22px 22px; }

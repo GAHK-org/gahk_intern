@@ -102,10 +102,14 @@ widget where it stands:
   get a layout that fills the tile.
 - **A film** as a small GAHKFlix hero: the banner, the red wordmark, series, title, episode, release
   date, length, quality and description, `Afspil` (the player) and `Mere info` (the film's page), and
-  the reader's red progress bar. On a phone the words go under the banner. An upcoming premiere is
+  the reader's red progress bar. On a phone the words go under the banner. With a mouse, the banner
+  zooms in slightly on hover and pans after the cursor, never far enough to show an edge; not on
+  touch screens, nor with reduced motion. An upcoming premiere is
   drawn as GAHKFlix's premiere card: its thumbnail blurred as its uploader chose (never the banner),
   series, title, episode and `Premiere <moment>`, with nothing to play; its title opens the film's
-  page only for its uploader and the administrators. From the premiere on it is an ordinary film.
+  page only for those who may watch it early (its uploader, the administrators and, when its
+  uploader allows it, its cast), and for everybody else it neither zooms nor pans. From the premiere
+  on it is an ordinary film.
 - In the text an embed is `![Julefrokost 2026](album:12)`: a reference, not an address. A widget
   is drawn where its embed stands, between the text before it and the text after it, even on the
   next line or in the middle of a sentence. The feed shows the text and the first widget under it;
