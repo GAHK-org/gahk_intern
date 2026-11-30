@@ -1369,3 +1369,13 @@ def test_the_notifications_page_reloads_when_restored_by_back(make_resident: Cal
     c = Client()
     c.force_login(make_resident(email="back@gahk.dk"))
     assert "event.persisted" in c.get(reverse("notifications:index")).content.decode()
+
+
+def test_every_group_icon_is_a_symbol_of_the_sprite() -> None:
+    """A row draws `<use href="#i-<icon>">` from base.html's sprite, so a group whose icon is missing
+    there shows an empty slot. GAHKFlix's "film" was once taken out with the sidebar's rebrand."""
+    from django.template.loader import get_template
+
+    sprite = get_template("base.html").template.source  # type: ignore[attr-defined]
+    for group, icon in [*categories.GROUP_ICONS.items(), ("fallback", "inbox")]:
+        assert f'<symbol id="i-{icon}"' in sprite, group
