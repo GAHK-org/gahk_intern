@@ -760,6 +760,7 @@ DETAIL_FIELDS = (
     "released_on",
     "premiere_at",
     "premiere_blur",
+    "cast_preview",
     "series",
     "season",
     "episode",
@@ -783,6 +784,7 @@ def snapshot(video: Video) -> dict[str, Any]:
         "released_on": release.iso() if (release := video.release) else None,
         "premiere_at": premiere_value(video.premiere_at),
         "premiere_blur": video.premiere_blur,
+        "cast_preview": video.cast_preview,
         "series": video.series_id,
         "season": video.season,
         "episode": video.episode,
@@ -861,7 +863,7 @@ def apply_changes(
     }
     notes: list[str] = []
     fields: list[str] = []
-    for name in ("title", "description", "season", "episode", "part", "premiere_blur"):
+    for name in ("title", "description", "season", "episode", "part", "premiere_blur", "cast_preview"):
         if name in changes:
             setattr(video, name, changes[name])
             fields.append(name)

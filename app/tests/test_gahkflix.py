@@ -232,6 +232,8 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
             else {}
         ),
         "premiere_blur": current["premiere_blur"],
+        # A checkbox: sent only when ticked, as a browser does.
+        **({"cast_preview": "on"} if current.get("cast_preview", True) else {}),
         "series": str(current["series"] or ""),
         "season": str(current["season"] or ""),
         "episode": "" if current["episode"] is None else str(current["episode"]),  # 0 is a trailer
@@ -1237,7 +1239,9 @@ def test_an_upcoming_premiere_is_listed_but_not_opened(
     with django_capture_on_commit_callbacks(execute=True):
         published = client.post(
             reverse("gahkflix:publish", args=[video.pk]),
-            details(video, premiere_at=evening(2), premiere_blur=PremiereBlur.HEAVY),
+            # Its cast (plain) is kept out too here; that they may otherwise watch it early is
+            # test_the_cast_may_watch_an_upcoming_premiere_early.
+            details(video, premiere_at=evening(2), premiere_blur=PremiereBlur.HEAVY, cast_preview=False),
         )
     assert published.status_code == 302
     video.refresh_from_db()
@@ -2809,3 +2813,261 @@ def test_frame_times_are_spread_across_the_film() -> None:
     assert all(5 <= t <= 95 for t in times)
     assert times == sorted(times)
     assert all(int((t - 5) // 9) == index for index, t in enumerate(times))
+
+
+# --- Cast watching a premiere early ---------------------------------------------------------------
+
+
+@pytest.fixture
+def neighbour(make_resident: Callable[..., Resident]) -> Resident:
+    """A resident with access to GAHKFlix who is not in the film."""
+    return make_resident(email="nabo@gahk.dk", first_name="Frida", last_name="Nielsen")
+
+
+@pytest.fixture
+def uploader(make_resident: Callable[..., Resident]) -> Resident:
+    """An uploader who is no administrator, so their rights are their own."""
+    return make_resident(email="filmer@gahk.dk", first_name="Gorm", last_name="Jensen")
+
+
+def premiere_with_cast(owner: Resident, *cast: Resident, **fields: Any) -> Video:  # noqa: ANN401
+    """An upcoming premiere two days ahead, with a subtitle track, crediting `cast` (and somebody
+    from outside, known only by name)."""
+    fields.setdefault("premiere_at", evening(2))
+    video = make_video(owner, title="Julerevyen", **fields)
+    assert video.file is not None
+    track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
+    track.track.save("dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHemmeligt\n"), save=False)
+    track.save()
+    credits = [{"resident": r.pk, "name": "", "role": "Nisse"} for r in cast]
+    services.apply_changes(
+        video, {"cast": [*credits, {"resident": None, "name": "Ekstern Gæst", "role": ""}]}, owner
+    )
+    video.refresh_from_db()
+    return video
+
+
+def watch_urls(video: Video) -> list[str]:
+    """Everything it takes to watch a video: its page, the player as a page and as JSON, a stream,
+    its subtitles and its banner."""
+    assert video.file is not None
+    track = video.file.subtitles.get()
+    return [
+        reverse("gahkflix:detail", args=[video.pk]),
+        reverse("gahkflix:play", args=[video.pk]),
+        reverse("gahkflix:play", args=[video.pk]) + "?format=json",
+        reverse("gahkflix:stream", args=[video.pk, "hd"]),
+        reverse("gahkflix:subtitles", args=[video.pk, track.pk]),
+        reverse("gahkflix:picture", args=[video.pk, "banner"]),
+    ]
+
+
+def report_urls(video: Video) -> list[str]:
+    """What the player reports to while it plays."""
+    return [reverse("gahkflix:position", args=[video.pk]), reverse("gahkflix:record_view", args=[video.pk])]
+
+
+def download_urls(video: Video) -> list[str]:
+    return [reverse("gahkflix:download", args=[video.pk, variant]) for variant in ("hd", "original")]
+
+
+def can_watch(resident: Resident, video: Video) -> bool:
+    """Whether every part of watching opens for `resident`; asserts it is all or nothing."""
+    client = client_for(resident)
+    opened = [client.get(url).status_code in (200, 302) for url in watch_urls(video)]
+    opened += [
+        client.post(url, {"position": 30}, content_type="application/json").status_code == 200
+        for url in report_urls(video)
+    ]
+    assert len(set(opened)) == 1, opened
+    return opened[0]
+
+
+def can_download(resident: Resident, video: Video) -> bool:
+    client = client_for(resident)
+    got = [client.get(url).status_code in (200, 302) for url in download_urls(video)]
+    assert len(set(got)) == 1, got
+    return got[0]
+
+
+def test_cast_preview_is_on_by_default(admin: Resident) -> None:
+    from gahkflix.forms import VideoDetailsForm
+
+    assert Video._meta.get_field("cast_preview").default is True
+    video = make_video(admin, premiere_at=evening(2))
+    assert video.cast_preview is True
+    assert services.snapshot(video)["cast_preview"] is True
+    # The edit page offers it ticked, under the premiere.
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert page.context["form"]["cast_preview"].value() is True
+    assert 'name="cast_preview"' in page.content.decode()
+    assert "Medvirkende må se den før premieren" in page.content.decode()
+    # A form that never saw it keeps it on.
+    assert VideoDetailsForm(video=video).fields["cast_preview"].initial is True
+
+
+def test_the_cast_may_watch_an_upcoming_premiere_early(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    assert video.is_upcoming and video.cast_preview
+    assert can_watch(plain, video)
+    assert not can_watch(neighbour, video)
+    # Trying it out early is no viewing: nothing counts in the statistics.
+    reader = client_for(plain)
+    config = reader.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert config["viewing"] is None
+    assert "Hemmeligt" in reader.get(config["subtitles"][0]["url"]).content.decode()
+    assert reader.post(config["viewUrl"], {}, content_type="application/json").json() == {"counted": False}
+    assert not ViewEvent.objects.exists()
+    # Its page says why, and is a link from the premiere card for them, not for the neighbour.
+    page = reader.get(reverse("gahkflix:detail", args=[video.pk]))
+    assert "Du medvirker" in page.content.decode()
+    detail = reverse("gahkflix:detail", args=[video.pk])
+    assert f'href="{detail}"' in reader.get(reverse("gahkflix:home")).content.decode()
+    assert f'href="{detail}"' not in client_for(neighbour).get(reverse("gahkflix:home")).content.decode()
+
+
+def test_the_cast_gets_nothing_more_than_watching(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    """No download — a file kept outlives the premiere — no editing, no history, no statistics."""
+    video = premiere_with_cast(uploader, plain)
+    reader = client_for(plain)
+    assert not can_download(plain, video)
+    page = reader.get(reverse("gahkflix:detail", args=[video.pk]))
+    assert page.context["stats"] is None and not page.context["can_edit"]
+    assert not page.context["can_view_history"]
+    content = page.content.decode()
+    assert reverse("gahkflix:download", args=[video.pk, "hd"]) not in content
+    assert reverse("gahkflix:edit", args=[video.pk]) not in content
+    assert reader.get(reverse("gahkflix:edit", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, cast_preview=False)
+    ).status_code in (
+        403,
+        404,
+    )
+    assert reader.get(reverse("gahkflix:history", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(reverse("gahkflix:unpublish", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(reverse("gahkflix:delete", args=[video.pk])).status_code in (403, 404)
+    video.refresh_from_db()
+    assert video.cast_preview and video.is_upcoming and not video.is_binned
+
+
+def test_the_cast_may_not_watch_early_when_it_is_turned_off(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain, cast_preview=False)
+    for resident in (plain, neighbour):
+        assert not can_watch(resident, video)
+        assert not can_download(resident, video)
+    # Its card is no link for them.
+    detail = reverse("gahkflix:detail", args=[video.pk])
+    assert f'href="{detail}"' not in client_for(plain).get(reverse("gahkflix:home")).content.decode()
+
+
+def test_a_credit_by_name_only_opens_nothing(open_gate: None, uploader: Resident, plain: Resident) -> None:
+    """Somebody credited by name, not as a resident, is nobody's account — even if the name is theirs."""
+    video = premiere_with_cast(uploader)
+    CastMember.objects.create(video=video, resident=None, name=plain.full_name, role="Nisse")
+    assert not can_watch(plain, video)
+
+
+def test_the_cast_of_a_draft_or_a_binned_premiere_gets_nothing(
+    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+) -> None:
+    draft = premiere_with_cast(uploader, plain)
+    Video.objects.filter(pk=draft.pk).update(published_at=None)
+    draft.refresh_from_db()
+    assert draft.is_draft and draft.premiere_to_come and draft.cast_preview
+    assert not can_watch(plain, draft)
+    assert can_watch(uploader, draft) and can_watch(admin, draft)
+
+    binned = premiere_with_cast(uploader, plain)
+    Video.objects.filter(pk=binned.pk).update(deleted_at=timezone.now())
+    binned.refresh_from_db()
+    assert binned.is_binned and binned.cast_preview
+    assert not can_watch(plain, binned)
+    assert not can_watch(uploader, binned)
+    assert can_watch(admin, binned)
+
+
+def test_the_uploader_and_the_administrators_watch_a_premiere_either_way(
+    open_gate: None, uploader: Resident, admin: Resident, member: Resident, plain: Resident
+) -> None:
+    for on in (True, False):
+        video = premiere_with_cast(uploader, plain, cast_preview=on)
+        for resident in (uploader, admin, member):
+            assert can_watch(resident, video), (resident, on)
+            assert can_download(resident, video), (resident, on)
+
+
+def test_at_its_premiere_everybody_watches_whatever_the_setting(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    for on in (True, False):
+        moment = evening(2)
+        video = premiere_with_cast(uploader, plain, premiere_at=moment, cast_preview=on)
+        just_before = moment - timedelta(seconds=1)
+        with patch("django.utils.timezone.now", return_value=just_before):
+            assert video.is_upcoming
+            assert can_watch(plain, video) is on
+            assert not can_watch(neighbour, video)
+            assert not can_download(plain, video) and not can_download(neighbour, video)
+        for now in (moment, moment + timedelta(days=1)):
+            with patch("django.utils.timezone.now", return_value=now):
+                assert video.is_released
+                for resident in (plain, neighbour):
+                    assert can_watch(resident, video), (resident, on, now)
+                    assert can_download(resident, video), (resident, on, now)
+
+
+def test_the_uploader_turns_cast_preview_off_and_on_in_the_form(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    client = client_for(uploader)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    assert client.post(edit, details(video, cast_preview=False)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is False and not can_watch(plain, video)
+    event = video.events.filter(kind=VideoEvent.Kind.EDITED).latest("pk")
+    assert "cast_preview" in event.changes
+    history = client.get(reverse("gahkflix:history", args=[video.pk])).content.decode()
+    assert "Medvirkende må se den før premieren" in history
+
+    assert client.post(edit, details(video, cast_preview=True)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is True and can_watch(plain, video)
+
+
+def test_an_administrator_may_turn_cast_preview_off(
+    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    assert client_for(admin).post(edit, details(video, cast_preview=False)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is False
+
+
+def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: Resident) -> None:
+    """The box shows only with a premiere: a video saved without one keeps the setting it has, so
+    giving it a premiere later starts from it."""
+    video = make_video(uploader, released_on=date(2020, 1, 1))
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    posted = details(video)
+    posted.pop("cast_preview", None)
+    assert client_for(uploader).post(edit, posted).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is True
+
+
+def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) -> None:
+    from gahkflix.views import describe
+
+    video = make_video(admin, premiere_at=evening(2))
+    change = ChangeRequest(kind=ChangeRequest.Kind.EDIT, video=video, changes={"cast_preview": False})
+    [row] = describe(change)
+    assert row == {"label": "Medvirkende må se den før premieren", "before": "Ja", "after": "Nej"}

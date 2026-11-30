@@ -23,7 +23,7 @@
             <div>
               <h3><a href="{% url 'gahkflix:detail' video.pk %}">{{ video.title }}</a></h3>
               <p><span class="flix-state is-premiere">Premiere {{ video.premiere_label }}</span></p>
-              <p>Alle kan se titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Kun du og administratorerne kan åbne den før premieren.</p>
+              <p>Alle kan se titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Kun du og administratorerne{% if video.cast_preview %} og de medvirkende{% endif %} kan åbne den før premieren.</p>
             </div>
             <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:edit' video.pk %}">Rediger</a>
           </div>
