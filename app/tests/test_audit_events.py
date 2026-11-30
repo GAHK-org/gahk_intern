@@ -1,6 +1,7 @@
 """What begivenheder leaves in the audit trail (events.auditing)."""
 
 import datetime
+import uuid
 from collections.abc import Callable
 
 import pytest
@@ -210,3 +211,20 @@ def test_reacting_to_a_comment_leaves_no_trail(client: Client, anton: Resident) 
     assert EventCommentReaction.objects.exists()
     assert actions("events.") == []
     assert not events().filter(unclaimed=True).exists()
+
+
+def test_a_comment_arriving_twice_is_recorded_once(client: Client, anton: Resident) -> None:
+    """The trail event runs inside send_once's first-time branch (core.send_once): a copy with the
+    same token saves nothing, so it records nothing."""
+    event = make_event(anton)
+    client.force_login(anton)
+    comment = {"body": "Velkommen", "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(f"{EVENTS}{event.pk}/kommentar", comment)
+    question = EventComment.objects.get()
+    reply = {"body": "Tak", "parent": str(question.pk), "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(f"{EVENTS}{event.pk}/kommentar", reply)
+
+    assert EventComment.objects.count() == 2
+    assert actions("events.") == ["events.comment.posted", "events.comment.replied"]

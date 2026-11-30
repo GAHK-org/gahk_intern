@@ -1,5 +1,6 @@
 """What Den Hurtige leaves in the audit trail (den_hurtige.auditing)."""
 
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -95,3 +96,20 @@ def test_reactions_leave_no_trail(client: Client, make_resident: Callable[..., R
 
     assert actions("den_hurtige.") == []
     assert not events().filter(unclaimed=True).exists()
+
+
+def test_a_send_arriving_twice_is_recorded_once(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    """The trail event runs inside send_once's first-time branch (core.send_once): a second press or a
+    retry with the same token saves nothing, so it records nothing."""
+    client.force_login(make_resident(email="anna@gahk.dk"))
+    message = {"content": "Kaffe?", "duration": "60", "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(FEED_URL + "opret", message, headers={"HX-Request": "true"})
+    post = QuickPost.objects.get()
+    reply = {"content": "Ja tak", "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(f"{FEED_URL}{post.pk}/kommentar", reply, headers={"HX-Request": "true"})
+
+    assert actions("den_hurtige.") == ["den_hurtige.message.posted", "den_hurtige.reply.posted"]

@@ -1,6 +1,7 @@
 """What opslagstavlen leaves in the audit trail (opslagstavle.auditing)."""
 
 import json
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -165,3 +166,26 @@ def test_reacting_to_a_comment_leaves_no_trail(client: Client, bo: Resident) -> 
     assert NoticeCommentReaction.objects.exists()
     assert actions("opslagstavle.") == []
     assert not events().filter(unclaimed=True).exists()
+
+
+def test_a_send_arriving_twice_is_recorded_once(client: Client, bo: Resident) -> None:
+    """The trail event runs inside send_once's first-time branch (core.send_once): a copy of a post,
+    comment or reply with the same token saves nothing, so it records nothing."""
+    client.force_login(bo)
+    post = {"category": Category.NYT, "body": "Fællesspisning fredag", "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(BOARD + "opret", post)
+    notice = Notice.objects.get()
+    comment = {"body": "Hvem laver mad?", "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(f"{BOARD}{notice.pk}/kommentar", comment)
+    question = NoticeComment.objects.get()
+    reply = {"body": "Det gør jeg", "parent": str(question.pk), "send_token": str(uuid.uuid4())}
+    for _ in range(2):
+        client.post(f"{BOARD}{notice.pk}/kommentar", reply)
+
+    assert actions("opslagstavle.") == [
+        "opslagstavle.notice.posted",
+        "opslagstavle.comment.posted",
+        "opslagstavle.comment.replied",
+    ]
