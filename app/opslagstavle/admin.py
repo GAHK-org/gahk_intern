@@ -22,7 +22,7 @@ class NoticeAdmin(ReadOnlyAdmin):
 
 @admin.register(NoticeComment)
 class NoticeCommentAdmin(ReadOnlyAdmin):
-    list_display = ("author", "notice", "created_at")
+    list_display = ("author", "notice", "parent", "created_at")
 
 
 @admin.register(NoticeImage)
