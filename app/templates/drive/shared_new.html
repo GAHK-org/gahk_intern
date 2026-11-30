@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load send_once %}
 {% block title %}Opret delt mappe - Drive - GAHK Intern{% endblock %}
 {% block content_width %}max-w-3xl{% endblock %}
 
@@ -15,7 +16,7 @@
   </p>
 
   <form method="post" class="drive-form">
-    {% csrf_token %}
+    {% csrf_token %}{% send_token %}
     <label>Navn <input type="text" name="name" maxlength="200" value="{{ name }}" required></label>
 
     <fieldset>
