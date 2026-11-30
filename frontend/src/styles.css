@@ -168,6 +168,12 @@
   .nav-item.active { background:var(--green-050); color:var(--green-700); font-weight:650; }
   .nav-item.active .ni { color:var(--green); }
   .nav-item.active::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--green); }
+  /* GAHKFlix's entry in its own brand (base.html): the icon of its pages and the red wordmark of their
+     header (gahkflix.css .flix-logo, same font stack and red), scaled to sit on the menu's line. The red
+     stays when it is the current page; the green bar beside it still marks that. */
+  .nav-item-flix .ni-flix { border-radius:4px; }
+  .nav-flix-wordmark { font-family:"Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif; font-size:17px; font-weight:400; letter-spacing:.04em; text-transform:uppercase; color:#e50914; }
+  .nav-item-flix.active { font-weight:400; }
   .side-foot { margin-top:auto; padding:10px 6px 4px; }
   .side-foot .clock { display:flex; align-items:center; gap:7px; background:var(--warn-bg); color:var(--brass-ink); border:1px solid var(--warn-line); border-radius:8px; padding:7px 9px; font-weight:600; font-size:12px; }
   .backdrop { display:none; }

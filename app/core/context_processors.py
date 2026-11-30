@@ -58,9 +58,10 @@ def _nav_intern(roles: Collection[str], user_pk: int) -> list[NavSection]:
     oversigt.append((reverse("directory"), "Alumneliste", "list"))
     if photo_album_allowed(roles):
         oversigt.append((reverse("photo_album:index"), "Fotoalbum", "photo"))
-    # Open too, and kept conditional for the reason given above.
+    # Open too, and kept conditional for the reason given above. "gahkflix" is no sprite icon: base.html
+    # draws this one entry in GAHKFlix's own colours, its icon and red wordmark, as its pages do.
     if gahkflix_allowed(roles):
-        oversigt.append((reverse("gahkflix:home"), "GAHKFlix", "film"))
+        oversigt.append((reverse("gahkflix:home"), "GAHKFlix", "gahkflix"))
     vaerelser: list[NavItem] = [
         (reverse("soegvaerelse:soeg"), "Søg værelse", "house"),
         (reverse("vaerelsestjek:overview"), "Værelsestjek", "inspect"),  # open to every resident
