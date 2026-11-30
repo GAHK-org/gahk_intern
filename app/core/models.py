@@ -170,6 +170,12 @@ class WorkerJobLog(models.Model):
     progress = models.FloatField(null=True, blank=True)
     progress_step = models.CharField(max_length=200, blank=True)
     progressed_at = models.DateTimeField(null=True, blank=True)
+    # Its peak memory in bytes (core/job_memory.py): the worker process's own, and the largest
+    # program's it ran (ffmpeg) with that program's name. Written as it runs, so a job killed for
+    # running out keeps what it had reached. Empty where it was not measured (not on Linux).
+    peak_memory = models.PositiveBigIntegerField(null=True, blank=True)
+    peak_program = models.CharField(max_length=64, blank=True)
+    peak_program_memory = models.PositiveBigIntegerField(null=True, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["finished_at"]), models.Index(fields=["parent_id"])]
@@ -258,3 +264,25 @@ class OutgoingMail(models.Model):
 
     def __str__(self) -> str:
         return f"{self.subject} → {self.recipients} ({self.get_status_display()})"
+
+
+class SentForm(models.Model):
+    """A form send already saved, by the token the form carried (core/send_once.py).
+
+    A second request with the same token is the same send arriving again, and is answered as the
+    first was instead of being saved twice. `landed` is where the first one went, for the views
+    whose answer depends on what was saved (the new post's page).
+
+    Kept a day: a page older than that is reloaded long before anyone sends from it again.
+    """
+
+    resident = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    token = models.UUIDField()
+    landed = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["resident", "token"], name="sentform_once_per_token")]
+
+    def __str__(self) -> str:
+        return f"{self.resident_id} {self.token}"

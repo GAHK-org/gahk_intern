@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from django.core.management import call_command
+from django.test import Client
 
 from audit import trail
 from audit.models import AuditEvent
@@ -259,6 +260,7 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
     """The mail page needs a mail in every state, and seeding must send none of them (core.demo)."""
     from datetime import timedelta
 
+    from django.conf import settings as django_settings
     from django.core import mail as django_mail
     from django.utils import timezone
 
@@ -295,6 +297,11 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
     failed = list(mails.filter(status=Status.FAILED))
     assert any(outbox.can_send_again(m, now) for m in failed), "a failure to try Send igen on"
     assert any(not m.payload for m in failed), "an old failure the purge has emptied"
+    # Made as the sending code makes them: from the one sender, with a Reply-To and the automatic headers.
+    kept = [m.payload for m in mails.exclude(payload={})]
+    assert kept
+    assert all(p["from_email"].endswith(f"<{django_settings.MAIL_SENDER}>") for p in kept)
+    assert all(p["reply_to"] and p["headers"]["Auto-Submitted"] == "auto-generated" for p in kept)
 
     # Spread over time, so each period filter shows a different set.
     ages = [now - m.created_at for m in mails]
@@ -315,6 +322,109 @@ def test_seed_demo_leaves_no_mail_waiting_for_a_backend_that_really_sends(settin
 
     assert not OutgoingMail.objects.filter(status=OutgoingMail.Status.QUEUED).exists()
     assert OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exists()
+
+
+@pytest.mark.django_db
+def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
+    """`task seed` gives Administration → Mails something in every place: each status in the filter,
+    the bulk mails the rate limit holds back, the mails waiting again, a failure to send again — and
+    the admin summary's MAILS section a failure of last month."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+
+    page = client.get(reverse("siteadmin:mails")).content.decode()
+
+    for label in ("I kø", "Sendes", "Sendt", "Fejlet", "Udløbet", "Ukendt"):
+        assert label in page
+    assert "3 masseudsendelser venter" in page
+    assert "Prøves igen (2)" in page
+    failed = OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exclude(payload={}).first()
+    assert "Send igen" in client.get(reverse("siteadmin:mail_detail", args=[failed.pk])).content.decode()
+    # Last month's mail in the admin summary, a failure included.
+    from core.admin_summary import compose
+
+    assert "  Fejlet: 1" in compose()[1]
+
+
+@pytest.mark.django_db
+def test_the_seeded_mails_carry_their_groups_sender_and_reply_to(settings: object) -> None:
+    """Made by the code that sends them, the demo's mails go through core.mail's sender logic: the
+    ones still holding their content show the group's name, its Reply-To and the automatic headers."""
+    from core import mail as outbox
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the outbox test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    kept = OutgoingMail.objects.exclude(payload={})
+
+    overview = kept.filter(subject__startswith="Ølkælderoversigt", status=OutgoingMail.Status.QUEUED).first()
+    assert overview.payload["from_email"] == f"GAHK Ølkælderen <{settings.MAIL_SENDER}>"  # type: ignore[attr-defined]
+    assert overview.payload["reply_to"] == [settings.OELKAELDER_EMAIL]  # type: ignore[attr-defined]
+    reset = kept.get(kind=OutgoingMail.Kind.INTERACTIVE)
+    assert reset.payload["reply_to"] == [settings.DEFAULT_REPLY_TO]  # type: ignore[attr-defined]
+    assert all(m.payload["headers"] == outbox.AUTOMATIC_HEADERS for m in kept)
+
+
+@pytest.mark.django_db
+def test_seed_demo_fills_the_worker_jobs_page_in_every_state(client: Client) -> None:
+    """No worker has run in a seeded database, and none on a Mac measures memory, so the page would
+    be empty: every state it shows comes from the seed, through the page's own queries."""
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from core.models import WorkerJobLog
+    from core.worker_jobs_demo import task_id
+    from residents.views_admin import JobFilters, _child_jobs, _history_counts, _job_details, _running
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    now = timezone.now()
+
+    running = _running(now)
+    live = [job for job in running if not job.over_time_limit]
+    assert {job.task for job in live} == {
+        "gahkflix.tasks.process_video_file",
+        "photo_album.tasks.build_media_derivatives",
+    }
+    encode = next(job for job in live if job.progress is not None)
+    assert encode.task_context.startswith("Video: ")
+    assert encode.task_context.endswith("(Revy)")
+    assert [job.task for job in running if job.over_time_limit] == ["gahkflix.tasks.recover_stalled"]
+
+    counts = _history_counts(JobFilters(include_children=True))
+    assert (counts["FAILURE"], counts["STARTED"]) == (3, 3)
+    assert counts["SUCCESS"] > 40
+
+    # Memory: so far while it runs, ffmpeg the largest; near the limit for the one that ran out; and
+    # "–" where it was not measured.
+    lost = WorkerJobLog.objects.get(task_id=task_id("encode-lost"))
+    assert lost.peak_memory > 1400 * 1024 * 1024
+    assert lost.peak_program == "ffmpeg"
+    assert WorkerJobLog.objects.get(task_id=task_id("encode-unmeasured")).peak_memory is None
+    assert WorkerJobLog.objects.get(task_id=task_id("upload/running")).peak_memory is None
+
+    # The import names its ZIP and albums, and lists a thumbnail sub-job per picture.
+    album_import, _record = _job_details(task_id("album-import"), now)
+    assert album_import.task_context.startswith("ZIP: sommerfest-2026.zip (mappe: 2026); albummer: ")
+    children, child_counts = _child_jobs(task_id("album-import"))
+    assert child_counts == {"SUCCESS": 17}
+    assert all(child.task_context.startswith("Medie: ") for child in children)
+
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    assert client.get(reverse("siteadmin:worker_jobs")).status_code == 200
+    page = client.get(reverse("siteadmin:worker_job_detail", args=[task_id("encode-running")]))
+    assert "(ffmpeg) · indtil nu" in page.content.decode()
+
+    # Seeding again replaces the jobs rather than adding to them.
+    total = WorkerJobLog.objects.count()
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    assert WorkerJobLog.objects.count() == total
 
 
 @pytest.mark.django_db
