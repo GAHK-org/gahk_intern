@@ -71,6 +71,7 @@ Drive
 - At creation the moderator sets an expiry date (default 6 months, at most 2 years after creation) and chooses whether the folder is deleted or archived when it expires. Moderators can move the date within those 2 years. The choice can change from archive to delete, never from delete to archive.
 - Moderators are notified 14 days before expiry, and again if the date is moved. A Delt mappe expires the day after its expiry date.
 - Two Delte mapper may have the same name: refusing a name would tell that a Delt mappe of that name exists.
+  So `Opret` is sent once (sending-once.md): a retry after a dropped connection does not make a second.
 - Moderators can delete a Delt mappe once it is empty, like any folder.
 - Deletion at expiry is permanent, with no bin.
 - An archived Delt mappe moves to `Delte mapper/<year it was created>/<name>` (with `(2)` added if the name is taken). It becomes read-only for every resident, its real name is shown to everyone, and it never expires.
