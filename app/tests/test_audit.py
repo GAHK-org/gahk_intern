@@ -20,7 +20,7 @@ from audit.models import AppendOnlyError, AuditChange, AuditEntity, AuditEvent
 from core.models import OutgoingMail
 from residents.models import AdminAccessGrant, Resident, Role, RoleAssignment, active_period
 
-LOGIN = "/admin/login"
+LOGIN = "/login"
 
 # Apps whose models are not in the trail yet; each is taken off as it is audited. The coverage test
 # below holds every other app to: each model registered, or exempted with a reason.
@@ -332,7 +332,7 @@ def test_a_login_and_a_logout(make_resident: Callable[..., Resident]) -> None:
     anna = make_resident(email="anna@gahk.dk", password="rigtig")
     client = Client(REMOTE_ADDR="10.0.0.7")
     client.post(LOGIN, {"username": "anna@gahk.dk", "password": "rigtig"})
-    client.post("/admin/logout")
+    client.post("/logout")
 
     login, logout = AuditEvent.objects.order_by("id")
     assert (login.action, login.actor_id, login.ip, login.source) == (
@@ -397,20 +397,20 @@ def test_password_change_and_reset(make_resident: Callable[..., Resident]) -> No
     client = Client()
     client.force_login(anna)
     client.post(
-        "/admin/password-change",
+        "/password-change",
         {
             "old_password": "rigtig",
             "new_password1": "Et-nyt-kodeord-42",
             "new_password2": "Et-nyt-kodeord-42",
         },
     )
-    Client().post("/admin/password-reset", {"email": "anna@gahk.dk"})
-    Client().post("/admin/password-reset", {"email": "ingen@gahk.dk"})
+    Client().post("/password-reset", {"email": "anna@gahk.dk"})
+    Client().post("/password-reset", {"email": "ingen@gahk.dk"})
     assert len(mail.outbox) == 1
     uid = urlsafe_base64_encode(force_bytes(anna.pk))
     token = default_token_generator.make_token(Resident.objects.get(pk=anna.pk))
     reset = Client()
-    url = reset.get(f"/admin/reset/{uid}/{token}/").url
+    url = reset.get(f"/password-reset/{uid}/{token}/").url
     reset.post(url, {"new_password1": "Endnu-et-kodeord-7", "new_password2": "Endnu-et-kodeord-7"})
 
     changed, asked, asked_unknown, completed = AuditEvent.objects.exclude(action="auth.login").order_by("id")
@@ -496,20 +496,18 @@ def _failed_mail(recipient: str, status: str = "failed") -> OutgoingMail:
 def test_the_outbox_itself_is_left_out_but_sending_a_mail_again_is_an_event(
     make_resident: Callable[..., Resident], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The deliverer rewrites a mail on every attempt (core.auditing); a person sending one again acts."""
+    """The deliverer rewrites a mail on every attempt (core.auditing); a person sending one again from
+    the mail page acts."""
     from core import mail as outbox
 
     monkeypatch.setattr(outbox, "_schedule_delivery", lambda mail_kind: None)
-    admin = make_resident(email="admin@gahk.dk", roles=[Role.ADMINISTRATOR], is_superuser=True)
+    admin = make_resident(email="admin@gahk.dk", roles=[Role.ADMINISTRATOR])
     failed, sent = _failed_mail("anna@gahk.dk"), _failed_mail("bo@gahk.dk", status="sent")
     assert not AuditEvent.objects.exists(), "queueing and delivering a mail writes no event"
     client = Client()
     client.force_login(admin)
 
-    client.post(
-        "/django-admin/core/outgoingmail/",
-        {"action": "send_again", "_selected_action": [failed.pk, sent.pk]},
-    )
+    client.post(reverse("siteadmin:mail_send_again", args=[failed.pk]))
 
     event = AuditEvent.objects.get(action="core.mail.sent_again")
     assert (event.actor, event.details, event.unclaimed) == (admin, {"count": 1}, False)
@@ -518,7 +516,7 @@ def test_the_outbox_itself_is_left_out_but_sending_a_mail_again_is_an_event(
     assert mail_entity.name == "Alumneregning → anna@gahk.dk"
     assert OutgoingMail.objects.get(pk=failed.pk).status == OutgoingMail.Status.QUEUED
 
-    client.post("/django-admin/core/outgoingmail/", {"action": "send_again", "_selected_action": [sent.pk]})
+    client.post(reverse("siteadmin:mail_send_again", args=[sent.pk]))
     assert AuditEvent.objects.filter(action="core.mail.sent_again").count() == 1, "nothing sent again"
 
 
