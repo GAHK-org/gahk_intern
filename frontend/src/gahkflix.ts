@@ -712,7 +712,9 @@ function initTagEditor(): void {
 // episodes of the season chosen, each titled. Free numbers — the next one, and any gaps — can be
 // picked; taken ones are shown but cannot. Typing any number is still allowed: an earlier season or
 // episode is as good as the next. Episode 0 is the season's trailer; an episode already in parts
-// (1.I, 1.II) can still be picked, for another part (the "Del" select beside it).
+// (1.I, 1.II) can still be picked, for another part (the "Del" select beside it). Most episodes are in
+// one piece, so "Del" is shown only when it is needed: the number is taken in the season, or the
+// video already has a part.
 
 type EpisodeNumber = { season: number | null; episode: number | null; part: number | null; title: string };
 type NumberOption = { value: number; label: string; tag: string; taken: boolean };
@@ -776,8 +778,27 @@ function initNumberPickers(): void {
     episode: row.querySelector<HTMLInputElement>('[data-flix-number="episode"]')!,
   };
 
+  const part = row.querySelector<HTMLElement>("[data-flix-part]");
+  const partSelect = part?.querySelector("select");
+  const partHelp = document.querySelector<HTMLElement>("[data-flix-part-help]");
+  const showPart = () => {
+    if (!part || !partSelect) return;
+    const season = inputs.season.value ? Number(inputs.season.value) : null;
+    const episode = inputs.episode.value ? Number(inputs.episode.value) : null;
+    const taken =
+      episode !== null &&
+      (numbers[series?.value ?? ""] ?? []).some((other) => other.season === season && other.episode === episode);
+    const visible = partSelect.value !== "" || taken;
+    part.hidden = !visible;
+    if (partHelp) partHelp.hidden = !visible;
+  };
+  showPart();
+  series?.addEventListener("change", showPart);
+  partSelect?.addEventListener("change", showPart);
+
   for (const kind of ["season", "episode"] as const) {
     const input = inputs[kind];
+    input.addEventListener("input", showPart);
     const list = row.querySelector<HTMLUListElement>(`[data-numbers-for="${kind}"]`)!;
     const show = () => {
       list.replaceChildren();
@@ -804,6 +825,7 @@ function initNumberPickers(): void {
               event.preventDefault(); // keep the focus, so the list does not close before the click
               input.value = String(option.value);
               list.hidden = true;
+              showPart();
             });
           }
           list.append(item);

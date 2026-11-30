@@ -2339,6 +2339,21 @@ def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None
     assert "S1:A1.II" in client.get(reverse("gahkflix:detail", args=[part.pk])).content.decode()
 
 
+def test_the_part_select_is_hidden_until_it_is_needed(admin: Resident) -> None:
+    """Most episodes are in one piece: "Del" starts hidden, unless the video already has a part (the
+    page's script also shows it once the episode number is taken in the season)."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    whole = make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    in_parts = make_video(admin, title="Finale, del 2", series=series, season=1, episode=2, part=2)
+    client = client_for(admin)
+    page = client.get(reverse("gahkflix:edit", args=[whole.pk])).content.decode()
+    assert re.search(r"<div data-flix-part hidden>", page)
+    assert re.search(r"<span data-flix-part-help hidden>", page)
+    page = client.get(reverse("gahkflix:edit", args=[in_parts.pk])).content.decode()
+    assert re.search(r"<div data-flix-part>", page)
+    assert re.search(r"<span data-flix-part-help>", page)
+
+
 def test_a_late_change_of_part_is_proposed_and_applied_with_it(
     admin: Resident, admin2: Resident, member: Resident
 ) -> None:
