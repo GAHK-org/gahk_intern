@@ -711,9 +711,12 @@ function initTagEditor(): void {
 // Digits only, and a dropdown under each field of what the series already has: its seasons, and the
 // episodes of the season chosen, each titled. Free numbers — the next one, and any gaps — can be
 // picked; taken ones are shown but cannot. Typing any number is still allowed: an earlier season or
-// episode is as good as the next.
+// episode is as good as the next. Episode 0 is the season's trailer; an episode already in parts
+// (1.I, 1.II) can still be picked, for another part (the "Del" select beside it). Most episodes are in
+// one piece, so "Del" is shown only when it is needed: the number is taken in the season, or the
+// video already has a part, or the editor asks for it ("Del afsnittet op i dele").
 
-type EpisodeNumber = { season: number | null; episode: number | null; title: string };
+type EpisodeNumber = { season: number | null; episode: number | null; part: number | null; title: string };
 type NumberOption = { value: number; label: string; tag: string; taken: boolean };
 
 function numberOptions(
@@ -722,31 +725,55 @@ function numberOptions(
   season: number | null,
 ): NumberOption[] {
   if (kind === "season") {
-    const counts = new Map<number, number>();
-    for (const row of rows) if (row.season) counts.set(row.season, (counts.get(row.season) ?? 0) + 1);
+    // Episodes, as the series' card counts them: one in parts is one, and a trailer (0) is none.
+    const episodesOf = new Map<number, Set<number | string>>();
+    rows.forEach((row, index) => {
+      if (!row.season) return;
+      const episodes = episodesOf.get(row.season) ?? new Set();
+      if (row.episode !== 0) episodes.add(row.episode ?? `unnumbered-${index}`);
+      episodesOf.set(row.season, episodes);
+    });
+    const counts = new Map([...episodesOf].map(([season, episodes]) => [season, episodes.size]));
     const seasons = [...counts.keys()].sort((a, b) => a - b);
     const next = (seasons.at(-1) ?? 0) + 1;
     return [
       ...seasons.map((value) => ({
         value,
         label: `Sæson ${value}`,
-        tag: `${counts.get(value)} afsnit`,
+        tag: counts.get(value) ? `${counts.get(value)} afsnit` : "kun trailer",
         taken: false,
       })),
       { value: next, label: `Sæson ${next}`, tag: seasons.length ? "ny" : "første", taken: false },
     ];
   }
-  const episodes = new Map<number, string>();
-  for (const row of rows) if (row.episode && row.season === season) episodes.set(row.episode, row.title);
-  const highest = Math.max(0, ...episodes.keys());
+  // Each number's episode in one piece, and its parts as "I: title".
+  const whole = new Map<number, string>();
+  const parts = new Map<number, [number, string][]>();
+  for (const row of rows) {
+    if (row.episode === null || row.season !== season) continue;
+    if (row.part) {
+      const list = parts.get(row.episode) ?? [];
+      list.push([row.part, row.title]);
+      parts.set(row.episode, list);
+    } else whole.set(row.episode, row.title);
+  }
+  const highest = Math.max(0, ...whole.keys(), ...parts.keys());
   const options: NumberOption[] = [];
-  for (let value = 1; value <= highest + 1; value++) {
-    const title = episodes.get(value);
-    if (title !== undefined) options.push({ value, label: `Afsnit ${value} · ${title}`, tag: "findes", taken: true });
-    else options.push({ value, label: `Afsnit ${value}`, tag: value > highest ? "næste" : "ledigt", taken: false });
+  for (let value = 0; value <= highest + 1; value++) {
+    const name = value === 0 ? "Trailer (afsnit 0)" : `Afsnit ${value}`;
+    const title = whole.get(value);
+    const inParts = parts
+      .get(value)
+      ?.sort((a, b) => a[0] - b[0])
+      .map(([part, partTitle]) => `${ROMAN[part - 1]}: ${partTitle}`);
+    if (title !== undefined) options.push({ value, label: `${name} · ${title}`, tag: "findes", taken: true });
+    else if (inParts) options.push({ value, label: `${name} · ${inParts.join(", ")}`, tag: "i dele", taken: false });
+    else options.push({ value, label: name, tag: value > highest ? "næste" : "ledigt", taken: false });
   }
   return options;
 }
+
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
 function initNumberPickers(): void {
   const row = document.querySelector<HTMLElement>("[data-flix-numbers]");
@@ -758,8 +785,36 @@ function initNumberPickers(): void {
     episode: row.querySelector<HTMLInputElement>('[data-flix-number="episode"]')!,
   };
 
+  const part = row.querySelector<HTMLElement>("[data-flix-part]");
+  const partSelect = part?.querySelector("select");
+  const partHelp = document.querySelector<HTMLElement>("[data-flix-part-help]");
+  const showPart = () => {
+    if (!part || !partSelect) return;
+    const season = inputs.season.value ? Number(inputs.season.value) : null;
+    const episode = inputs.episode.value ? Number(inputs.episode.value) : null;
+    const taken =
+      episode !== null &&
+      (numbers[series?.value ?? ""] ?? []).some((other) => other.season === season && other.episode === episode);
+    const visible = revealed || partSelect.value !== "" || taken;
+    part.hidden = !visible;
+    if (partHelp) partHelp.hidden = !visible;
+    // An episode in one piece can still be split up: the first part of it is given here.
+    if (reveal) reveal.hidden = visible || episode === null;
+  };
+  const reveal = document.querySelector<HTMLButtonElement>("[data-flix-part-reveal]");
+  let revealed = false;
+  reveal?.addEventListener("click", () => {
+    revealed = true;
+    showPart();
+    partSelect?.focus();
+  });
+  showPart();
+  series?.addEventListener("change", showPart);
+  partSelect?.addEventListener("change", showPart);
+
   for (const kind of ["season", "episode"] as const) {
     const input = inputs[kind];
+    input.addEventListener("input", showPart);
     const list = row.querySelector<HTMLUListElement>(`[data-numbers-for="${kind}"]`)!;
     const show = () => {
       list.replaceChildren();
@@ -786,6 +841,7 @@ function initNumberPickers(): void {
               event.preventDefault(); // keep the focus, so the list does not close before the click
               input.value = String(option.value);
               list.hidden = true;
+              showPart();
             });
           }
           list.append(item);
@@ -2209,8 +2265,8 @@ if (body.classList.contains("flix")) {
   initDateGuess();
   initCastEditor();
   initTagEditor();
+  initDigitFields(); // first: the pickers' own input listeners then read the number already cleaned
   initNumberPickers();
-  initDigitFields();
   initNewSeries();
   initNewFrames();
   initScrubber();
