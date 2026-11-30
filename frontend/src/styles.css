@@ -33,19 +33,43 @@
   --shadow-sm:0 1px 2px rgba(24,40,30,.06);
 }
 
-/* Element defaults so existing templates (bare <button>/<input>/<table>) look right without rewrites. */
+/* Element defaults. Tailwind's reset strips the browser's own look from links, buttons, form controls,
+   headings and table cells; what a template leaves bare gets its look back here. Buttons are the
+   exception: a bare <button> stays unstyled (toolbars, menus and close crosses build on that), so an
+   action button carries .btn. Anything in a later layer — the components below, utilities — wins. */
 @layer base {
+  :root { accent-color: var(--green); }  /* checkboxes, radios, range, progress: house green, not browser blue */
   body { font-family: "Ubuntu", system-ui, "Segoe UI", Roboto, sans-serif; background: var(--paper); color: var(--ink); }
   h1 { @apply text-2xl font-bold my-3; letter-spacing:-.01em; text-wrap:balance; }
   h2 { @apply text-lg font-semibold my-2; }
-  h3 { text-wrap:balance; }
+  h3 { font-weight:600; text-wrap:balance; }
   label { @apply block font-semibold mt-3 mb-1; }
-  input[type=text], input[type=email], input[type=password], input[type=search],
-  input[type=number], input[type=date], textarea, select {
+  /* A checkbox or radio inside its own label (Django's RadioSelect, "Fremhævet" and the like): one
+     option on a line, not a bold block heading. */
+  label:not([class]):has(> input:is([type=checkbox], [type=radio])) { display:flex; align-items:center; gap:8px; font-weight:400; margin:4px 0; }
+  input:not([type]), input[type=text], input[type=email], input[type=password], input[type=search],
+  input[type=number], input[type=date], input[type=datetime-local], input[type=time], input[type=month],
+  input[type=week], input[type=url], input[type=tel], textarea, select {
     @apply w-full rounded-md p-2;
     border:1px solid var(--border-strong); background:var(--surface); color:var(--ink);
   }
   input:focus, textarea:focus, select:focus { outline:2px solid var(--green); outline-offset:1px; border-color:var(--green); }
+  /* The file picker's own button, drawn like .btn-secondary rather than as bare "Choose File" text. */
+  input[type=file] { max-width:100%; font-size:14px; color:var(--muted); }
+  input[type=file]::file-selector-button { margin-right:10px; padding:7px 13px; border:1px solid var(--border-strong);
+    border-radius:var(--radius-sm); background:var(--surface); color:var(--ink); font:inherit; font-weight:600; cursor:pointer; }
+  input[type=file]::file-selector-button:hover { background:var(--surface-2); border-color:var(--faint); }
+  /* The reset gives buttons the arrow cursor (Tailwind v4); everything clickable gets the hand. */
+  button:not(:disabled), [role=button]:not([aria-disabled=true]), summary, select:not(:disabled),
+  input:is([type=checkbox], [type=radio], [type=submit], [type=button], [type=reset]):not(:disabled) { cursor:pointer; }
+  /* A link with no class of its own is a link in running text: green and underlined, since the house
+     green is too close to the ink to tell apart by colour alone. Classed links (cards, menus, chips)
+     are styled by their class. */
+  a:not([class]) { color:var(--green-700); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent); text-underline-offset:2px; }
+  a:not([class]):hover { color:var(--green); text-decoration-color:currentColor; }
+  /* Templates ask for room with cellpadding="6", which the reset's padding:0 overrides; this is that
+     room, with a little more between columns. Tables with their own class (.zebra etc.) set theirs. */
+  th, td { padding:6px 10px; }
   th { @apply text-left; }
 }
 
@@ -73,6 +97,17 @@
   @keyframes spinner-spin { to { rotate:360deg; } }
   @media (prefers-reduced-motion:reduce) { .spinner { animation-duration:2.4s; } }
   .btn[aria-busy="true"] { cursor:progress; opacity:.85; }
+  /* A send on its way (send-once.ts): the pressed button gets the same ring, after its label, so a
+     slow send shows that the press was heard. A round icon button (Den Hurtige's ↑) swaps its icon
+     for the ring. */
+  button[data-sending] { cursor:progress; }
+  button[data-sending]::after { content:""; display:inline-block; vertical-align:-2px; margin-left:7px;
+    width:14px; height:14px; box-sizing:border-box; border:2px solid currentColor; border-top-color:transparent;
+    border-radius:50%; animation:spinner-spin .8s linear infinite; }
+  .btn[data-sending]::after { margin-left:0; }
+  .composer-send[data-sending] { font-size:0; }
+  .composer-send[data-sending]::after { margin:0; width:16px; height:16px; vertical-align:middle; }
+  @media (prefers-reduced-motion:reduce) { button[data-sending]::after { animation-duration:2.4s; } }
   :focus-visible { outline:2px solid var(--green); outline-offset:2px; border-radius:8px; }
 
   .chip { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:650; line-height:1.4;
@@ -116,6 +151,16 @@
   .btn-top svg { width:16px; height:16px; }
 
   .sidebar { grid-area:side; background:var(--surface); border-right:1px solid var(--border); padding:14px 12px; display:flex; flex-direction:column; gap:3px; overflow:auto; }
+  /* The window scrolls, not .main, so a grid cell as tall as the page took the menu with it: at the
+     bottom of a long page (the photo timeline) it was thousands of pixels up. It is sticky instead,
+     at least one screen tall (the clock stays at the bottom), and sidebar.ts moves its sticking point:
+     a longer menu scrolls along with the page until its end is in view, and back on scrolling up.
+     Desktop only: phones have the drawer (the max-width:960px block), and Den Hurtige's page never
+     scrolls, so its menu keeps filling the column it is given. */
+  @media (min-width:961px) {
+    .sidebar { position:sticky; top:var(--sidebar-top, 60px); align-self:start; min-height:calc(100dvh - 60px); overflow:visible; }
+    .chat-page .sidebar { position:static; align-self:stretch; min-height:0; overflow:auto; }
+  }
   .nav-label { font-size:10.5px; font-weight:700; letter-spacing:.13em; text-transform:uppercase; color:var(--faint); padding:14px 12px 6px; }
   .nav-item { display:flex; align-items:center; gap:11px; padding:9px 12px; border-radius:9px; color:#33413a; font-weight:500; font-size:14px; line-height:1.1; text-decoration:none; position:relative; }
   .nav-item .ni { width:18px; height:18px; color:var(--faint); flex:none; stroke:currentColor; fill:none; }
@@ -135,19 +180,23 @@
   .content { padding:26px 30px 48px; }
   .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; }
   .eyebrow { font-size:11px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--brass); }
+  .eyebrow a { color:inherit; text-decoration:none; }  /* a breadcrumb back up ("Sider", "Notifikationer") */
+  .eyebrow a:hover { text-decoration:underline; }
   .page-head h1 { font-size:26px; font-weight:750; margin:4px 0 0; }
   .head-actions { display:flex; gap:10px; flex-wrap:wrap; }
 
   /* --- dashboard pieces --- */
   .glance { display:flex; flex-wrap:wrap; align-items:center; gap:10px 26px; padding:15px 20px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow-sm); margin-bottom:22px; }
-  .glance .g { display:flex; align-items:baseline; gap:9px; font-size:15px; }
+  /* wrap: an administrator's roles are a long row of chips, which held the phone page 600px wide */
+  .glance .g { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 9px; min-width:0; font-size:15px; }
   .glance .gk { font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--faint); }
   .glance b { font-weight:700; }
   .grid2 { display:grid; grid-template-columns:1.6fr 1fr; gap:20px; align-items:start; }
   .card-flat { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden; }
   .card-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border); }
   .card-head h2 { font-size:15px; font-weight:700; margin:0; }
-  .card-head a { font-size:13px; font-weight:600; color:var(--green-700); }
+  .card-head a { font-size:13px; font-weight:600; color:var(--green-700); text-decoration:none; }
+  .card-head a:hover { text-decoration:underline; }
   .card-pad { padding:16px 18px; }
   .quick { display:flex; flex-direction:column; gap:8px; }
   .quick a { display:flex; align-items:center; gap:11px; border:1px solid var(--border); border-radius:9px; padding:11px 13px; font-weight:600; font-size:14px; background:var(--surface-2); text-decoration:none; color:var(--ink); }
@@ -1052,8 +1101,8 @@
   .file-note { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted);
     margin-top:6px; }
   .file-note[hidden] { display:none; }
-  /* The same 40px box .arkiv-thumb uses, so a preview is a familiar size on this site. Sized in
-     CSS rather than by attributes: the intrinsic dimensions are whatever the camera produced. */
+  /* A small square preview. Sized in CSS rather than by attributes: the intrinsic dimensions are
+     whatever the camera produced. */
   .file-note img { width:40px; height:40px; flex:none; object-fit:cover; border-radius:6px;
     border:1px solid var(--border); background:var(--surface-2); }
   .file-note img[hidden] { display:none; }
@@ -1943,6 +1992,22 @@
   .notice-comments { @apply mt-6; }
   .notice-comments h2 { @apply text-base font-semibold mb-2; }
   .comment-form { @apply mt-4; }
+  /* Threads under a post or an event (core.comment_threads): a comment, its replies indented one
+     level under it, and the reply box "Svar" opens at the end. One level only, so the indent never
+     compounds on a phone. */
+  .comment-thread + .comment-thread { margin-top: 4px; }
+  .comment-replies { margin-left: 22px; }
+  .comment-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  /* A comment carries "☺+" and "Svar" side by side; the "Reagér" word a post's empty row shows
+     would make every quiet comment a row of labels. */
+  .comment-actions .reactions.is-empty .reaction-add .add-label { display: none; }
+  .comment-reply-btn { border: 0; background: none; padding: 2px 4px; font: inherit; font-size: 13px;
+    font-weight: 600; color: var(--muted); cursor: pointer; }
+  .comment-reply-btn:hover { color: var(--ink); text-decoration: underline; }
+  .comment-reply-form { margin: 8px 0 4px 22px; }
+  .comment-reply-form[hidden] { display: none; }
+  .comment-reply-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .comment-reply-bar .reply-attach { margin-right: auto; }
 
   /* Compose form: toolbar + zero-JS tab panels. The radios live outside the panels so the CSS
      sibling selectors below can reach them; they are visually hidden, not display:none, so they stay
@@ -2085,87 +2150,6 @@
   .repair-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
   .repair-photos img { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); display: block; }
 
-  /* --- Arkiv -------------------------------------------------------------------------------
-     A file browser is a list, not a grid: names are the thing being scanned, they are long and of
-     wildly different lengths, and a grid would either truncate them or leave rivers of whitespace.
-     Reuses .card-flat/.chip/.icon rather than inventing an Arkiv look. */
-  .breadcrumb { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:13px; }
-  .breadcrumb a { color:var(--brass); text-decoration:none; }
-  .breadcrumb a:hover { text-decoration:underline; }
-  .breadcrumb [aria-hidden] { color:var(--muted); }
-  .breadcrumb [aria-current] { color:var(--muted); }
-
-  .arkiv-list { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:10px;
-    overflow:hidden; background:var(--surface); }
-  .arkiv-list li { display:flex; align-items:center; gap:10px; padding:10px 14px;
-    border-bottom:1px solid var(--border); }
-  .arkiv-list li:last-child { border-bottom:0; }
-  .arkiv-list li > a { display:flex; align-items:center; gap:10px; flex:1 1 auto; min-width:0;
-    color:inherit; text-decoration:none; }
-  .arkiv-list li > a:hover .arkiv-name { text-decoration:underline; }
-  /* There is no base `.ni` rule in this stylesheet - every use states its own size, stroke and
-     fill (see .nav-item .ni, .chip .ni). Omitting them renders the symbol at its intrinsic
-     size, which is how the folder icon first came out enormous. */
-  .arkiv-list .ni { width:18px; height:18px; flex:none; stroke:currentColor; fill:none;
-    color:var(--brass); }
-   .arkiv-lock-status { width:14px; height:14px; flex:none; stroke:currentColor; fill:none;
-      color:var(--muted); }
-   .arkiv-list .arkiv-lock-status { color:var(--muted); }
-  /* The name truncates rather than wrapping: one row per file keeps a long folder scannable, and
-     the full name is still in the link's accessible name. */
-  .arkiv-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .arkiv-meta { flex:0 0 auto; font-size:12px; }
-
-  /* Same box as the .ni icon it replaces, so a folder of mixed images and documents does not
-     jag left and right down the list. object-fit keeps portraits from stretching. */
-  .arkiv-thumb { width:40px; height:40px; flex:none; object-fit:cover; border-radius:4px;
-    background:var(--surface-2); }
-
-  /* The gallery: a folder that is mostly pictures (views.is_gallery). */
-
-  .arkiv-grid { list-style:none; margin:0; padding:0; display:grid; gap:8px;
-    grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); }
-  /* minmax rather than a fixed count, so a phone gets three across and a desktop gets ten without
-     a breakpoint for each. 104px is about the smallest a face is still recognisable at. */
-  .arkiv-grid li { position:relative; }
-  /* -webkit-user-drag covers the anchor: a link is draggable in its own right, so without this a
-     drag beginning on a tile becomes the browser dragging a URL. draggable="false" on the image
-     handles the other half - see browse.html. */
-  .arkiv-grid li > a { display:block; border-radius:8px; overflow:hidden; text-decoration:none;
-    color:inherit; -webkit-user-drag:none; }
-  /* Square tiles whatever the photograph's shape: a ragged grid of mixed portraits and landscapes
-     is much harder to scan than a uniform one, and the viewer shows the real aspect ratio. */
-  .arkiv-tile-img { display:block; width:100%; aspect-ratio:1; object-fit:cover;
-    background:var(--surface-2); }
-  /* IN THE GRID, a long press means SELECT, so the native "save image" callout has to go. In the
-     viewer it means SAVE, and there the callout is the whole feature - see .imgviewer-stage img.
-     The split is deliberate: the same gesture on a thumbnail and on the full picture are different
-     requests. */
-  .arkiv-grid li > a img { -webkit-touch-callout:none; }
-  .arkiv-grid .arkiv-name { display:block; padding:4px 6px 6px; font-size:12px;
-    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  /* The grid earns its density by dropping the columns: size and uploader are still on the row in
-     list folders, and in the viewer. A tile that carries them is a row with extra steps. */
-  .arkiv-grid .arkiv-meta { display:none; }
-  /* Top right, opposite the checkbox, and only once the tile is under the cursor or holds focus.
-     It used to sit over the middle of the picture at all times, in link-coloured text on whatever
-     the photograph happened to be - unreadable on half of them and in the way on the rest. The pill
-     is what makes it legible over an arbitrary image; hiding it is what keeps a folder of two
-     hundred photographs from being a folder of two hundred delete buttons. */
-  .arkiv-grid .arkiv-remove { position:absolute; top:6px; right:6px; opacity:0; transition:opacity .12s; }
-  .arkiv-grid li:hover .arkiv-remove,
-  .arkiv-grid li:focus-within .arkiv-remove { opacity:1; }
-  .arkiv-grid .arkiv-remove .btn-link-danger { background:rgb(0 0 0 / 0.55); color:#fff;
-    border-radius:999px; padding:3px 8px; text-decoration:none; }
-  .arkiv-grid .arkiv-remove .btn-link-danger:hover { background:var(--neg); color:#fff; }
-  /* Touch has no hover, so the control would be unreachable. In selection mode it stays out of the
-     way, because that is when a stray tap on it would be most expensive. */
-  @media (hover:none) {
-    .arkiv-grid .arkiv-remove { opacity:1; }
-    .arkiv-selecting .arkiv-remove { opacity:0; pointer-events:none; }
-  }
-  .arkiv-grid .ni { width:40px; height:40px; margin:24px auto; display:block; color:var(--muted); }
-
    /* --- Photo album ------------------------------------------------------------------------- */
    /* .main's overflow:auto makes it the sticky elements' scroller, and as the window does the
       scrolling they never stuck. On album pages it clips instead, so the year bar and the selection
@@ -2230,6 +2214,7 @@
    }
    .album-folder { border-top:1px solid var(--border); padding-top:16px; }
    .album-folder h2 { display:flex; align-items:center; gap:8px; margin:0 0 12px; font-size:16px; }
+   .album-folder h2 a { color:inherit; text-decoration:none; }.album-folder h2 a:hover { text-decoration:underline; }
    .album-folder h2 svg, .album-subtitle svg { width:19px; height:19px; color:var(--brass); fill:none; stroke:currentColor; }
    .album-folder-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap:14px; }
    /* Cover on top, name below: every card in a row is the same height whatever the album is called.
@@ -2429,42 +2414,7 @@
    .album-form-error { color:var(--neg); font-size:13px; }
    @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; padding:58px 16px 16px; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
 
-  /* The checkbox sits on the picture rather than beside it. Hidden until there is a reason to show
-     it - a selection in progress, a hover, or keyboard focus - so an ordinary browse is pictures
-     rather than pictures plus a hundred empty boxes. */
-  .arkiv-grid .arkiv-pick { position:absolute; top:6px; left:6px; z-index:1; margin:0;
-    width:22px; height:22px; opacity:0; transition:opacity .12s; }
-  .arkiv-grid li:hover .arkiv-pick,
-  .arkiv-grid .arkiv-pick:focus-visible,
-  .arkiv-grid .arkiv-pick:checked,
-  .arkiv-selecting .arkiv-pick { opacity:1; }
-  /* Touch has no hover, so without this the boxes would only ever appear once something was
-     already selected - which is the one moment you no longer need to be told they exist. */
-  @media (hover:none) {
-    .arkiv-grid .arkiv-pick { opacity:0; }
-    .arkiv-selecting .arkiv-pick { opacity:1; }
-  }
-
-  /* Selected, in either layout. A ring rather than a tint: a tint changes the photograph, and
-     picking the right ten pictures out of two hundred is exactly when you need them unaltered. */
-  .arkiv-grid li:has(.arkiv-pick:checked) > a { outline:3px solid var(--green-700);
-    outline-offset:-3px; }
-  .arkiv-grid li:has(.arkiv-pick:checked) .arkiv-tile-img { filter:brightness(.92); }
-  .arkiv-list li:has(.arkiv-pick:checked) { background:var(--surface-2); }
-
-  /* While a drag is in progress. Scrolling is suppressed on the container rather than the page, so
-     the gesture cannot be read as a scroll half way through and leave a partial selection. */
-  .arkiv-dragging { touch-action:none; -webkit-user-select:none; user-select:none; }
-  .arkiv-dragging a { pointer-events:none; }
-
-  /* Selection, and the viewer it sits beside. */
-
-  .arkiv-batch { display:flex; align-items:center; gap:10px; margin:0 0 10px; }
-  /* Wide enough to be a phone target without making every row taller: the checkbox is the only
-     control in the row that is hit by thumb rather than by cursor. */
-  .arkiv-pick { flex:none; width:18px; height:18px; margin:0; accent-color:var(--green-700); }
-
-  /* THE SHARED PICTURE VIEWER: Arkiv, opslagstavlen and Den Hurtige all open into this one.
+  /* THE SHARED PICTURE VIEWER: opslagstavlen and Den Hurtige both open into this one.
      Above everything, including the sticky header -- a viewer that something overlaps is a bug
      report. Fixed rather than absolute so it does not move if the page behind it scrolls. */
   /* touch-action:none because the pinch and the double-tap in here are ours (see
@@ -2526,45 +2476,13 @@
     .imgviewer-nav { display:none; }
   }
 
-  /* The folder's own actions: take a copy, or remove it. Baseline-aligned so the quiet danger
-     link sits with the button rather than under it. */
-  .arkiv-folder-actions { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
-  .arkiv-folder-actions form { margin:0; }
-
-  .arkiv-newfolder { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .arkiv-newfolder input { flex:1 1 220px; max-width:340px; }
   /* A destructive action that is one row among many: styled as a quiet link rather than a button,
-     so a list of thirty files is not thirty red buttons. "Fjern" is a soft delete, so the weight of
-     the control matches the weight of the consequence -- and "Slet permanent", in the removed list
-     below, deliberately looks the same. The thing that makes the second one safe is that you have
-     to remove a file before you can reach it, not a louder button (see arkiv/access.py). A red
-     block would only train people to click past it. */
-  .arkiv-remove { margin:0; flex:0 0 auto; }
+     so a list of thirty items is not thirty red buttons. A red block would only train people to
+     click past it. */
   .btn-link, .btn-link-danger { background:none; border:0; padding:0; font:inherit; font-size:12px;
     color:var(--muted); cursor:pointer; text-decoration:underline; }
   .btn-link:hover { color:var(--green-700); }
   .btn-link-danger:hover { color:var(--neg); }
-
-  /* A row in the removed list has no <a> around its icon and name -- the bytes are still there but
-     it is out of the listing, and a working download link would make "fjernet" mean nothing. So it
-     needs `li > a`'s layout without being a link. */
-  .arkiv-list li > .arkiv-static { display:flex; align-items:center; gap:10px; flex:1 1 auto;
-    min-width:0; color:var(--muted); }
-  /* Sunk, so the second stage of the delete does not read as more of the folder. The heading and
-     the sentence above it say what it is; this is what makes it look it at a glance. */
-  .arkiv-removed .arkiv-list { background:var(--surface-2); }
-  .arkiv-removed .arkiv-list .ni { color:var(--muted); }
-
-  .arkiv-upload { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  /* The <input> is hidden and the <label> is the control, so the button matches every other
-     button on the site instead of rendering as a browser file picker. */
-  .arkiv-upload label { cursor:pointer; margin:0; }
-  .arkiv-upload [data-upload-status] { font-size:13px; }
-
-  @media (max-width: 560px) {
-    /* The metadata is the first thing to go: on a phone the name is the whole point. */
-    .arkiv-meta { display:none; }
-  }
 
   /* ---- Notifications (app/notifications): the topbar bell, its dropdown, the list and settings ---- */
   /* Alpine's x-cloak: hidden until Alpine has initialised, so the bell's panel never flashes open. */
@@ -2707,6 +2625,8 @@
   .jobs-meter > span { display:block; height:100%; border-radius:2px; background:var(--green); }
   .jobs-meter.is-near { background:var(--warn-bg); }
   .jobs-meter.is-near > span { background:var(--brass); }
+  .jobs-progress { height:8px; margin-top:10px; border-radius:4px; background:var(--green-100); overflow:hidden; }
+  .jobs-progress > span { display:block; height:100%; border-radius:4px; background:var(--green); transition:width .4s ease; }
   .jobs-stale { padding:11px 18px; border-bottom:1px solid var(--border); background:var(--neg-bg); font-size:13px; }
   .jobs-stale a { font-weight:600; color:var(--neg); }
 
@@ -2775,6 +2695,40 @@
   .jobs-pill.is-on b { color:#fff; }
   .jobs-pager { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 18px; border-top:1px solid var(--border); font-size:14px; }
 
+  /* ---- Revisionsspor (audit/_events.html): one line per event, its changes folded under it ---- */
+  .audit-search { display:block; margin-top:4px; width:220px; max-width:100%; padding:6px 8px; font-size:14px; font-weight:400; }
+  .jobs-filters input[type="date"] { display:block; margin-top:4px; padding:5px 8px; font-size:14px; font-weight:400; }
+  .audit-events { list-style:none; margin:0; padding:0; }
+  .audit-event { padding:10px 18px; border-bottom:1px solid var(--border); font-size:14px; }
+  .audit-event.is-unclaimed { background:var(--warn-bg); }
+  .audit-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+  .audit-time { flex:none; width:128px; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .audit-what { flex:1 1 320px; min-width:0; overflow-wrap:anywhere; }
+  .audit-actor { font-weight:650; }
+  .audit-subject { font-weight:600; }
+  .audit-tags { display:flex; gap:6px; }
+  .audit-more { margin:6px 0 2px 140px; }
+  .audit-more > summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  .audit-details { display:flex; flex-wrap:wrap; gap:6px 20px; margin:8px 0; font-size:13px; }
+  .audit-details dt { font-size:11.5px; color:var(--muted); }
+  .audit-details dd { margin:0; overflow-wrap:anywhere; }
+  .audit-entity { margin-top:10px; }
+  .audit-entity-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; font-size:13.5px; }
+  .audit-op-deleted { background:var(--neg-bg); color:var(--neg); border-color:var(--neg-line); }
+  .audit-op-involved { background:var(--surface-2); color:var(--muted); border-color:var(--border); }
+  .audit-changes { margin-top:6px; border-collapse:collapse; font-size:13px; }
+  .audit-changes th, .audit-changes td { padding:4px 12px 4px 0; text-align:left; vertical-align:top; overflow-wrap:break-word; }
+  .audit-changes td { min-width:11ch; }
+  .audit-changes thead th { font-size:11px; font-weight:650; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .audit-changes tbody th { font-weight:600; white-space:nowrap; }
+  .audit-before { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--border-strong); }
+  .audit-long { max-width:60ch; white-space:pre-wrap; padding:6px 0; }
+  .audit-empty { padding:16px 18px; }
+  @media (max-width:720px) {
+    .audit-time { width:auto; }
+    .audit-more { margin-left:0; }
+  }
+
   /* The job's page: sent → started → finished, with the wait and the run between them. */
   .jobs-title { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
   .jobs-title .jobs-name { font-size:22px; }
@@ -2791,6 +2745,7 @@
   .jobs-facts dd { margin:2px 0 0; }
   .jobs-pre { margin:0; padding:14px 18px; overflow-x:auto; font-size:12.5px; line-height:1.5; }
   .jobs-log td { padding:6px 14px; }
+  .jobs-log td:first-child { white-space:nowrap; }
   .jobs-log .jobs-message { white-space:pre-wrap; overflow-wrap:anywhere; }
   .jobs-log tr.is-warning td { background:var(--warn-bg); }
   .jobs-log tr.is-error td, .jobs-log tr.is-critical td { background:var(--neg-bg); }

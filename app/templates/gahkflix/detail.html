@@ -15,10 +15,10 @@
         {% if video.is_draft %}<span class="flix-state is-draft">Kladde</span>{% endif %}
         {% if video.is_binned %}<span class="flix-state is-binned">I papirkurven</span>{% endif %}
         {% if video.episode_label %}<span>{{ video.episode_label }}</span>{% endif %}
-        <span>{{ video.date_label }}</span>
+        {% if video.premiere_to_come %}<span class="flix-state is-premiere">Premiere {{ video.premiere_label }}</span>{% else %}<span>{{ video.date_label }}</span>{% endif %}
         {% if video.file.duration %}<span>{{ video.file.duration|duration }}</span>{% endif %}
         {% if video.file.full_hd %}<span class="flix-chip">Full HD</span>{% elif video.file %}<span class="flix-chip">HD</span>{% endif %}
-        {% if video.is_published %}<span>{{ views }} visning{{ views|pluralize:"er" }} · {{ viewers }} seer{{ viewers|pluralize:"e" }}</span>{% endif %}
+        {% if video.is_released %}<span>{{ views }} visning{{ views|pluralize:"er" }} · {{ viewers }} seer{{ viewers|pluralize:"e" }}</span>{% endif %}
       </div>
       <div class="flix-hero-actions">
         {% if video.file %}
@@ -53,6 +53,8 @@
 
   {% if video.is_draft %}
     <p class="flix-banner-note">Kladde: kun du og administratorerne kan se videoen. <a href="{% url 'gahkflix:edit' video.pk %}">Gør den færdig og udgiv den</a>.</p>
+  {% elif video.is_upcoming %}
+    <p class="flix-banner-note">Premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne åbne siden; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). <a href="{% url 'gahkflix:edit' video.pk %}">Rediger</a></p>
   {% elif video.is_binned %}
     <div class="flix-banner-note">
       Videoen ligger i papirkurven og slettes helt {{ video.purge_at|date:"j. F Y" }}.
