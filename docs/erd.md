@@ -131,6 +131,14 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     access_AccessRule {
         int id PK
     }
@@ -1178,6 +1186,7 @@ erDiagram
     audit_AuditEntity }o--|| audit_AuditEvent : "event"
     audit_AuditChange }o--|| audit_AuditEntity : "entity"
     core_PushSubscription }o--|| residents_Account : "user"
+    core_SentForm }o--|| residents_Account : "resident"
     access_Grant }o--|| residents_Account : "account"
     access_Grant }o--|o residents_Account : "granted_by"
     residents_Resident ||--|| residents_Person : "person"
@@ -1703,9 +1712,18 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Account { }
 
     core_PushSubscription }o--|| residents_Account : "user"
+    core_SentForm }o--|| residents_Account : "resident"
 ```
 
 ## credit
