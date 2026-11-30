@@ -8,6 +8,7 @@ from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import Client, RequestFactory
+from django.urls import reverse
 
 from audit import trail
 from config import settings as config_settings
@@ -15,8 +16,8 @@ from core.security_headers import SecurityHeaders
 from residents import throttle
 from residents.models import Resident, Role
 
-LOGIN = "/admin/login"
-RESET = "/admin/password-reset"
+LOGIN = reverse("login")
+RESET = reverse("password_reset")
 
 
 # ---------------------------------------------------------------- settings
