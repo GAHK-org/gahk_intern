@@ -7,8 +7,10 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from core.send_once import send_once
 from residents.permissions import current_resident
 
 from . import access, shared
@@ -34,14 +36,20 @@ def create(request: HttpRequest) -> HttpResponse:
     me = current_resident(request)
     if request.method == "POST":
         try:
-            folder = shared.create(
-                viewer,
-                name=request.POST.get("name", ""),
-                members=_ids(request),
-                expires_on=_date(request.POST.get("expires_on", "")),
-                on_expiry=request.POST.get("on_expiry", ""),
-                actor=me,
-            )
+            # A retry of the same send (a dropped connection) makes no second one: two Delte mapper
+            # may share a name, so nothing else would stop it. The copy goes where the first went.
+            with send_once(request) as send:
+                if send.repeated:
+                    return redirect(send.landed or "drive:home")
+                folder = shared.create(
+                    viewer,
+                    name=request.POST.get("name", ""),
+                    members=_ids(request),
+                    expires_on=_date(request.POST.get("expires_on", "")),
+                    on_expiry=request.POST.get("on_expiry", ""),
+                    actor=me,
+                )
+                send.landed = reverse("drive:folder", args=[folder.uuid])
         except ValidationError as exc:
             messages.error(request, " ".join(exc.messages))
         else:
