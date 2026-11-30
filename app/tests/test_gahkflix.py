@@ -283,7 +283,7 @@ def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
     assert "nav-item-flix" in entry.group(0)
     inner = entry.group(1)
     # The brand's icon, decorative: the link's name comes from its text.
-    assert re.search(r'<img class="ni ni-flix" src="[^"]*/gahkflix/icon\.svg" alt=""', inner)
+    assert '<svg class="ni" aria-hidden="true"><use href="#i-gahkflix"></use></svg>' in inner
     assert "#i-film" not in inner
     assert re.sub(r"<[^>]+>", "", inner).strip() == "GAHKFlix"
     assert '<span class="nav-flix-wordmark">GAHKFlix</span>' in inner

@@ -31,6 +31,12 @@
   --radius:12px; --radius-sm:9px;
   --shadow:0 1px 2px rgba(24,40,30,.05), 0 8px 24px -12px rgba(24,40,30,.14);
   --shadow-sm:0 1px 2px rgba(24,40,30,.06);
+  /* GAHKFlix's brand, here because it shows outside its own pages too (the menu's entry, the board's
+     film widget). gahkflix.css's dark tokens build on these. The wordmark's font is never loaded:
+     Bebas Neue where it is installed, else the nearest condensed face each platform ships (Impact on
+     Windows and macOS, Roboto Condensed on Android, Liberation/DejaVu on Linux). */
+  --flix-red:#e50914;
+  --flix-wordmark:"Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", "sans-serif-condensed", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
 }
 
 /* Element defaults. Tailwind's reset strips the browser's own look from links, buttons, form controls,
@@ -169,10 +175,10 @@
   .nav-item.active .ni { color:var(--green); }
   .nav-item.active::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--green); }
   /* GAHKFlix's entry in its own brand (base.html): the icon of its pages and the red wordmark of their
-     header (gahkflix.css .flix-logo, same font stack and red), scaled to sit on the menu's line. The red
+     header (gahkflix.css .flix-logo, same font and red), scaled to sit on the menu's line: its line box
+     is the icon's 18px, so the entry is as tall as the others whichever face the device has. The red
      stays when it is the current page; the green bar beside it still marks that. */
-  .nav-item-flix .ni-flix { border-radius:4px; }
-  .nav-flix-wordmark { font-family:"Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", sans-serif; font-size:17px; font-weight:400; letter-spacing:.04em; text-transform:uppercase; color:#e50914; }
+  .nav-flix-wordmark { font-family:var(--flix-wordmark); font-size:17px; line-height:18px; font-weight:400; letter-spacing:.04em; text-transform:uppercase; color:var(--flix-red); }
   .nav-item-flix.active { font-weight:400; }
   .side-foot { margin-top:auto; padding:10px 6px 4px; }
   .side-foot .clock { display:flex; align-items:center; gap:7px; background:var(--warn-bg); color:var(--brass-ink); border:1px solid var(--warn-line); border-radius:8px; padding:7px 9px; font-weight:600; font-size:12px; }
@@ -1731,8 +1737,8 @@
   .board-embed-button .ni { width: 20px; height: 20px; stroke: var(--brass); fill: none; }
   /* GAHKFlix's red G on its black, as on the film's own kicker. */
   .board-embed-button.is-gahkflix b { display: inline-grid; place-items: center; width: 20px; height: 20px;
-    border-radius: 4px; background: #141414; color: #e50914; font-family: "Bebas Neue", Impact,
-    "Arial Narrow Bold", sans-serif; font-size: 17px; font-weight: 400; line-height: 1; }
+    border-radius: 4px; background: #141414; color: var(--flix-red); font-family: var(--flix-wordmark);
+    font-size: 17px; font-weight: 400; line-height: 1; }
 
   /* The pickers (form.html): a search over the albums or the films, newest first. The film's picker
      is GAHKFlix-dark, as everything of GAHKFlix's is. */
@@ -1772,8 +1778,8 @@
   .board-picker.is-gahkflix { background: #141414; color: #e5e5e5; }
   .board-picker.is-gahkflix .board-picker-head h2 { display: flex; align-items: baseline; gap: 10px;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 800; }
-  .board-picker.is-gahkflix .board-picker-head b { font-family: "Bebas Neue", Impact, "Arial Narrow Bold",
-    sans-serif; font-size: 26px; font-weight: 400; color: #e50914; letter-spacing: .02em; }
+  .board-picker.is-gahkflix .board-picker-head b { font-family: var(--flix-wordmark);
+    font-size: 26px; font-weight: 400; color: var(--flix-red); letter-spacing: .02em; }
   .board-picker.is-gahkflix .board-picker-close:hover,
   .board-picker.is-gahkflix .board-choice:hover,
   .board-picker.is-gahkflix .board-choice:focus-visible { background: #2a2a2a; }
