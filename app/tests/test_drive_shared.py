@@ -99,6 +99,23 @@ def test_creating_one_needs_three_members_and_tells_the_invited(people: dict[str
     ).exists()
 
 
+def test_the_same_send_twice_makes_one(people: dict[str, Resident]) -> None:
+    """A retry after a dropped connection: the same token, so no second Delt mappe of the same name."""
+    page = _client(people["anna"]).get(reverse("drive:create_shared"))
+    assert 'name="send_token"' in page.content.decode()
+    form = {
+        "name": "Temafest",
+        "members": [people["bo"].pk, people["cecilie"].pk],
+        "expires_on": SOON.isoformat(),
+        "on_expiry": "archive",
+        "send_token": "6f1c2a7e-0b9d-4c55-9a43-2d1e8f7b3c10",
+    }
+    first = _client(people["anna"]).post(reverse("drive:create_shared"), form)
+    again = _client(people["anna"]).post(reverse("drive:create_shared"), form)
+    assert Folder.objects.filter(kind=Folder.Kind.SHARED).count() == 1
+    assert again["Location"] == first["Location"]
+
+
 def test_only_members_see_it_and_overseers_see_only_its_tag(people: dict[str, Resident]) -> None:
     folder = _make(people)
     root = Folder.objects.get(kind=Folder.Kind.SHARED_ROOT)
