@@ -1,8 +1,8 @@
 """The kitchen staff's own posts are for the house and the kitchen.
 
 Until audiences, the kitchen saw only its own posts and the house saw everything. Every post is now
-for the whole house (0007); the kitchen's own are for the kitchen too, so its staff keep seeing them.
-Back: nothing to undo, 0007's removal drops the column.
+for the whole house (0008); the kitchen's own are for the kitchen too, so its staff keep seeing them.
+Back: nothing to undo, 0008's removal drops the column.
 """
 
 from django.db import migrations
@@ -29,7 +29,7 @@ def forwards(apps, schema_editor):  # noqa: ANN001, ANN201
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("opslagstavle", "0007_notice_audience"),
+        ("opslagstavle", "0008_notice_audience"),
         ("access", "0004_shared_kitchen_login"),
     ]
 

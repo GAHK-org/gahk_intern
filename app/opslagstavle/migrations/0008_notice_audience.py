@@ -8,7 +8,7 @@ import access.audiences
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("opslagstavle", "0006_notice_search_indexes"),
+        ("opslagstavle", "0007_noticecomment_parent_noticecommentreaction"),
     ]
 
     operations = [
