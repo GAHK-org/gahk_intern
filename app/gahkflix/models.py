@@ -483,12 +483,31 @@ class Video(models.Model):
         return ""
 
     @property
+    def part_numeral(self) -> str:
+        """ "II", or "" for an episode in one piece."""
+        return roman(self.part) if self.part else ""
+
+    @property
     def has_pictures(self) -> bool:
         return bool(self.thumbnail) and bool(self.banner)
 
     @property
     def duration(self) -> float | None:
         return self.file.duration if self.file_id and self.file else None
+
+
+def episode_number_clash(
+    series: Series, season: int | None, episode: int, part: int | None, *, exclude_pk: int
+) -> Video | None:
+    """The video already holding this number in the season, if one does. Within a season an episode
+    number is used once in one piece, or only in parts, each part once: 1, or 1.I and 1.II — never 1
+    beside 1.I, which would leave it unclear which comes first. So, too, a season's trailers: one "0",
+    or "0.I", "0.II". Asked by the edit form, and again when a proposal is approved (services.
+    apply_changes), as the number may have been taken while it waited."""
+    same_number = Video.objects.filter(
+        series=series, season=season, episode=episode, deleted_at__isnull=True
+    ).exclude(pk=exclude_pk)
+    return (same_number if part is None else same_number.filter(Q(part=part) | Q(part=None))).first()
 
 
 class FileState(models.TextChoices):

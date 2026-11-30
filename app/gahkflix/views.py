@@ -14,7 +14,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Count, Prefetch, Q, QuerySet
+from django.db.models import Prefetch, Q, QuerySet
 from django.db.models.functions import Lower
 from django.http import (
     FileResponse,
@@ -163,7 +163,10 @@ def home(request: HttpRequest) -> HttpResponse:
 
 @access.access_required
 def series_list(request: HttpRequest) -> HttpResponse:
-    series = list(services.series_with_episodes().annotate(n=Count("videos", distinct=True)))
+    series = list(services.series_with_episodes())
+    counts = services.episode_counts(series)
+    for show in series:
+        show.n = counts.get(show.pk, 0)  # type: ignore[attr-defined]  # the card's "N afsnit"
     own_empty = Series.objects.filter(created_by=current_resident(request)).exclude(
         pk__in=[s.pk for s in series]
     )

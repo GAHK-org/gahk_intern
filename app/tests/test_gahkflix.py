@@ -2334,9 +2334,9 @@ def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None
     make_video(admin, title="Afsnit to", series=series, season=1, episode=2)
     client = client_for(admin)
     page = client.get(reverse("gahkflix:series", args=[series.pk])).content.decode()
-    assert re.search(r'class="flix-episode-no[^"]*">0\.I<', page)
-    assert re.search(r'class="flix-episode-no[^"]*">0\.II<', page)
-    assert re.search(r'class="flix-episode-no[^"]*">1\.II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">0\.<wbr>I<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">0\.<wbr>II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">1\.<wbr>II<', page)
     assert re.search(r'class="flix-episode-no[^"]*">2<', page)
     assert ">Trailer<" in page
     assert "S1:Trailer 0.I" in client.get(reverse("gahkflix:detail", args=[trailer.pk])).content.decode()
@@ -2381,6 +2381,63 @@ def test_a_late_change_of_part_is_proposed_and_applied_with_it(
     assert edit.changes["part"] == {"before": None, "after": 2}
     history = client_for(admin).get(reverse("gahkflix:history", args=[video.pk])).content.decode()
     assert ">II<" in history
+
+
+def test_a_number_taken_while_a_proposal_waits_is_not_applied(
+    admin: Resident, admin2: Resident, member: Resident
+) -> None:
+    """The form checks the number when the change is proposed; approving it later checks again, so
+    it never makes 1 beside 1.I."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(member, title="Pilot", series=series, season=1, episode=3, days_old=40)
+    client_for(member).post(
+        reverse("gahkflix:edit", args=[video.pk]),
+        details(video, series=series.pk, episode=1, part=1, title="Pilot, del et"),
+    )
+    change = ChangeRequest.objects.get()
+    make_video(admin, title="Hele piloten", series=series, season=1, episode=1)  # taken meanwhile
+    services.vote(change, admin, approve=True)
+    video.refresh_from_db()
+    change.refresh_from_db()
+    assert (video.title, video.episode, video.part) == ("Pilot, del et", 3, None)
+    assert change.state == ChangeRequest.State.APPROVED
+    assert "S1:A1.I findes allerede i Gangen (Hele piloten)" in change.note
+
+
+def test_a_series_starts_with_its_first_episode_not_its_trailer(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer", series=series, season=1, episode=0)
+    first = make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    assert services.series_cover(series) == first
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert reverse("gahkflix:play", args=[first.pk]) in page.split("Afspil første afsnit")[0]
+    only_trailer = Series.objects.create(title="Snart", created_by=admin)
+    trailer = make_video(admin, title="Trailer", series=only_trailer, season=1, episode=0)
+    assert services.series_cover(only_trailer) == trailer
+
+
+def test_a_series_card_counts_episodes_not_trailers_or_parts(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    for episode, part in [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (2, None)]:
+        make_video(admin, title=f"{episode}.{part}", series=series, season=1, episode=episode, part=part)
+    make_video(admin, title="Uden nummer", series=series)
+    assert services.episode_counts([series]) == {series.pk: 3}
+    page = client_for(admin).get(reverse("gahkflix:series_list")).content.decode()
+    assert ">3 afsnit<" in page
+
+
+def test_an_upcoming_trailer_is_marked_as_one(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer", series=series, season=1, episode=0, premiere_at=evening(2))
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert ">Trailer · Premiere<" in page
+
+
+def test_a_long_episode_number_may_break_after_its_dot(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Lang", series=series, season=1, episode=999, part=8)
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert re.search(r'class="flix-episode-no has-part">999\.<wbr>VIII<', page)
 
 
 @pytest.mark.django_db(transaction=True)

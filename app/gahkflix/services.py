@@ -52,6 +52,7 @@ from .models import (
     VideoSubtitle,
     ViewEvent,
     Watch,
+    episode_number_clash,
     key_of,
     normalize_name,
     original_key,
@@ -863,6 +864,7 @@ def apply_changes(
     }
     notes: list[str] = []
     fields: list[str] = []
+    number_before = (video.season, video.episode, video.part)
     for name in ("title", "description", "season", "episode", "part", "premiere_blur", "cast_preview"):
         if name in changes:
             setattr(video, name, changes[name])
@@ -896,6 +898,8 @@ def apply_changes(
             notes.append("Serien findes ikke længere, så videoen er ikke lagt i den.")
         video.series = series
         fields.append("series")
+    if NUMBER_FIELDS & changes.keys():
+        fields += _keep_number_free(video, number_before, notes, moved="series" in changes)
     for kind in pictures_before:
         getattr(video, kind).name = changes[kind]["key"]
         frame_id = changes[kind].get("frame")
@@ -928,6 +932,33 @@ def apply_changes(
     if history:
         record_event(video, VideoEvent.Kind.EDITED, resident, changes=history, request=request)
     return notes
+
+
+NUMBER_FIELDS = {"series", "season", "episode", "part"}
+
+
+def _keep_number_free(
+    video: Video, number_before: tuple[int | None, ...], notes: list[str], *, moved: bool
+) -> list[str]:
+    """The form refuses a number another video holds (models.episode_number_clash), but a proposal
+    waits for its votes, and the number may be taken meanwhile. Then the video keeps the number it
+    had, or none where it has moved series and that number is taken in the new one. Returns the
+    fields it set."""
+    if video.series is None or video.episode is None:
+        return []
+    clash = episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    if clash is None:
+        return []
+    asked = video.episode_label
+    video.season, video.episode, video.part = number_before
+    if (
+        moved
+        and video.episode is not None
+        and episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    ):
+        video.episode = video.part = None
+    notes.append(f"{asked} findes allerede i {video.series} ({clash.title}), så nummeret er ikke ændret.")
+    return ["season", "episode", "part"]
 
 
 def edit_video(
@@ -1693,6 +1724,19 @@ def search(query: str) -> QuerySet[Video]:
     return videos.distinct()
 
 
+def episode_counts(series_list: Iterable[Series]) -> dict[int, int]:
+    """How many episodes each series has out or coming, as its card says: an episode in parts is one
+    episode, and a trailer is none. Videos without a number count one each."""
+    numbers: dict[int, set[tuple[int | None, int | None, int]]] = defaultdict(set)
+    rows = (
+        published().filter(series__in=list(series_list)).values_list("series_id", "season", "episode", "pk")
+    )
+    for series_id, season, episode, pk in rows:
+        if episode != 0:
+            numbers[series_id].add((season, episode, pk) if episode is None else (season, episode, 0))
+    return {series_id: len(keys) for series_id, keys in numbers.items()}
+
+
 def series_with_episodes() -> QuerySet[Series]:
     """Series with a published episode, an upcoming premiere included."""
     return Series.objects.filter(videos__in=Video.objects.published()).distinct()
@@ -1723,6 +1767,9 @@ def series_cover(series: Series) -> Video | None:
     """The episode whose pictures stand for the whole series: the first one out, else the first
     upcoming premiere (whose thumbnail is shown as it is before its premiere, and no banner)."""
     flat = [video for _season, videos in episodes(series) for video in videos]
+    # A trailer comes first in its season, but the series starts with its first episode: a trailer
+    # stands for it only where there is nothing else.
+    flat.sort(key=lambda video: video.is_trailer)
     return next((video for video in flat if video.is_released), flat[0] if flat else None)
 
 

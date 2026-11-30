@@ -725,15 +725,22 @@ function numberOptions(
   season: number | null,
 ): NumberOption[] {
   if (kind === "season") {
-    const counts = new Map<number, number>();
-    for (const row of rows) if (row.season) counts.set(row.season, (counts.get(row.season) ?? 0) + 1);
+    // Episodes, as the series' card counts them: one in parts is one, and a trailer (0) is none.
+    const episodesOf = new Map<number, Set<number | string>>();
+    rows.forEach((row, index) => {
+      if (!row.season) return;
+      const episodes = episodesOf.get(row.season) ?? new Set();
+      if (row.episode !== 0) episodes.add(row.episode ?? `unnumbered-${index}`);
+      episodesOf.set(row.season, episodes);
+    });
+    const counts = new Map([...episodesOf].map(([season, episodes]) => [season, episodes.size]));
     const seasons = [...counts.keys()].sort((a, b) => a - b);
     const next = (seasons.at(-1) ?? 0) + 1;
     return [
       ...seasons.map((value) => ({
         value,
         label: `Sæson ${value}`,
-        tag: `${counts.get(value)} afsnit`,
+        tag: counts.get(value) ? `${counts.get(value)} afsnit` : "kun trailer",
         taken: false,
       })),
       { value: next, label: `Sæson ${next}`, tag: seasons.length ? "ny" : "første", taken: false },
@@ -2258,8 +2265,8 @@ if (body.classList.contains("flix")) {
   initDateGuess();
   initCastEditor();
   initTagEditor();
+  initDigitFields(); // first: the pickers' own input listeners then read the number already cleaned
   initNumberPickers();
-  initDigitFields();
   initNewSeries();
   initNewFrames();
   initScrubber();

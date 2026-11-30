@@ -4,7 +4,6 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from django.utils import timezone
 
 from core.danish import MONTHS
@@ -12,7 +11,16 @@ from photo_album.models import validate_tag_name
 from residents.models import Resident
 
 from .dating import FIRST_YEAR, DatePrecision, PartialDate, parse_premiere, premiere_value
-from .models import PART_MAX, PREMIERE_MAX_AHEAD, PremiereBlur, Series, Video, normalize_name, roman
+from .models import (
+    PART_MAX,
+    PREMIERE_MAX_AHEAD,
+    PremiereBlur,
+    Series,
+    Video,
+    episode_number_clash,
+    normalize_name,
+    roman,
+)
 
 MAX_CREDITS = 100
 MAX_TAGS = 20
@@ -265,13 +273,8 @@ class VideoDetailsForm(forms.Form):
         return data
 
     def _clean_number(self, series: Series, season: int | None, episode: int, part: int | None) -> None:
-        """Within a season, an episode number is used once in one piece, or only in parts, each part
-        once: 1, or 1.I and 1.II — never 1 beside 1.I, which would leave it unclear which comes first.
-        So, too, a season's trailers: one "0", or "0.I", "0.II"."""
-        same_number = Video.objects.filter(
-            series=series, season=season, episode=episode, deleted_at__isnull=True
-        ).exclude(pk=self.video.pk)
-        clash = (same_number if part is None else same_number.filter(Q(part=part) | Q(part=None))).first()
+        """One number, one video in a season (models.episode_number_clash)."""
+        clash = episode_number_clash(series, season, episode, part, exclude_pk=self.video.pk)
         if clash is None:
             return
         number = f"{episode}.{roman(part)}" if part else str(episode)

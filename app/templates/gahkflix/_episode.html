@@ -1,10 +1,10 @@
 {% load gahkflix %}{% picture_url episode "thumbnail" as thumb %}
 {% if episode.is_upcoming %}{% can_open episode as openable %}
 {% if openable %}<a class="flix-episode is-upcoming{% if current and current.pk == episode.pk %} is-current{% endif %}" href="{% url 'gahkflix:detail' episode.pk %}">{% else %}<div class="flix-episode is-upcoming">{% endif %}
-  <span class="flix-episode-no{% if episode.part %} has-part{% endif %}">{% if episode.episode is not None %}{{ episode.episode_number }}{% else %}{{ forloop.counter }}{% endif %}</span>
+  <span class="flix-episode-no{% if episode.part %} has-part{% endif %}">{% if episode.episode is not None %}{{ episode.episode }}{% if episode.part %}.<wbr>{{ episode.part_numeral }}{% endif %}{% else %}{{ forloop.counter }}{% endif %}</span>
   <span class="flix-card-img">
     {% if thumb %}<img src="{{ thumb }}" alt="" loading="lazy">{% else %}<span class="flix-card-blank" aria-hidden="true">{{ episode.title|slice:":1"|upper }}</span>{% endif %}
-    <span class="flix-card-badge is-premiere">Premiere</span>
+    <span class="flix-card-badge is-premiere">{% if episode.is_trailer %}Trailer · {% endif %}Premiere</span>
   </span>
   <span>
     <h3>{{ episode.title }}</h3>
@@ -14,7 +14,7 @@
 {% if openable %}</a>{% else %}</div>{% endif %}
 {% else %}
 <a class="flix-episode{% if current and current.pk == episode.pk %} is-current{% endif %}" href="{% url 'gahkflix:detail' episode.pk %}">
-  <span class="flix-episode-no{% if episode.part %} has-part{% endif %}">{% if episode.episode is not None %}{{ episode.episode_number }}{% else %}{{ forloop.counter }}{% endif %}</span>
+  <span class="flix-episode-no{% if episode.part %} has-part{% endif %}">{% if episode.episode is not None %}{{ episode.episode }}{% if episode.part %}.<wbr>{{ episode.part_numeral }}{% endif %}{% else %}{{ forloop.counter }}{% endif %}</span>
   <span class="flix-card-img">
     {% if thumb %}<img src="{{ thumb }}" alt="" loading="lazy">{% else %}<span class="flix-card-blank" aria-hidden="true">{{ episode.title|slice:":1"|upper }}</span>{% endif %}
     {% if episode.is_trailer %}<span class="flix-card-badge">Trailer</span>{% endif %}

@@ -884,11 +884,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1690,11 +1692,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
