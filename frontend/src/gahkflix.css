@@ -215,9 +215,12 @@ div.flix-episode.is-upcoming:hover { background: none; }
 .flix-episodes { padding: 8px var(--flix-gutter) 0; max-width: 1100px; }
 .flix-season-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 8px; }
 .flix .flix-season-head select { width: auto; min-width: 160px; }
-.flix-episode { display: grid; grid-template-columns: 34px minmax(120px, 210px) 1fr auto; align-items: center; gap: 18px; padding: 16px; border-bottom: 1px solid #404040; border-radius: 4px; text-decoration: none; }
+.flix-episode { display: grid; grid-template-columns: 48px minmax(120px, 210px) 1fr auto; align-items: center; gap: 18px; padding: 16px; border-bottom: 1px solid #404040; border-radius: 4px; text-decoration: none; }
 .flix-episode:hover, .flix-episode.is-current { background: #333; }
 .flix-episode-no { font-size: 22px; color: #d2d2d2; text-align: center; }
+/* An episode in parts, "1.II" or a trailer's "0.VIII": smaller, to fit the column, and a long one
+   ("12.VIII") breaks after its dot (the <wbr> in _episode.html) rather than run into the picture. */
+.flix-episode-no.has-part { font-size: 15px; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
 .flix-episode .flix-card-img { width: 100%; }
 .flix-episode h3 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
 .flix-episode p { margin: 0; font-size: 14px; color: var(--flix-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -412,6 +415,7 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-panel > p { color: var(--flix-muted); font-size: 14px; margin: 4px 0 12px; }
 .flix-form label { display: block; margin: 14px 0 6px; font-size: 14px; font-weight: 700; color: #ddd; }
 .flix-form .helptext, .flix-help { display: block; margin-top: 4px; font-size: 13px; color: var(--flix-faint); font-weight: 400; }
+.flix-help .flix-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .flix input[type=text], .flix input.flix-field, .flix input[type=number], .flix input[type=date], .flix input[type=time], .flix input[type=file], .flix textarea, .flix select {
   width: 100%; box-sizing: border-box; border: 1px solid #4d4d4d; border-radius: 4px; padding: 10px 12px; background: #333; color: #fff; font: inherit; font-size: 15px;
 }
@@ -434,6 +438,8 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-premiere-blur { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 14px; align-items: end; max-width: 440px; }
 .flix-premiere-blur[hidden] { display: none; }
 .flix-premiere-blur .flix-card-img { max-width: 240px; }
+.flix-cast-preview { display: grid; gap: 4px; margin-top: 12px; max-width: 440px; }
+.flix-cast-preview[hidden] { display: none; }
 @media (max-width: 480px) {
   .flix-date-fields:has(> .flix-date-time:not([hidden])) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.8fr) minmax(0, 1fr); }
   .flix-date-time { grid-column: 1 / -1; }
@@ -579,6 +585,10 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-embed .flix-btn-play { position: relative; z-index: 1; }
 /* An upcoming premiere: nothing to open for most, so the picture does not lean in. */
 .flix-embed.is-premiere:not(:has(a.flix-embed-title)):hover .flix-embed-img { transform: none; }
+/* Nor does the cursor promise one. On the board's feed the whole post card is a link with the hand
+   cursor (.notice-card.is-clickable), and the widget, drawn above that link, would inherit the hand
+   while a click on it opens nothing. */
+.flix-embed.is-premiere:not(:has(a.flix-embed-title)) { cursor: default; }
 .flix-embed .flix-progress { left: 0; right: 0; bottom: 0; height: 4px; border-radius: 0; }
 @media (max-width: 640px) {
   .flix-embed { display: block; min-height: 0; }
