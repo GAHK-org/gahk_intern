@@ -99,6 +99,14 @@ release. Det samme gælder, når Dependabot har merget en sikkerhedsopdatering i
 - `in-sync`: *"main has moved on"* – klik "Update branch" (på Dependabots PR'er: kommentér
   `@dependabot rebase`).
 
+**CodeQL** (`.github/workflows/codeql.yml`) scanner PR'er ind i `dev` og hvert push til `dev`, og
+`main` hver mandag. Release-PR'er scannes ikke; `dev` er allerede scannet. Efter mandagens scanning
+beder workflowet Copilot Autofix om en rettelse til hver alert, der er åben på både `main` og `dev`,
+og åbner én PR ind i `dev` med rettelserne (`fix/codeql-autofix-<dato>`, som github-actions). Læs hver
+rettelse som en kollegas, klik "Approve workflows to run", og squash-merge. Er en alert en falsk
+alarm, så afvis den på alertens side i stedet for at rette den. Så længe PR'en er åben, åbnes der
+ikke en ny.
+
 ## Licens
 
 Koden er udgivet under GNU Affero General Public License v3.0 eller senere (AGPL-3.0-or-later) – se [LICENSE](LICENSE).
