@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from django.contrib.auth.models import AnonymousUser, Group
 from django.test import Client
-from django.urls import URLPattern, URLResolver, get_resolver
+from django.urls import URLPattern, URLResolver, get_resolver, reverse
 
 from access import permissions as access_permissions
 from access.api import ADMINISTRATOR, KITCHEN, RESIDENT, Feature, check, feature_of, holders
@@ -175,7 +175,7 @@ def test_a_page_of_a_feature_one_lacks_answers_403(make_resident: Callable[..., 
 @pytest.mark.django_db
 def test_nobody_logged_in_is_sent_to_log_in(client: Client) -> None:
     response = client.get("/alumneliste/")
-    assert response.status_code == 302 and response["Location"].startswith("/admin/login?next=")
+    assert response.status_code == 302 and response["Location"].startswith(reverse("login") + "?next=")
 
 
 @pytest.mark.django_db
@@ -186,7 +186,7 @@ def test_a_poll_says_nothing_to_someone_the_gate_refuses(client: Client) -> None
 
 @pytest.mark.django_db
 def test_the_account_pages_and_public_ones_need_no_login(client: Client) -> None:
-    assert client.get("/admin/login").status_code == 200
+    assert client.get(reverse("login")).status_code == 200
     assert client.get("/install").status_code == 200
 
 
