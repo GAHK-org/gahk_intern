@@ -35,6 +35,7 @@ import htmx from "htmx.org";
 import { Idiomorph } from "idiomorph/htmx";
 import { LIVE_EVENT, concerns, topicsOf, type LiveSignal } from "./live";
 import { REFRESH_EVENT } from "./live-region";
+import { busy, renewTokens } from "./send-once";
 
 const FEED_ID = "js-feed";
 // The polled region, which is NO LONGER the scroller. #js-feed is the box that scrolls and holds
@@ -1464,6 +1465,10 @@ function startReply(msg: HTMLElement): void {
   if (!replyComposer || !replyBar || !replyText || !url || !threadUrl) return;
   for (const other of document.querySelectorAll(".msg[data-replying]")) other.removeAttribute("data-replying");
   msg.setAttribute("data-replying", "");
+  // Answering something else is a new send (core.send_once): a token kept from a post or another
+  // reply that may have landed must not make this one look like a copy of it. Answering the same
+  // message again keeps it, so trying a failed reply once more cannot store it twice.
+  if (replyTarget?.url !== url) renewTokens(replyComposer);
   replyTarget = { pk: msg.id.replace(/^msg-/, ""), url, threadUrl };
   const name = replyBar.querySelector('[data-reply-slot="name"]');
   if (name) name.textContent = msg.dataset.replyName ?? "";
@@ -1487,6 +1492,8 @@ function startReply(msg: HTMLElement): void {
 }
 
 function cancelReply(): void {
+  // Back to posting, which is a new send (see startReply).
+  if (replyTarget && replyComposer) renewTokens(replyComposer);
   replyTarget = null;
   for (const msg of document.querySelectorAll(".msg[data-replying]")) msg.removeAttribute("data-replying");
   if (replyBar) replyBar.hidden = true;
@@ -1529,6 +1536,7 @@ async function sendReply(): Promise<void> {
   const send = replyComposer.querySelector<HTMLButtonElement>(".composer-send");
   if (send?.disabled) return; // already on its way: a double tap must not answer twice
   if (send) send.disabled = true;
+  busy(send, true); // the busy ring, as an htmx send gets from send-once.ts
   showReplyNote([]);
   const sent = replyText?.value ?? "";
   try {
@@ -1543,6 +1551,10 @@ async function sendReply(): Promise<void> {
       showReplyNote(notes.length ? notes : [{ level: "error", text: REPLY_FAILED }]);
       return;
     }
+    // Stored (or already stored: the same token arriving twice is answered 201 too). The next send
+    // from this box is a new one, so it gets a new token, as an htmx send does in send-once.ts. A
+    // failed send keeps its token: sending it again cannot store it twice if the first did land.
+    renewTokens(replyComposer);
     // Only what was sent, and only the reply that was sent: the box stays as it is if the reader
     // has started on something else while this was on its way.
     if (replyText?.value === sent) clearComposer();
@@ -1562,6 +1574,7 @@ async function sendReply(): Promise<void> {
     showReplyNote([{ level: "error", text: REPLY_FAILED }]);
   } finally {
     if (send) send.disabled = false;
+    busy(send, false);
   }
 }
 

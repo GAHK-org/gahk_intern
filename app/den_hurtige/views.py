@@ -880,7 +880,9 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponse:
 
     with send_once(request) as send:
         if send.repeated:
-            return _comment_response(request, post, back)  # the same send, arriving twice
+            # The same send, arriving twice: answered as the first was, which stored it. `created`
+            # matters to the feed's composer, which would otherwise say the reply was not sent.
+            return _comment_response(request, post, back, created=True)
         comment = QuickComment.objects.create(
             post=post,
             author=author,
