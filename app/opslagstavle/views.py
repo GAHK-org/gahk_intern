@@ -21,14 +21,17 @@ from django.core.paginator import Paginator
 from django.db.models import Max, Prefetch
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from audit import trail
+from core.back_navigation import not_a_write
 from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.emoji import EMOJI_SHORTLIST
 from core.markdown import embed_references, image_sources, render_markdown
 from core.reactions import CREATED, apply_toggle, reaction_rows
+from core.send_once import send_once
 from core.uploads import attached_image, validate_image_upload
 from residents.permissions import current_resident, is_kitchen
 
@@ -296,12 +299,19 @@ def create(request: HttpRequest) -> HttpResponse:
     if shared:
         form.fields["body"].widget.attrs["autofocus"] = True
     if request.method == "POST" and form.is_valid():
-        with trail.event("opslagstavle.notice.posted") as event:
-            notice = form.save(commit=False)
-            notice.author = current_resident(request)
-            notice.save()
-            event.involve(notice, "subject")
-            sync_images(notice)
+        with send_once(request) as send:
+            # The same send arriving twice (a second press during a slow send, a retry) is saved
+            # once, and the copy goes where the first went (core.send_once). The trail event sits
+            # inside, so a copy records nothing.
+            if send.repeated:
+                return redirect(send.landed or "opslagstavle:board")
+            with trail.event("opslagstavle.notice.posted") as event:
+                notice = form.save(commit=False)
+                notice.author = current_resident(request)
+                notice.save()
+                event.involve(notice, "subject")
+                sync_images(notice)
+            send.landed = reverse("opslagstavle:detail", args=[notice.pk])
         mentioned = services.notify_mentions_in_notice(notice)
         services.notify_new_notice(notice, skip=mentioned)
         live.notice_created(notice)
@@ -429,18 +439,24 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.error(request, "Skriv en kommentar, eller vedhæft et billede.")
         return redirect("opslagstavle:detail", pk=notice.pk)
 
-    comment.notice = notice
-    comment.author = current_resident(request)
-    comment.parent = reply_parent(request, notice.comments.all())
-    if image is not None:
-        comment.image = image
-    # A reply is a comment with a `parent`: its own action, naming the comment it answers.
-    action = "opslagstavle.comment.replied" if comment.parent else "opslagstavle.comment.posted"
-    with trail.event(action, subject=comment, involve=[(notice, "notice"), (comment.parent, "parent")]):
-        comment.save()
+    with send_once(request) as send:
+        # The same send, arriving twice (core.send_once): the copy goes to the comment the first
+        # saved, a reply mid-thread included. The trail event sits inside, so a copy records nothing.
+        if send.repeated:
+            return redirect(send.landed or reverse("opslagstavle:detail", args=[notice.pk]))
+        comment.notice = notice
+        comment.author = current_resident(request)
+        comment.parent = reply_parent(request, notice.comments.all())
+        if image is not None:
+            comment.image = image
+        # A reply is a comment with a `parent`: its own action, naming the comment it answers.
+        action = "opslagstavle.comment.replied" if comment.parent else "opslagstavle.comment.posted"
+        with trail.event(action, subject=comment, involve=[(notice, "notice"), (comment.parent, "parent")]):
+            comment.save()
+        send.landed = services.comment_url(comment)
     services.notify_new_comment(comment)
     live.notice_changed(notice.pk)
-    return HttpResponseRedirect(services.comment_url(comment))
+    return HttpResponseRedirect(send.landed)
 
 
 @require_POST
@@ -523,6 +539,7 @@ def toggle_comment_reaction(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
+@not_a_write  # renders the draft, stores nothing
 @require_POST
 @access_required
 def preview(request: HttpRequest) -> HttpResponse:
@@ -540,6 +557,7 @@ def preview(request: HttpRequest) -> HttpResponse:
     return render(request, "opslagstavle/_preview.html", {"html": render_markdown(body, embeds=widgets)})
 
 
+@not_a_write  # renders the draft's embeds, stores nothing
 @require_POST
 @access_required
 def embedded(request: HttpRequest) -> HttpResponse:

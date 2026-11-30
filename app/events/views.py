@@ -29,6 +29,7 @@ from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.danish import MONTHS, WEEKDAYS_SHORT
 from core.emoji import EMOJI_SHORTLIST
 from core.reactions import CREATED, apply_toggle, reaction_rows
+from core.send_once import send_once
 from core.uploads import attached_image
 from residents import birthdays as birthdays_mod
 from residents.models import Resident
@@ -384,18 +385,25 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.error(request, "Skriv en kommentar, eller vedhæft et billede.")
         return redirect(_comment_anchor(event.pk))
 
-    comment.event = event
-    comment.author = current_resident(request)
-    comment.parent = reply_parent(request, event.comments.all())
-    if image is not None:
-        comment.image = image
-    # A reply is a comment with a `parent`: its own action, naming the comment it answers.
-    action = "events.comment.replied" if comment.parent else "events.comment.posted"
-    with trail.event(action, subject=comment, involve=[(event, "event"), (comment.parent, "parent")]):
-        comment.save()
+    with send_once(request) as send:
+        # The same send arriving twice (a second press during a slow photo upload, a retry) is
+        # saved once, and the copy goes where the first went (core.send_once). The trail event sits
+        # inside, so a copy records nothing.
+        if send.repeated:
+            return redirect(send.landed or _comment_anchor(event.pk))
+        comment.event = event
+        comment.author = current_resident(request)
+        comment.parent = reply_parent(request, event.comments.all())
+        if image is not None:
+            comment.image = image
+        # A reply is a comment with a `parent`: its own action, naming the comment it answers.
+        action = "events.comment.replied" if comment.parent else "events.comment.posted"
+        with trail.event(action, subject=comment, involve=[(event, "event"), (comment.parent, "parent")]):
+            comment.save()
+        send.landed = _comment_anchor(event.pk, comment.pk)
     services.notify_new_comment(comment)
     live.event_changed(event.pk)
-    return redirect(_comment_anchor(event.pk, comment.pk))
+    return redirect(send.landed)
 
 
 @require_POST
