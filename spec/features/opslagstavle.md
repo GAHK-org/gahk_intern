@@ -111,9 +111,10 @@ its feature's own widget where it stands:
   where it lives, a file's size and last change with `Hent`, or a folder's file count and its first
   five subfolders and files, and `Åbn i Drive →`.
 - In the text an embed is `![Julefrokost 2026](album:12)`: a reference, not an address. A Drive file
-  or folder is named by its random id, `![Budget.xlsx](drive:3f2c9a1e-…)`, as everywhere in Drive. An embed
-  in the middle of a sentence is drawn right after its paragraph. The feed shows the text and the
-  first widget under it; the post's own page draws up to ten, each where it stands.
+  or folder is named by its random id, `![Budget.xlsx](drive:3f2c9a1e-…)`, as everywhere in Drive. A
+  widget is drawn where its embed stands, between the text before it and the text after it, even on
+  the next line or in the middle of a sentence. The feed shows the text and the first widget under
+  it; the post's own page draws up to ten.
 - In the composer, `Indsæt` → `Fotoalbum` / `Video fra GAHKFlix` / `Fil fra Drive` opens a picker of
   the newest albums, published films (upcoming premieres too, marked so), or the Drive files you can
   open that changed most recently, searched by name (and series) as you type; Drive's search finds
