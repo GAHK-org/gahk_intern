@@ -1,5 +1,5 @@
-"""What the audit trail keeps of begivenheder: events, guest lists, answers, comments and the
-calendar address.
+"""What the audit trail keeps of begivenheder: events, guest lists, answers, comments and replies,
+and the calendar address. Reactions on comments are left out.
 
 An event is deleted a week after it is held (events.models); its lines in the trail stay, with the
 names it had, for the trail's own time.
@@ -7,7 +7,7 @@ names it had, for the trail's own time.
 
 from audit import trail
 
-from .models import CalendarFeedToken, Event, EventComment, EventInvite, Rsvp
+from .models import CalendarFeedToken, Event, EventComment, EventCommentReaction, EventInvite, Rsvp
 
 
 def _excerpt(text: str) -> str:
@@ -50,7 +50,10 @@ trail.register(
     name=lambda comment: f"{comment.author.full_name}: {_excerpt(comment.body) or '(billede)'}",
     label="Kommentar på en begivenhed",
     ignore={"created_at"},
-    labels={"event": "Begivenhed", "author": "Skrevet af"},
+    labels={"event": "Begivenhed", "parent": "Svar på", "author": "Skrevet af"},
+)
+trail.exempt(
+    EventCommentReaction, "an emoji on a comment: left out of the trail by decision, like every reaction"
 )
 trail.register(
     CalendarFeedToken,
@@ -72,6 +75,7 @@ trail.actions(
         "events.event.purged": "Slettede begivenheder, hvis opbevaringstid var udløbet",
         "events.rsvp.answered": "Svarede på begivenheden",
         "events.comment.posted": "Kommenterede begivenheden",
+        "events.comment.replied": "Svarede på en kommentar på begivenheden",
         "events.comment.deleted": "Slettede en kommentar på en begivenhed",
         "events.feed_token.created": "Fik en kalenderadresse",
         "events.feed_token.rotated": "Skiftede sin kalenderadresse",

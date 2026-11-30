@@ -12,7 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from opslagstavle import access
-from opslagstavle.models import Category, Notice, NoticeComment, NoticeImage
+from opslagstavle.models import Category, Notice, NoticeComment, NoticeCommentReaction, NoticeImage
 from residents.models import Resident, Role
 
 from .audit_support import actions, changes, events
@@ -128,4 +128,40 @@ def test_claiming_a_picture_and_reacting_leave_no_trail_of_their_own(
 
     assert actions("opslagstavle.") == ["opslagstavle.image.uploaded", "opslagstavle.notice.posted"]
     assert not events("opslagstavle.notice.posted").get().entities.filter(kind="opslagstavle.image").exists()
+    assert not events().filter(unclaimed=True).exists()
+
+
+def test_a_reply_names_the_comment_it_answers_and_goes_with_it(
+    client: Client, bo: Resident, make_resident: Callable[..., Resident]
+) -> None:
+    notice = Notice.objects.create(author=bo, body="Hvem kommer?")
+    question = NoticeComment.objects.create(notice=notice, author=bo, body="Kommer du, Ida?")
+    ida = make_resident(email="ida@gahk.dk", first_name="Ida")
+    client.force_login(ida)
+    client.post(f"{BOARD}{notice.pk}/kommentar", {"body": "Ja", "parent": str(question.pk)})
+    reply = NoticeComment.objects.get(parent=question)
+
+    replied = events("opslagstavle.comment.replied").get()
+    assert replied.actor_id == ida.pk
+    assert replied.entities.get(role="subject").entity_id == reply.pk
+    assert replied.entities.get(role="parent").entity_id == question.pk
+    assert replied.entities.get(role="notice").entity_id == notice.pk
+    assert changes(replied)["body"] == [None, "Ja"]
+    assert changes(replied)["parent"][0] is None and changes(replied)["parent"][1]
+
+    client.force_login(bo)
+    client.post(f"{BOARD}kommentar/{question.pk}/slet")
+    gone = events("opslagstavle.comment.deleted").get().entities.filter(operation="deleted")
+    assert set(gone.values_list("entity_id", flat=True)) == {question.pk, reply.pk}
+
+
+def test_reacting_to_a_comment_leaves_no_trail(client: Client, bo: Resident) -> None:
+    notice = Notice.objects.create(author=bo, body="Hvem kommer?")
+    comment = NoticeComment.objects.create(notice=notice, author=bo, body="Jeg gør")
+    client.force_login(bo)
+
+    client.post(f"{BOARD}kommentar/{comment.pk}/reaktion", {"emoji": "👍"})
+
+    assert NoticeCommentReaction.objects.exists()
+    assert actions("opslagstavle.") == []
     assert not events().filter(unclaimed=True).exists()

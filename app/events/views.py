@@ -389,7 +389,9 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     comment.parent = reply_parent(request, event.comments.all())
     if image is not None:
         comment.image = image
-    with trail.event("events.comment.posted", subject=comment, involve=[(event, "event")]):
+    # A reply is a comment with a `parent`: its own action, naming the comment it answers.
+    action = "events.comment.replied" if comment.parent else "events.comment.posted"
+    with trail.event(action, subject=comment, involve=[(event, "event"), (comment.parent, "parent")]):
         comment.save()
     services.notify_new_comment(comment)
     live.event_changed(event.pk)

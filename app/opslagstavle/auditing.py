@@ -1,8 +1,9 @@
-"""What the audit trail keeps of opslagstavlen: posts, comments, pinning and uploaded pictures."""
+"""What the audit trail keeps of opslagstavlen: posts, comments and replies, pinning and uploaded
+pictures."""
 
 from audit import trail
 
-from .models import Notice, NoticeComment, NoticeImage, NoticeReaction
+from .models import Notice, NoticeComment, NoticeCommentReaction, NoticeImage, NoticeReaction
 
 
 def _excerpt(text: str) -> str:
@@ -31,7 +32,12 @@ trail.register(
     name=lambda comment: f"{comment.author.full_name}: {_excerpt(comment.body) or '(billede)'}",
     label="Kommentar på opslagstavlen",
     ignore={"created_at"},
-    labels={"notice": "Opslag", "author": "Skrevet af", "author_embedsgruppe": "Embedsgruppe"},
+    labels={
+        "notice": "Opslag",
+        "parent": "Svar på",
+        "author": "Skrevet af",
+        "author_embedsgruppe": "Embedsgruppe",
+    },
 )
 trail.register(
     NoticeImage,
@@ -44,6 +50,9 @@ trail.register(
     labels={"uploaded_by": "Uploadet af"},
 )
 trail.exempt(NoticeReaction, "an emoji on a post: left out of the trail by decision, like every reaction")
+trail.exempt(
+    NoticeCommentReaction, "an emoji on a comment: left out of the trail by decision, like every reaction"
+)
 
 trail.actions(
     {
@@ -53,6 +62,7 @@ trail.actions(
         "opslagstavle.notice.pinned": "Fastgjorde opslaget",
         "opslagstavle.notice.unpinned": "Frigjorde opslaget",
         "opslagstavle.comment.posted": "Kommenterede et opslag",
+        "opslagstavle.comment.replied": "Svarede på en kommentar på opslagstavlen",
         "opslagstavle.comment.deleted": "Slettede en kommentar på opslagstavlen",
         "opslagstavle.image.uploaded": "Uploadede et billede til et opslag",
         "opslagstavle.image.purged": "Ryddede billeder, som intet opslag bruger",

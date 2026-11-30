@@ -11,7 +11,15 @@ from django.utils import timezone
 from audit.models import AuditChange
 from core.models import Room
 from events import access, services
-from events.models import RETENTION_AFTER_END, Answer, CalendarFeedToken, Event, EventComment, Visibility
+from events.models import (
+    RETENTION_AFTER_END,
+    Answer,
+    CalendarFeedToken,
+    Event,
+    EventComment,
+    EventCommentReaction,
+    Visibility,
+)
 from residents.models import Residency, Resident, active_period
 
 from .audit_support import actions, changes, events
@@ -168,3 +176,37 @@ def test_the_calendar_address_is_recorded_without_its_secret(client: Client, ant
     change = AuditChange.objects.get(entity__event=rotated)
     assert (change.field, change.redacted, change.before, change.after) == ("token", True, None, None)
     assert not AuditChange.objects.filter(after=token.token).exists()
+
+
+def test_a_reply_names_the_comment_it_answers_and_goes_with_it(
+    client: Client, anton: Resident, mette: Resident
+) -> None:
+    event = make_event(anton)
+    question = EventComment.objects.create(event=event, author=anton, body="Hvem tager dessert med?")
+    client.force_login(mette)
+    client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Det gør jeg", "parent": str(question.pk)})
+    reply = EventComment.objects.get(parent=question)
+
+    replied = events("events.comment.replied").get()
+    assert replied.actor_id == mette.pk
+    assert replied.entities.get(role="subject").entity_id == reply.pk
+    assert replied.entities.get(role="parent").entity_id == question.pk
+    assert replied.entities.get(role="event").entity_id == event.pk
+    assert changes(replied)["body"] == [None, "Det gør jeg"]
+
+    client.force_login(anton)
+    client.post(f"{EVENTS}kommentar/{question.pk}/slet")
+    gone = events("events.comment.deleted").get().entities.filter(operation="deleted")
+    assert set(gone.values_list("entity_id", flat=True)) == {question.pk, reply.pk}
+
+
+def test_reacting_to_a_comment_leaves_no_trail(client: Client, anton: Resident) -> None:
+    event = make_event(anton)
+    comment = EventComment.objects.create(event=event, author=anton, body="Velkommen")
+    client.force_login(anton)
+
+    client.post(f"{EVENTS}kommentar/{comment.pk}/reaktion", {"emoji": "🎉"})
+
+    assert EventCommentReaction.objects.exists()
+    assert actions("events.") == []
+    assert not events().filter(unclaimed=True).exists()
