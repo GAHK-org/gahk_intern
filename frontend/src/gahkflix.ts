@@ -714,7 +714,7 @@ function initTagEditor(): void {
 // episode is as good as the next. Episode 0 is the season's trailer; an episode already in parts
 // (1.I, 1.II) can still be picked, for another part (the "Del" select beside it). Most episodes are in
 // one piece, so "Del" is shown only when it is needed: the number is taken in the season, or the
-// video already has a part.
+// video already has a part, or the editor asks for it ("Del afsnittet op i dele").
 
 type EpisodeNumber = { season: number | null; episode: number | null; part: number | null; title: string };
 type NumberOption = { value: number; label: string; tag: string; taken: boolean };
@@ -788,10 +788,19 @@ function initNumberPickers(): void {
     const taken =
       episode !== null &&
       (numbers[series?.value ?? ""] ?? []).some((other) => other.season === season && other.episode === episode);
-    const visible = partSelect.value !== "" || taken;
+    const visible = revealed || partSelect.value !== "" || taken;
     part.hidden = !visible;
     if (partHelp) partHelp.hidden = !visible;
+    // An episode in one piece can still be split up: the first part of it is given here.
+    if (reveal) reveal.hidden = visible || episode === null;
   };
+  const reveal = document.querySelector<HTMLButtonElement>("[data-flix-part-reveal]");
+  let revealed = false;
+  reveal?.addEventListener("click", () => {
+    revealed = true;
+    showPart();
+    partSelect?.focus();
+  });
   showPart();
   series?.addEventListener("change", showPart);
   partSelect?.addEventListener("change", showPart);

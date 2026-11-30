@@ -2349,6 +2349,7 @@ def test_the_part_select_is_hidden_until_it_is_needed(admin: Resident) -> None:
     page = client.get(reverse("gahkflix:edit", args=[whole.pk])).content.decode()
     assert re.search(r"<div data-flix-part hidden>", page)
     assert re.search(r"<span data-flix-part-help hidden>", page)
+    assert "data-flix-part-reveal" in page  # the way to split an episode in one piece up
     page = client.get(reverse("gahkflix:edit", args=[in_parts.pk])).content.decode()
     assert re.search(r"<div data-flix-part>", page)
     assert re.search(r"<span data-flix-part-help>", page)

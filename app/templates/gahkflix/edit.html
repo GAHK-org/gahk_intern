@@ -131,7 +131,7 @@
           <div data-flix-part{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}><label for="{{ form.part.id_for_label }}">Del</label>{{ form.part }}</div>
         </div>
         {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}{{ form.part.errors }}
-        <span class="flix-help">Afsnit 0 er sæsonens trailer.<span data-flix-part-help{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}> Findes afsnittet allerede, kan det deles op: hver del får et nummer, I–X – 1.I, 1.II, og flere trailere 0.I, 0.II.</span></span>
+        <span class="flix-help">Afsnit 0 er sæsonens trailer. <button type="button" class="flix-link" data-flix-part-reveal hidden>Del afsnittet op i dele</button><span data-flix-part-help{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}> Findes afsnittet allerede, kan det deles op: hver del får et nummer, I–X – 1.I, 1.II, og flere trailere 0.I, 0.II.</span></span>
         <span class="flix-help"><a href="{% url 'gahkflix:series_create' %}?next={{ request.path|urlencode }}" data-flix-new-series data-series="{{ form.series.id_for_label }}">Opret en ny serie</a> <span data-flix-new-series-note></span></span>
 
         <label>Medvirkende</label>
