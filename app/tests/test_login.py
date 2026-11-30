@@ -7,9 +7,28 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from audit import trail
 from residents.models import Resident
 
-LOGIN = "/admin/login"
+LOGIN = "/login"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        ("login", "/login"),
+        ("logout", "/logout"),
+        ("password_change", "/password-change"),
+        ("password_reset", "/password-reset"),
+        ("password_reset_complete", "/password-reset/complete"),
+    ],
+)
+def test_the_account_pages_are_at_the_root_not_under_admin(name: str, path: str) -> None:
+    """They are for everyone; /admin/ holds the site-admin tools. The old addresses are gone."""
+    assert reverse(name) == path
+    assert reverse("password_reset_confirm", args=["MQ", "x-y"]) == "/password-reset/MQ/x-y/"
+    assert Client().get("/admin" + path).status_code == 404
 
 
 @pytest.mark.django_db
@@ -27,13 +46,16 @@ def test_the_email_field_is_an_email_field_phones_leave_alone() -> None:
 
 
 @pytest.mark.django_db
-def test_a_login_for_an_unknown_address_logs_the_address_as_received(
+def test_a_login_for_an_unknown_address_logs_only_its_hash(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """People type their password into the address box: the log gets the same keyed hash as the
+    audit trail, never the text."""
     with caplog.at_level(logging.WARNING, logger="residents.auth"):
         Client().post(LOGIN, {"username": "ana.løfberg@gahk.dk", "password": "whatever"})
 
-    assert "no account for 'ana.l\\xf8fberg@gahk.dk'" in caplog.text  # the ø shows as \xf8
+    assert f"no account for address {trail.address_hash('ana.løfberg@gahk.dk')}" in caplog.text
+    assert "fberg" not in caplog.text
     assert "whatever" not in caplog.text
 
 
@@ -71,7 +93,7 @@ def test_a_stale_login_form_goes_back_to_a_fresh_one(caplog: pytest.LogCaptureFi
 
     assert response.status_code == 302
     assert response["Location"] == f"{LOGIN}?next=%2Fden-hurtige%2F"
-    assert "CSRF refused POST /admin/login" in caplog.text
+    assert "CSRF refused POST /login" in caplog.text
     assert "Siden var udløbet" in c.get(response["Location"]).content.decode()
 
 

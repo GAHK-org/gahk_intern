@@ -12,14 +12,14 @@ import "./live-region"; // elements that re-draw themselves on a live signal (no
 import "./bell"; // the top bar's notification bell, live (no-op without one)
 import "./opslagstavle-live"; // opslagstavlen's board: live cards and the "nye opslag" banner
 import "./opslagstavle"; // opslagstavlen Markdown toolbar + image upload (no-op elsewhere)
+import "./comments"; // "Svar" under a comment on opslagstavlen and begivenheder (no-op elsewhere)
 import "./highlight"; // marks a board search's words in the cards (no-op without a search)
 import "./events"; // begivenheder guest-list picker (no-op elsewhere)
 import "./date-picker"; // every date box: a Danish calendar instead of the browser's (no-op without one)
 import "./date-and-time"; // the 24-hour time boxes: tidying, the list of times, end follows start
 import "./reparationer"; // reparationer kanban drag-and-drop (no-op elsewhere)
 import "./mention"; // @-mention picker on every [data-mentionable] field (no-op without one)
-import "./imageviewer"; // full-screen picture viewer: Arkiv, opslagstavlen, Den Hurtige
-import "./arkiv"; // Arkiv direct-to-bucket upload + selection (no-op elsewhere)
+import "./imageviewer"; // full-screen picture viewer: opslagstavlen, Den Hurtige
 import "./photo-album"; // photo album gallery viewer (no-op outside album pages)
 import "./gahkflix"; // GAHKFlix: rows, uploader, editors and player (no-op outside body.flix)
 import "./topbar"; // hide the sticky top bar on scroll-down (phones only)
