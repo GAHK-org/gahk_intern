@@ -433,6 +433,10 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
             "can_edit": access.can_edit(request, video),
             "can_restore": access.can_restore(request, video),
             "can_view_history": access.can_view_history(request, video),
+            "can_download": access.can_download(request, video),
+            # Opened before its premiere only because the reader is in it (the page says so).
+            "cast_preview": not access.can_edit(request, video)
+            and access.can_preview_as_cast(request, video),
         },
     )
 
@@ -611,7 +615,11 @@ def _download_name(title: str, label: str) -> str:
 
 @access.access_required
 def download(request: HttpRequest, pk: int, variant: str) -> HttpResponseBase:
+    """A rendition or the original, to keep. Not for the cast watching a premiere early
+    (access.can_download): they may stream it, as the page they may open says."""
     video = _visible_video(request, pk)
+    if not access.can_download(request, video):
+        raise Http404("no such download")
     if video.file is None or variant not in DOWNLOADS:
         raise Http404("no such download")
     field_name, label = DOWNLOADS[variant]
@@ -1086,7 +1094,8 @@ def publish(request: HttpRequest, pk: int) -> HttpResponse:
         messages.success(
             request,
             f"{video.title} er udgivet og har premiere {video.premiere_label}. Indtil da kan alle se titlen, "
-            "tidspunktet og miniaturen, men kun du og administratorerne kan åbne den.",
+            "tidspunktet og miniaturen, men kun du og administratorerne"
+            f"{' og de medvirkende' if video.cast_preview else ''} kan åbne den.",
         )
     else:
         messages.success(request, f"{video.title} er udgivet.")
@@ -1368,6 +1377,7 @@ DETAIL_LABELS = {
     "released_on": "Udgivelsesdato",
     "premiere_at": "Premiere",
     "premiere_blur": "Miniature før premieren",
+    "cast_preview": "Medvirkende må se den før premieren",
     "series": "Serie",
     "season": "Sæson",
     "episode": "Afsnit",
@@ -1398,6 +1408,8 @@ def _shown(key: str, value: Any, series_names: dict[int, str]) -> str:  # noqa: 
         return "0 (trailer)"
     if key == "part" and isinstance(value, int) and 1 <= value <= PART_MAX:
         return roman(value)
+    if isinstance(value, bool):
+        return "Ja" if value else "Nej"
     return str(value)
 
 

@@ -86,14 +86,38 @@ def _owns_or_administers(request: HttpRequest, video: Video) -> bool:
     return is_uploader(request, video) or is_administrator(request)
 
 
+def is_credited(request: HttpRequest, video: Video) -> bool:
+    """Whether the reader is in the video's cast as themselves — a credit by name only is nobody's."""
+    return video.cast.filter(resident=current_resident(request)).exists()
+
+
+def can_preview_as_cast(request: HttpRequest, video: Video) -> bool:
+    """The cast watching an upcoming premiere before everybody else (Video.cast_preview): a published
+    video whose premiere is still ahead, not a draft and not binned. It opens the page and the player
+    — streams, subtitles, the progress it reports — and nothing more; see can_download."""
+    return video.cast_preview and video.is_upcoming and not video.is_binned and is_credited(request, video)
+
+
 def can_see(request: HttpRequest, video: Video) -> bool:
     """The video's page and files. An upcoming premiere is listed for everybody, but until it comes
-    out only its uploader and the administrators may open it (see can_see_premiere)."""
+    out only its uploader, the administrators and — unless that is turned off — its cast may open
+    it (see can_see_premiere, can_preview_as_cast). A draft is its uploader's and the
+    administrators' only, whoever is in it."""
     if video.is_binned:
         return is_administrator(request)
-    if video.is_draft or video.is_upcoming:
+    if video.is_draft:
         return _owns_or_administers(request, video)
+    if video.is_upcoming:
+        return _owns_or_administers(request, video) or can_preview_as_cast(request, video)
     return True
+
+
+def can_download(request: HttpRequest, video: Video) -> bool:
+    """A file to keep ("Hent"): whoever may see the video — except the cast watching a premiere
+    early, as a file kept would be out before the premiere is."""
+    if not can_see(request, video):
+        return False
+    return not video.is_upcoming or _owns_or_administers(request, video)
 
 
 def can_see_premiere(video: Video) -> bool:

@@ -73,6 +73,10 @@ class VideoDetailsForm(forms.Form):
         initial=PremiereBlur.NONE,
         label="Miniature før premieren",
     )
+    # Shown under the premiere only (edit.html); see access.can_preview_as_cast.
+    cast_preview = forms.BooleanField(
+        required=False, initial=True, label="Medvirkende må se den før premieren"
+    )
     series = forms.ModelChoiceField(
         queryset=Series.objects.all(), required=False, label="Serie", empty_label="Ingen serie"
     )
@@ -245,6 +249,10 @@ class VideoDetailsForm(forms.Form):
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
+        if not data.get("premiere"):
+            # The box is only shown with a premiere, and a box not ticked is not sent at all: without
+            # one, it stays as it is, so a premiere given later starts from what was chosen.
+            data["cast_preview"] = self.video.cast_preview
         self._clean_release(data)
         series, season, episode = data.get("series"), data.get("season"), data.get("episode")
         part = data.get("part")
@@ -288,6 +296,7 @@ class VideoDetailsForm(forms.Form):
             "released_on": self.release.iso() if self.release else None,
             "premiere_at": premiere_value(self.premiere_at),
             "premiere_blur": data["premiere_blur"],
+            "cast_preview": data["cast_preview"],
             "series": data["series"].pk if data["series"] else None,
             "season": data["season"],
             "episode": data["episode"],

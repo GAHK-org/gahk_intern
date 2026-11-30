@@ -272,6 +272,10 @@ class Video(models.Model):
         default=PremiereBlur.NONE,
         verbose_name="Miniature før premieren",
     )
+    # Whether the residents credited in it (CastMember.resident) may watch it before its premiere,
+    # as its uploader and the administrators may (access.can_preview_as_cast). On unless they turn
+    # it off; it does nothing for a draft, nor once the video is out.
+    cast_preview = models.BooleanField(default=True, verbose_name="Medvirkende må se den før premieren")
     # When everybody was told it is out: when it was published, or at its premiere (services.announce).
     announced_at = models.DateTimeField(null=True, blank=True)
     # When it was last made a draft again (services.unpublish). Its time as a draft — the deletion date,
