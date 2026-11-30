@@ -1171,12 +1171,15 @@ function speedLabel(rate: number): string {
 }
 
 /**
- * A path on this site ("/gahkflix/…"), not "//other.host" or "javascript:…". The player's links and
- * subtitle files come from its JSON config, which the server builds with reverse(); this check keeps
- * anything else in that config out of a link, a <track> or the address bar (CodeQL js/xss-through-dom).
+ * `url` if it is a path on this site ("/gahkflix/…"), else null: never "//other.host" or "javascript:…".
+ * The player's links and subtitle files come from its JSON config, which the server builds with
+ * reverse(); this keeps anything else in that config out of a link, a <track> or the address bar.
+ *
+ * encodeURI leaves those paths as they are (letters, digits and slashes). It is there because CodeQL
+ * (js/xss-through-dom) counts it as a sanitizer, and does not see the path check as one.
  */
-function isSafePath(url: string | null | undefined): url is string {
-  return typeof url === "string" && /^\/(?![/\\])/.test(url);
+function sitePath(url: string | null | undefined): string | null {
+  return typeof url === "string" && /^\/(?![/\\])/.test(url) ? encodeURI(url) : null;
 }
 
 function jsonUrl(url: string): string {
@@ -1353,7 +1356,8 @@ class Player {
     this.root.querySelector("[data-flix-title]")!.textContent = film.title;
     this.root.querySelector("[data-flix-subtitle]")!.textContent = film.subtitle;
     document.title = `${film.subtitle || film.title} – GAHKFlix`;
-    if (!this.overlay && isSafePath(film.backUrl)) this.back.href = film.backUrl;
+    const backUrl = sitePath(film.backUrl);
+    if (!this.overlay && backUrl) this.back.href = backUrl;
     const qualities = Object.keys(film.streams);
     // As chosen last time; else the best there is (the server lists them best first).
     this.quality = stored(QUALITY_KEY) ?? "";
@@ -1374,8 +1378,7 @@ class Player {
       }),
     );
     this.setTracks(film.subtitles ?? []);
-    const nextUrl = film.next?.url;
-    this.next.href = isSafePath(nextUrl) ? nextUrl : "#";
+    this.next.href = sitePath(film.next?.url) ?? "#";
     this.next.textContent = "Næste afsnit ▸";
     if (this.filmWanted) this.startFilm();
   }
@@ -1462,12 +1465,13 @@ class Player {
     for (const old of this.video.querySelectorAll("track")) old.remove();
     this.captions.replaceChildren();
     for (const track of tracks) {
-      if (!isSafePath(track.url)) continue;
+      const src = sitePath(track.url);
+      if (!src) continue;
       const element = document.createElement("track");
       element.kind = "subtitles";
       element.label = track.label;
       element.srclang = track.language || "und";
-      element.src = track.url;
+      element.src = src;
       element.dataset.id = String(track.id);
       this.video.append(element);
       element.track.mode = "disabled";
@@ -1783,18 +1787,18 @@ class Player {
 
   /** The next video, in the same element, after the intro again. */
   private async playNext(): Promise<void> {
-    const next = this.film?.next;
-    if (!next || !isSafePath(next.url)) return;
+    const url = sitePath(this.film?.next?.url);
+    if (!url) return;
     // Saved first, so the film that just ended counts as watched when the next one picks its own successor.
     const saved = this.savePosition();
     this.playIntro();
     await saved;
     try {
-      const film = await fetchFilm(next.url);
-      history.replaceState(history.state, "", next.url);
+      const film = await fetchFilm(url);
+      history.replaceState(history.state, "", url);
       this.setFilm(film);
     } catch {
-      window.location.href = next.url;
+      window.location.href = url;
     }
   }
 
@@ -1802,8 +1806,7 @@ class Player {
   leave(): void {
     if (this.overlay) history.back();
     else {
-      const backUrl = this.film?.backUrl;
-      window.location.href = isSafePath(backUrl) ? backUrl : this.back.href;
+      window.location.href = sitePath(this.film?.backUrl) ?? this.back.href;
     }
   }
 
