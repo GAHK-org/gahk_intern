@@ -585,6 +585,10 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-embed .flix-btn-play { position: relative; z-index: 1; }
 /* An upcoming premiere: nothing to open for most, so the picture does not lean in. */
 .flix-embed.is-premiere:not(:has(a.flix-embed-title)):hover .flix-embed-img { transform: none; }
+/* Nor does the cursor promise one. On the board's feed the whole post card is a link with the hand
+   cursor (.notice-card.is-clickable), and the widget, drawn above that link, would inherit the hand
+   while a click on it opens nothing. */
+.flix-embed.is-premiere:not(:has(a.flix-embed-title)) { cursor: default; }
 .flix-embed .flix-progress { left: 0; right: 0; bottom: 0; height: 4px; border-radius: 0; }
 @media (max-width: 640px) {
   .flix-embed { display: block; min-height: 0; }
