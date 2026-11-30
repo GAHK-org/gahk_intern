@@ -19,6 +19,7 @@ from django.views.decorators.http import require_POST
 from access.api import Feature, fragment, request_roles
 from access.permissions import name as permission_name
 from core import push
+from core.back_navigation import not_a_write
 from den_hurtige import channels
 from gahkflix import access as gahkflix_access
 from residents.permissions import current_resident
@@ -182,7 +183,7 @@ def preferences(request: HttpRequest) -> HttpResponse:
 
     groups = []
     for key, name, leaves in categories.grouped():
-        # GAHKFlix is still behind its rollout gate; nobody outside it can get these.
+        # Follows GAHKFlix's rollout gate (open today): nobody outside it can get these.
         if key == "gahkflix" and not gahkflix_access.request_allowed(request):
             continue
         rows = []
@@ -216,6 +217,7 @@ def preferences(request: HttpRequest) -> HttpResponse:
     )
 
 
+@not_a_write  # sent by push.ts on page load, to check this device's state
 @require_POST
 @login_required
 def subscription(request: HttpRequest) -> HttpResponse:
