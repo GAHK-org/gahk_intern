@@ -282,6 +282,25 @@ def test_website_pages_only_for_its_editors(beboer: Resident, make_resident: Mak
     assert hit_titles(editor, "faciliteter", "website") == ["Faciliteter"]
 
 
+def test_a_fixed_page_is_found_by_its_title_and_opens_in_its_editor(make_resident: MakeResident) -> None:
+    """A page of a page type (cms.page_types) has no body, only texts; search finds it by its title
+    and address like any page, and opens the same editor, which shows the texts."""
+    from django.urls import reverse
+
+    page = Page.objects.create(
+        slug="optagelse", header="Optagelse", page_type="admissions", fields={"intro": "<p>Rundvisning</p>"}
+    )
+    editor = make_resident(email="pr@gahk.dk", roles=(Role.PR,))
+    response = client_for(editor).get("/search/", {"q": "optagelse"})
+    hits = [
+        hit for section in response.context["sections"] if section.key == "website" for hit in section.hits
+    ]
+    assert [(hit.title, hit.url, hit.detail) for hit in hits] == [
+        ("Optagelse", reverse("cms:page_edit", args=[page.pk]), "gahk.dk/optagelse")
+    ]
+    assert client_for(editor).get(hits[0].url).status_code == 200
+
+
 # --- the dropdown ------------------------------------------------------------------------------------
 
 
