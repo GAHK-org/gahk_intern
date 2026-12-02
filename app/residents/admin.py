@@ -21,7 +21,7 @@ from .models import Account, Person, Residency, Resident, RoleAssignment
 @admin.register(Account)
 class AccountAdmin(ReadOnlyAdmin):
     """`is_active` closes a login (nothing else does), and `is_kitchen` marks the shared kitchen
-    account (core.middleware.KitchenAccountGate). No adding or deleting: accounts come from the
+    account, which gives it the kitchen's role (access.roles, access.policy). No adding or deleting: accounts come from the
     monthly list, and deleting one would take every post, comment and picture it made with it.
     The password hash is left out of the page altogether."""
 
