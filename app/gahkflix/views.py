@@ -1353,12 +1353,13 @@ def approvals(request: HttpRequest) -> HttpResponse:
     resident = current_resident(request)
     if not access.is_administrator(request):
         return redirect("gahkflix:mine")
-    open_requests = list(
+    # Not "open_requests": that name is the menu's count of what waits on this administrator (_base_context).
+    waiting = list(
         ChangeRequest.objects.filter(state=ChangeRequest.State.OPEN)
         .select_related("video", "series", "requested_by")
         .prefetch_related("votes__voter")
     )
-    for change in open_requests:
+    for change in waiting:
         change.can_vote = access.can_vote(request, change)  # type: ignore[attr-defined]
         change.rows = describe(change)  # type: ignore[attr-defined]
     recent = (
@@ -1369,7 +1370,7 @@ def approvals(request: HttpRequest) -> HttpResponse:
     return _render(
         request,
         "gahkflix/approvals.html",
-        {"open_requests": open_requests, "recent": recent, "resident": resident},
+        {"waiting": waiting, "recent": recent, "resident": resident},
     )
 
 

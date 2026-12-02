@@ -12,7 +12,8 @@
       {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
       {% if not series %}<span class="flix-help">Enhver kan oprette en serie og lægge sine egne videoer i den.</span>{% endif %}
       <div class="flix-actions">
-        <button class="flix-btn flix-btn-red" type="submit">{% if needs_approval %}Send til godkendelse{% elif series %}Gem{% else %}Opret serien{% endif %}</button>
+        <button class="flix-btn flix-btn-red" type="submit">{% if series %}Gem{% else %}Opret serien{% endif %}</button>
+        {% if needs_approval %}<span class="flix-help">Ændringerne skal godkendes af en anden administrator, før de træder i kraft.</span>{% endif %}
         <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% if series %}{% url 'gahkflix:series' series.pk %}{% else %}{% url 'gahkflix:series_list' %}{% endif %}">Annuller</a>
       </div>
     </form>

@@ -946,6 +946,10 @@ def test_a_proposal_stays_on_the_editor_beside_the_approved_values(
 ) -> None:
     video = make_video(admin, days_old=40, description="Den gamle")
     edit = reverse("gahkflix:edit", args=[video.pk])
+    # Saved like any edit; beside the button it says that it waits for approval.
+    form = client_for(admin).get(edit).content.decode()
+    assert ">Gem</button>" in form and "Send til godkendelse" not in form
+    assert "skal godkendes af en anden administrator, før de træder i kraft" in form
     with django_capture_on_commit_callbacks(execute=True):
         sent = client_for(admin).post(edit, details(video, title="Ny titel"), follow=True)
     assert any("du behøver ikke sende den igen" in m for m in _messages(sent))
@@ -994,6 +998,14 @@ def test_a_proposal_stays_on_the_editor_beside_the_approved_values(
     assert video.title == "Ny titel" and video.description == "Den nye"
     page = client_for(admin).get(edit).content.decode()
     assert 'id="afventer"' not in page and 'value="Ny titel"' in _title_input(page)
+
+
+def test_the_menu_counts_what_waits_also_on_the_approvals_page(admin: Resident, admin2: Resident) -> None:
+    video = make_video(admin, days_old=40)
+    client_for(admin).post(reverse("gahkflix:edit", args=[video.pk]), details(video, title="Ny titel"))
+    page = client_for(admin2).get(reverse("gahkflix:approvals")).content.decode()
+    assert re.search(r'<span class="flix-badge"[^>]*>1</span>', page)
+    assert "ChangeRequest" not in page and "Ny titel</td>" in page
 
 
 def test_a_rejected_proposal_leaves_the_editor(admin: Resident, admin2: Resident) -> None:

@@ -163,7 +163,8 @@
         {{ form.tags }}{{ form.tags.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.tags %}
 
         <div class="flix-actions">
-          <button class="flix-btn flix-btn-red" type="submit">{% if needs_approval %}Send til godkendelse{% else %}Gem{% endif %}</button>
+          <button class="flix-btn flix-btn-red" type="submit">Gem</button>
+          {% if needs_approval %}<span class="flix-help">Ændringerne skal godkendes af en anden administrator, før de træder i kraft.</span>{% endif %}
         </div>
       </form>
 

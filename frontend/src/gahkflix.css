@@ -460,6 +460,7 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-dialog h2 { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
 .flix-dialog p { font-size: 14px; margin: 4px 0 0; }
 .flix-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 18px; }
+.flix-actions .flix-help { margin: 0; }
 .flix-two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 22px; align-items: start; }
 @media (max-width: 960px) { .flix-two { grid-template-columns: 1fr; } }
 
