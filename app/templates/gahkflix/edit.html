@@ -14,7 +14,7 @@
     {% if video.is_draft %}
       <p class="muted" style="margin:-8px 0 18px;font-size:14px">Kun du og administratorerne kan se kladden. Den slettes med alle sine filer {{ video.draft_deleted_on|date:"j. F Y" }}, hvis den ikke er udgivet inden.</p>
     {% elif video.is_upcoming %}
-      <p class="muted" style="margin:-8px 0 18px;font-size:14px">Videoen har premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne åbne den; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Når premieren begynder, får alle besked.</p>
+      <p class="muted" style="margin:-8px 0 18px;font-size:14px">Videoen har premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_may_preview %} og de medvirkende{% endif %} åbne den; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Når premieren begynder, får alle besked.</p>
     {% endif %}
 
     {# --- Processing and publishing ------------------------------------------------------------ #}
@@ -107,6 +107,11 @@
             {% picture_url video "thumbnail" as_premiere=False as plain_thumb %}
             {% if plain_thumb %}<span class="flix-card-img"><img src="{{ plain_thumb }}&amp;premiere={{ form.premiere_blur.value|default:'none' }}" alt="Miniaturen før premieren" data-flix-premiere-preview="{{ plain_thumb }}"></span>{% endif %}
           </div>
+          {# Whether the residents in it may watch it before the premiere (access.can_preview_as_cast). #}
+          <div class="flix-cast-preview" data-flix-premiere-only>
+            <label class="flix-check">{{ form.cast_preview }} {{ form.cast_preview.label }}</label>{{ form.cast_preview.errors }}
+            <span class="flix-help">De beboere, der står under Medvirkende, kan åbne og afspille den før premieren, men ikke hente den. Navne uden beboer giver ingen adgang.</span>
+          </div>
           {# The date the file suggests, put in the fields only when asked (gahkflix.ts, initDateGuess). #}
           {% with guessed=video.file.guessed_date %}
             {% if guessed %}
@@ -127,8 +132,11 @@
           <div><label for="{{ form.series.id_for_label }}">Serie</label>{{ form.series }}</div>
           <div><label for="{{ form.season.id_for_label }}">Sæson</label><div class="flix-suggest">{{ form.season }}<ul role="listbox" aria-label="Sæsoner i serien" data-numbers-for="season" hidden></ul></div></div>
           <div><label for="{{ form.episode.id_for_label }}">Afsnit</label><div class="flix-suggest">{{ form.episode }}<ul role="listbox" aria-label="Afsnit i sæsonen" data-numbers-for="episode" hidden></ul></div></div>
+          {% comment %}Most episodes are in one piece: the part is only offered once the number is taken in the season, or the video already has one (see initNumberPickers).{% endcomment %}
+          <div data-flix-part{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}><label for="{{ form.part.id_for_label }}">Del</label>{{ form.part }}</div>
         </div>
-        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}
+        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}{{ form.part.errors }}
+        <span class="flix-help">Afsnit 0 er sæsonens trailer. <button type="button" class="flix-link" data-flix-part-reveal hidden>Del afsnittet op i dele</button><span data-flix-part-help{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}> Findes afsnittet allerede, kan det deles op: hver del får et nummer, I–X – 1.I, 1.II, og flere trailere 0.I, 0.II.</span></span>
         <span class="flix-help"><a href="{% url 'gahkflix:series_create' %}?next={{ request.path|urlencode }}" data-flix-new-series data-series="{{ form.series.id_for_label }}">Opret en ny serie</a> <span data-flix-new-series-note></span></span>
 
         <label>Medvirkende</label>

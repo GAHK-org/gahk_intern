@@ -33,13 +33,13 @@ is deliberate. If the house wants a record, that is opslagstavlen's job.
 """
 
 import datetime
-import secrets
 from typing import Any
 
 from django.conf import settings
 from django.db import models
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+from django.urls import reverse
 
 from core.clock import current_datetime
 from core.files import delete_attached_files
@@ -84,16 +84,6 @@ ICAL_UID_DOMAIN = "gahk.dk"
 # CheckConstraint without a trigger. It therefore has to run on edit and on uninvite too, not only
 # on create — the create-only version is the obvious bug, and it has its own test.
 MIN_INVITEES = 4
-
-
-def _new_feed_token() -> str:
-    """A fresh calendar-feed secret.
-
-    A NAMED module function rather than a lambda or an inline default because migrations serialise
-    the callable by import path. `secrets`, never `random`: this is a bearer credential, and bandit
-    is right to flag the other one (B311).
-    """
-    return secrets.token_urlsafe(32)
 
 
 # Same ceiling as opslagstavle.MAX_COMMENT_CHARS, and the same reasoning: long enough for a real
@@ -389,9 +379,11 @@ class EventComment(models.Model):
         the same call reparationer.RepairComment already made. Importing that abstract base would
         also make events depend on opslagstavle at import time, which views.py goes out of its way
         to avoid (see _related_notices).
-      * **No reactions.** A reaction is a cheap way to say "seen" on a board post. Here the answer
-        panel is the way to say anything that matters, and a second, weaker signal beside it just
-        raises "does a 👍 count as tilmeldt?".
+      * **No reactions on the event itself.** A reaction is a cheap way to say "seen" on a board
+        post. Here the answer panel is the way to say anything that matters, and a second, weaker
+        signal beside it just raises "does a 👍 count as tilmeldt?". A COMMENT may carry them
+        (EventCommentReaction): a 👍 on "jeg tager kage med" answers the comment, not the
+        invitation, so nobody mistakes it for an RSVP.
       * **No retention of its own.** CASCADE from the event, which is deleted a week after it is
         held. That is not an oversight to fix later: the module docstring commits to there being no
         record of what happened, and a comment thread outliving its event would be exactly the
@@ -405,9 +397,20 @@ class EventComment(models.Model):
     `body` is blank-able because the photo can be the whole comment; a row with NEITHER is what the
     view refuses (see views.create_comment), because only the view knows whether the attached file
     survived validation.
+
+    Replies are one level deep, as on opslagstavlen (see NoticeComment): `parent` is a top-level
+    comment or nothing, and deleting a comment takes its replies with it.
     """
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="comments")
+    parent = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="replies",
+        verbose_name="Svar på",
+    )
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="event_comments"
     )
@@ -433,59 +436,39 @@ class EventComment(models.Model):
     def __str__(self) -> str:
         return f"Kommentar af {self.author} på #{self.event_id}"
 
+    # What the shared reaction row (opslagstavle/_reactions.html) needs: see opslagstavle's Notice.
+    @property
+    def reaction_key(self) -> str:
+        return f"kommentar-{self.pk}"
 
-class CalendarFeedToken(models.Model):
-    """One resident's secret for their subscribable .ics feed.
+    @property
+    def reaction_url(self) -> str:
+        return reverse("events:toggle_comment_reaction", args=[self.pk])
 
-    Its own model rather than a column on Resident, deliberately. Resident is the auth principal —
-    loaded by every request, touched by every app, dumped by the alumneliste export. A secret living
-    there is one that a stray .values(), a serializer or an admin changelist can leak from code that
-    has no idea it is handling a credential. Here, the only code that can render it is code that
-    already knows what it is. Second reason: revocation should be a row you delete, not a column you
-    remember to null.
 
-    The token IS the credential — a calendar client cannot log in, so the feed view carries no auth
-    decorator. Everything that follows from that (path segment not query string, 404 on unknown,
-    no-store, rotation) lives in views.py beside the endpoint.
-    """
+class EventCommentReaction(models.Model):
+    """One emoji one resident put on one comment. Same toggle and constraint as every other
+    reaction table (core.reactions); CASCADE from the comment, so it goes with the event."""
 
-    resident = models.OneToOneField(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="calendar_token"
+    comment = models.ForeignKey(EventComment, on_delete=models.CASCADE, related_name="reactions")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="event_comment_reactions"
     )
-    token = models.CharField(max_length=64, unique=True, editable=False, default=_new_feed_token)
+    emoji = models.CharField(max_length=32)
     created_at = models.DateTimeField(auto_now_add=True)
-    rotated_at = models.DateTimeField(null=True, blank=True)
-
-    # Written at most once an hour by the feed view, not on every GET: sixty phones polling hourly
-    # would otherwise turn a read endpoint into a write storm. Once an hour is enough to answer "is
-    # my calendar actually pulling?" and to make a leak that is being *used* visible.
-    last_used_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        verbose_name = "Kalender-token"
-        verbose_name_plural = "Kalender-tokens"
+        ordering = ["created_at"]
+        verbose_name = "Reaktion på kommentar"
+        verbose_name_plural = "Reaktioner på kommentarer"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["comment", "author"], name="uniq_event_comment_reaction_per_author"
+            )
+        ]
 
     def __str__(self) -> str:
-        return f"Kalender-token for {self.resident}"
-
-    @classmethod
-    def for_resident(cls, resident: Any) -> "CalendarFeedToken":  # noqa: ANN401
-        """This resident's token, minting one on first use.
-
-        Lazily, never backfilled by a migration: a RunPython minting sixty secrets would create
-        sixty things to leak for people who may never open the feature, and — worse — would bake a
-        non-deterministic data step into the migration history, so `migrate` would stop being
-        reproducible and the history could never be squashed cleanly.
-        """
-        token, _ = cls.objects.get_or_create(resident=resident)
-        return token
-
-    def rotate(self) -> str:
-        """Mint a new secret and invalidate the old one. Returns the new token."""
-        self.token = _new_feed_token()
-        self.rotated_at = current_datetime()
-        self.save(update_fields=["token", "rotated_at"])
-        return self.token
+        return f"{self.emoji} af {self.author}"
 
 
 @receiver(post_delete, sender=EventComment)

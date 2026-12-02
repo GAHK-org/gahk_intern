@@ -36,22 +36,25 @@ from django.utils import timezone
 from admissions.models import Application
 from ak.models import AkEntry, AkMonthlyCharge
 from ak.services import apply_monthly_charge
-from arkiv.demo import seed as seed_arkiv
-from arkiv.models import ArchiveFile, ArchiveFolder
 from audit import trail
 from audit.demo import seed as seed_audit_trail
 from audit.models import AuditChange, AuditEntity, AuditEvent
-from cms.models import ContentChange, NewsItem, Page, PageVersion, PylonEvent
+from calendars.demo import seed as seed_calendars
+from calendars.models import CalendarSubscription
+from cms.demo import history as cms_history
 
 # CmsEvent, never Event: the internal events app has one of the same name, and both are seeded
 # here. See events.models on the three-way collision.
 from cms.models import Event as CmsEvent
+from cms.models import NewsItem, Page, PageVersion, PylonEvent
 from core.demo import seed as seed_mail
-from core.models import Cleaning, OutgoingMail, Room, Workgroup
+from core.models import Cleaning, OutgoingMail, Room, WorkerJobLog, Workgroup
+from core.worker_jobs_demo import seed as seed_worker_jobs
+from core.worker_jobs_demo import wipe as wipe_worker_job_results
 from den_hurtige.demo import seed as seed_den_hurtige
 from den_hurtige.models import QuickComment, QuickPost, QuickReaction
 from events.demo import seed as seed_events
-from events.models import CalendarFeedToken, Event, EventInvite, Rsvp
+from events.models import Event, EventInvite, Rsvp
 from gahkflix.demo import seed as seed_gahkflix
 from gahkflix.models import ChangeRequest as GahkflixRequest
 from gahkflix.models import Series as GahkflixSeries
@@ -73,6 +76,8 @@ from opslagstavle.models import Notice, NoticeComment, NoticeReaction
 from photo_album.demo import seed as seed_photo_album
 from photo_album.models import Album, Media
 from regnskab.models import AlumneregningSend, EconomicLedgerEntry
+from reparationer.demo import seed as seed_reparationer
+from reparationer.models import RepairComment, RepairImage, RepairTask
 from residents.models import (
     WORKGROUP_ROLE,
     Residency,
@@ -132,7 +137,7 @@ ROOM_CRITERIA = [
 WIPE_ORDER: list[type[models.Model]] = [
     Rsvp,
     EventInvite,
-    CalendarFeedToken,
+    CalendarSubscription,
     Event,
     NoticeReaction,
     NoticeComment,
@@ -153,7 +158,6 @@ WIPE_ORDER: list[type[models.Model]] = [
     Application,
     RoleAssignment,
     Residency,
-    ContentChange,
     PageVersion,
     Page,
     NewsItem,
@@ -164,11 +168,18 @@ WIPE_ORDER: list[type[models.Model]] = [
     QuickReaction,
     QuickComment,
     QuickPost,
+    # Every job, like Celery's result rows (core.demo.wipe): jobs naming wiped media and films.
+    WorkerJobLog,
     Media,
     Album,
     Notification,
     NotificationPreference,
     NotificationSettings,
+    # Before Resident, though a deleted Resident would cascade to them anyway: RepairImage's files go
+    # with its post_delete signal either way, and listing them keeps the wipe readable.
+    RepairImage,
+    RepairComment,
+    RepairTask,
     # Before Resident: uploaders, series creators and requesters are all PROTECTed.
     GahkflixRequest,
     GahkflixVideo,
@@ -182,10 +193,6 @@ WIPE_ORDER: list[type[models.Model]] = [
     # The demo outbox (core.demo). After AlumneregningSend, whose mail it would otherwise only null.
     OutgoingMail,
     Resident,
-    # Before Workgroup: ArchiveFolder references it with PROTECT (a SET_NULL would silently turn a
-    # gated folder into a world-readable one), so the archive has to go first or --fresh cannot run.
-    ArchiveFile,
-    ArchiveFolder,
     Room,
     Workgroup,
     Cleaning,
@@ -229,7 +236,7 @@ class Command(BaseCommand):
             with trail.unaudited():
                 residents = self._seed_data(opts)
             # Then, on purpose and audited, the weeks of history before today, for the audit page.
-            seed_audit_trail(residents, self.now, self.rng)
+            seed_audit_trail(residents, self.now, self.rng, cms_history)
 
         self._report(residents)
 
@@ -253,16 +260,19 @@ class Command(BaseCommand):
         self._seed_stats()
         seed_opslagstavle(residents, self.now, self.rng)
         seed_events(residents, self.now, self.rng)
-        seed_arkiv(residents, self.now, self.rng)
+        seed_calendars(residents, self.now, self.rng)
         seed_photo_album(residents, self.now, self.rng)
         seed_gahkflix(residents, self.now, self.rng)
         # After both: these posts embed an album and a film seeded just above.
         seed_opslagstavle_embeds(residents, self.now)
         seed_den_hurtige(residents, self.now, self.rng)
+        seed_reparationer(residents, self.now, self.rng)
         # Last: its rows link to the events, opslag and Den Hurtige posts seeded above.
         seed_notifications(residents, self.now, self.rng)
         # After the ølkælder and admissions: its mails are theirs (core.demo).
         seed_mail(residents, self.now, self.rng)
+        # After the photo album and GAHKFlix: its jobs name their photos, albums and films.
+        seed_worker_jobs(residents, self.now, self.rng)
         return residents
 
     # ---------------------------------------------------------------- wipe
@@ -274,6 +284,7 @@ class Command(BaseCommand):
                     Album.objects.filter(depth=depth).delete()
                 continue
             model._default_manager.all().delete()
+        wipe_worker_job_results()
         # The trail is append-only: its rows refuse DELETE, in the models and in the database. A demo
         # database starts its history again, so its tables are emptied the one way they allow, by
         # their owner (the same TRUNCATE the test suite's flush uses). Postgres refuses to truncate a
@@ -799,6 +810,7 @@ class Command(BaseCommand):
                 f"\nSeeded demo data: {len(residents)} residents, "
                 f"{Residency.objects.count()} residencies, {AkEntry.objects.count()} AK entries, "
                 f"{Event.objects.count()} begivenheder, {Notification.objects.count()} notifikationer, "
+                f"{WorkerJobLog.objects.count()} worker jobs, "
                 f"{Transaction.objects.count()} ølkælder purchases, {Application.objects.count()} applications, "
                 f"{OutgoingMail.objects.count()} mails in the outbox, "
                 f"{AuditEvent.objects.count()} audit events."
