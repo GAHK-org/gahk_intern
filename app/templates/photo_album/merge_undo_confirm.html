@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Fortryd fletningen af {{ job.source_path }} | Fotoalbum{% endblock %}
+{% block content %}
+{% comment %}What undoing a merge (photo_album:undo_merge) puts back, before it is done: merge.undo_preview.{% endcomment %}
+<section class="album-merge-confirm">
+	<nav class="album-breadcrumbs" aria-label="Albumsti"><a class="album-back" href="{% url 'photo_album:index' %}">Fotoalbum</a>{% if job.target %}<a class="album-back" href="{% url 'photo_album:detail' job.target_id %}">{{ job.target.name }}</a>{% endif %}</nav>
+	<h1>Fortryd fletningen af {{ job.source_path }} ind i {{ target_label }}</h1>
+	<p class="muted">Flettet d. {{ job.completed_at|date:"j. F Y" }}. Kan fortrydes til og med {{ deadline|date:"j. F Y" }}.</p>
+	<h2>Det sker</h2>
+	<ul class="album-merge-steps">
+		{% for step in steps %}<li>{{ step }}</li>{% endfor %}
+	</ul>
+	<p class="muted">Det sker med det samme og på én gang: lykkes noget ikke, ændres intet.</p>
+	<form class="album-merge-actions" method="post">{% csrf_token %}<button class="btn album-merge-button" type="submit">Fortryd fletning</button><a class="btn-link" href="{% if job.target_id %}{% url 'photo_album:detail' job.target_id %}{% else %}{% url 'photo_album:index' %}{% endif %}">Annuller</a></form>
+</section>
+{% endblock %}

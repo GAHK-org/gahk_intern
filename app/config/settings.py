@@ -342,6 +342,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "photo_album.tasks.purge_orphaned_import_archives",
         "schedule": crontab(minute=15, hour=4),
     },
+    # 04:35, between the photo album's purges: the files of duplicates a merge dropped, kept until it
+    # can no longer be undone.
+    "expire-photo-album-merge-undos": {
+        "task": "photo_album.tasks.expire_album_merge_undos",
+        "schedule": crontab(minute=35, hour=4),
+    },
     "purge-expired-photo-album-downloads": {
         "task": "photo_album.tasks.purge_expired_downloads",
         "schedule": crontab(minute=20, hour=4),

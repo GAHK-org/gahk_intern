@@ -27,7 +27,7 @@
 		{% for name, under_path in moved %}<li>Underalbummet {{ name }} flyttes ind under {{ under_path|join:" › " }}.</li>{% endfor %}
 		<li>Bagefter slettes {{ source_label }}{% if merged %} og de underalbummer, der er flettet ind{% endif %}. {{ target_label }} beholder sit navn og sin adresse.</li>
 	</ul>
-	<p class="muted">Fletningen sker i baggrunden og kan ikke fortrydes. Imens kan der ikke uploades til albummerne.</p>
+	<p class="muted">Fletningen sker i baggrunden og kan fortrydes i 30 dage bagefter. Imens kan der ikke uploades til albummerne.</p>
 	<form class="album-merge-actions" method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ target.pk }}"><button class="btn album-merge-button" type="submit">Flet {{ source_label }} ind i {{ target_label }}</button><a class="btn-link" href="{% url 'photo_album:detail' source.pk %}">Annuller</a></form>
 </section>
 {% endblock %}

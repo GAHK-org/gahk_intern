@@ -3,7 +3,7 @@ import mimetypes
 import posixpath
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import compare_digest
@@ -18,7 +18,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
 from django.core.files.base import File
 from django.db import transaction
-from django.db.models import Count, Max, Q, QuerySet, Sum
+from django.db.models import BooleanField, Count, ExpressionWrapper, Max, Q, QuerySet, Sum
 from django.db.models.functions import Coalesce
 from django.http import (
     FileResponse,
@@ -392,17 +392,34 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
     resident = current_resident(request)
     merge_job = album.active_merge()
     can_merge = merge_job is None and access.can_merge_album(request, album)
-    if merge_job is None and access.is_administrator(request):
-        # How the administrator's own merge into this album went, for a day after.
-        merge_job = (
-            album.merges.filter(
-                requested_by=resident,
-                completed_at__gte=timezone.now() - MERGE_NOTICE_SHOWN_FOR,
-                notice_closed_at__isnull=True,
-            )
-            .select_related("target")
-            .first()
+    undoable: list[tuple[AlbumMerge, datetime | None]] = []
+    if access.is_administrator(request):
+        # In one query: the merges into this album that can still be undone, and how the
+        # administrator's own merge into it went, for a day after. Not the records: they can be long.
+        now = timezone.now()
+        notice = Q(
+            requested_by=resident,
+            completed_at__gte=now - MERGE_NOTICE_SHOWN_FOR,
+            notice_closed_at__isnull=True,
         )
+        recent = list(
+            album.merges.filter(completed_at__gte=now - merge.UNDO_WINDOW)
+            .filter(merge.can_undo_q() | notice)
+            .annotate(
+                can_undo=ExpressionWrapper(merge.can_undo_q(), output_field=BooleanField()),
+                shows_notice=ExpressionWrapper(notice, output_field=BooleanField()),
+            )
+            .defer("undo_record")
+            .select_related("target")
+        )
+        if merge_job is None:
+            merge_job = next((job for job in recent if job.shows_notice), None)
+        if access.can_undo_merge(request):
+            undoable = sorted(
+                ((job, merge.undo_deadline(job)) for job in recent if job.can_undo),
+                key=lambda pair: (pair[0].completed_at, pair[0].pk),
+                reverse=True,
+            )
     return render(
         request,
         "photo_album/detail.html",
@@ -435,8 +452,11 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
             "variants": DownloadVariant.choices,
             "merge_job": merge_job,
             "merge_summary": merge.describe(merge_job.result) if merge_job is not None else "",
-            "merge_target": merge.label(merge_job.target) if merge_job is not None else "",
+            "merge_target": merge.label(merge_job.target)
+            if merge_job is not None and merge_job.target is not None
+            else "",
             "merge_options": merge.merge_targets(album) if can_merge else [],
+            "undoable_merges": undoable,
         },
     )
 
@@ -608,6 +628,47 @@ def close_merge_notice(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 @login_required
+def undo_merge(request: HttpRequest, pk: int) -> HttpResponse:
+    """Undo a merge, within merge.UNDO_WINDOW: first a page saying what will be put back, then,
+    posted from it, the undo itself — at once, in one transaction (merge.undo). The album that was
+    merged, back again, follows it."""
+    if not access.can_undo_merge(request):
+        raise PermissionDenied
+    job = get_object_or_404(AlbumMerge.objects.select_related("target"), pk=pk)
+    back = (
+        redirect("photo_album:detail", job.target_id)
+        if job.target_id is not None
+        else redirect("photo_album:index")
+    )
+    if request.method != "POST":
+        try:
+            merge.check_undo(job)
+        except ValidationError as exc:
+            _error_messages(request, exc)
+            return back
+        return render(
+            request,
+            "photo_album/merge_undo_confirm.html",
+            {
+                "job": job,
+                "target_label": merge.label(job.target) if job.target is not None else "",
+                "deadline": merge.undo_deadline(job),
+                "steps": merge.undo_preview(job),
+            },
+        )
+    try:
+        result = merge.undo(job, by=current_resident(request))
+    except ValidationError as exc:
+        _error_messages(request, exc)
+        return back
+    job.refresh_from_db()
+    messages.success(
+        request, f"Fletningen af {job.source_path} er fortrudt: {merge.describe_undo(asdict(result))}."
+    )
+    return redirect("photo_album:detail", job.source_id)
+
+
+@login_required
 @require_GET
 def merge_status(request: HttpRequest, pk: int) -> HttpResponse:
     """The album page's merge notice, which asks again until the merge is done, and then reloads
@@ -617,7 +678,7 @@ def merge_status(request: HttpRequest, pk: int) -> HttpResponse:
         return render(
             request,
             "photo_album/_merge_notice.html",
-            {"merge_job": job, "merge_target": merge.label(job.target)},
+            {"merge_job": job, "merge_target": merge.label(job.target) if job.target else ""},
         )
     response = HttpResponse(status=204)
     response["HX-Redirect"] = reverse("photo_album:detail", args=[job.target_id])

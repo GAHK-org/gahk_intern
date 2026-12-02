@@ -67,6 +67,8 @@ _UNKNOWN = object()
 # How long after the newest approved item an album locks itself, and how long a lock may be lifted.
 AUTO_LOCK_AFTER = timedelta(days=90)
 UNLOCK_WINDOW_MONTHS = 6
+# How long a merge of two albums can be undone (merge.undo), from when it was done.
+MERGE_UNDO_WINDOW = timedelta(days=30)
 
 
 def _media_key(instance: "Media", variant: str, filename: str) -> str:
@@ -212,6 +214,7 @@ class AlbumMergeState(models.TextChoices):
     BUILDING = "building", "Fletter"
     READY = "ready", "Flettet"
     FAILED = "failed", "Mislykkedes"
+    UNDONE = "undone", "Fortrudt"
 
 
 def normalize_name(value: str) -> str:
@@ -899,9 +902,16 @@ class AlbumImport(models.Model):
 
 class AlbumMerge(models.Model):
     """An administrator's merge of `source` into `target`, done by a background worker
-    (photo_album.merge). On success `source` is gone, so where it was is kept here for the notice."""
+    (photo_album.merge). On success `source` is gone, so where it was is kept here for the notice.
 
-    target = models.ForeignKey(Album, on_delete=models.CASCADE, related_name="merges")
+    For UNDO_WINDOW after it, the merge can be undone (merge.undo) from `undo_record`: what it
+    changed, and the files of the duplicates it dropped, which are kept until then
+    (tasks.expire_album_merge_undos)."""
+
+    # SET_NULL, not CASCADE: a later merge may delete `target` (A into B, then B into C), and undoing
+    # that one recreates it under the same key — `target_pk` — which links this one to it again.
+    target = models.ForeignKey(Album, null=True, blank=True, on_delete=models.SET_NULL, related_name="merges")
+    target_pk = models.BigIntegerField(null=True, blank=True, db_index=True)
     source = models.ForeignKey(
         Album, null=True, blank=True, on_delete=models.SET_NULL, related_name="merged_into"
     )
@@ -926,6 +936,16 @@ class AlbumMerge(models.Model):
     # When its administrator closed the notice of how it went, which otherwise stays on the kept
     # album's page for views.MERGE_NOTICE_SHOWN_FOR.
     notice_closed_at = models.DateTimeField(null=True, blank=True)
+    # What the merge changed, for undoing it (merge.undo); emptied once it can no longer be undone.
+    undo_record = models.JSONField(default=dict, blank=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+    undone_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="album_merges_undone",
+    )
 
     ACTIVE_STATES = (AlbumMergeState.QUEUED, AlbumMergeState.BUILDING)
 
