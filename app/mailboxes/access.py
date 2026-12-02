@@ -10,6 +10,9 @@ When the access stack (#498–#503) lands, these two functions become "the list'
 access.Grant" and nothing outside this module changes.
 """
 
+import datetime
+from dataclasses import dataclass, field
+
 from django.conf import settings
 from django.db.models import Q, QuerySet
 
@@ -39,6 +42,40 @@ def openable(account: object) -> QuerySet[Mailbox]:
     ).values("workgroup_id")
     assigned = MailboxAssignment.objects.active_on(current_date()).filter(account_id=pk).values("mailbox_id")
     return managed().filter(Q(workgroups__in=workgroup) | Q(pk__in=assigned)).distinct().order_by("address")
+
+
+@dataclass
+class Why:
+    """Why a person may open a mailbox: the workgroups that give access and the assignments' end dates."""
+
+    workgroups: list[str] = field(default_factory=list)
+    # One entry per active assignment: its last day, or None when it has no end date.
+    assigned_until: list[datetime.date | None] = field(default_factory=list)
+
+
+def openable_with_reasons(account: object) -> list[tuple[Mailbox, Why]]:
+    """openable(account), each mailbox with the reasons it is openable, for the /mail page."""
+    mailboxes = list(openable(account).prefetch_related("workgroups"))
+    pk = getattr(account, "pk", None)
+    if not mailboxes or pk is None:
+        return []
+    year, month = active_period()
+    own = set(
+        Residency.objects.filter(resident_id=pk, year=year, month=month, workgroup__isnull=False).values_list(
+            "workgroup_id", flat=True
+        )
+    )
+    reasons = {m.pk: Why() for m in mailboxes}
+    for m in mailboxes:
+        reasons[m.pk].workgroups = sorted(w.name for w in m.workgroups.all() if w.pk in own)
+    assignments = (
+        MailboxAssignment.objects.active_on(current_date())
+        .filter(account_id=pk, mailbox_id__in=reasons)
+        .order_by("ends_on")
+    )
+    for a in assignments:
+        reasons[a.mailbox_id].assigned_until.append(a.ends_on)
+    return [(m, reasons[m.pk]) for m in mailboxes]
 
 
 def may_open(account: object, mailbox: Mailbox) -> bool:

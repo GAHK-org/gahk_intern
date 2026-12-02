@@ -9,7 +9,9 @@ from intern to webmail inside a sealed, single-use login token. There is no pass
 
 - **Mail** in the sidebar (Værktøjer) for every resident, also those who may open nothing.
 - Lists the mailboxes the person may open, each with **Åbn webmail**, which opens webmail in a new
-  tab, logged in. With none, the page says *Du har ikke adgang til nogen postkasser* and that access
+  tab, logged in. Under each address it says why they have access: *Adgang gennem din embedsgruppe
+  Regnskab på månedens liste*, or *Tildelt adgang, udløber efter 31. januar 2027* (*uden slutdato*
+  when there is no last day). Both lines show when both hold. With none, the page says *Du har ikke adgang til nogen postkasser* and that access
   comes from your embedsgruppe on the month's list or from an administrator.
 - Webmail sends people back here with a reason (`?webmail=…`), shown as a message: the token could
   not be used (*fejl*), the provider refused the login (*login*), intern and webmail name different
@@ -103,9 +105,9 @@ Decided in `mailboxes.access` and nowhere else.
 - **/admin/postkasser**: every address with its embedsgrupper, the people given it, whether login
   works and whether a new password waits; **Ny postkasse**; webmail's key fingerprint, since when,
   and **Hent nøglen nu**. Linked from the site-admin front page.
-- **A mailbox's page**: its password and the actions above; who can open it now, from the
-  embedsgrupper and given one by one, with **Afslut**; **Giv adgang** (person, reason, last day);
-  its name and embedsgrupper. The address cannot be changed: another address is another mailbox.
+- **A mailbox's page**, top to bottom: who can open it now, from the embedsgrupper and given one
+  by one, with **Afslut**, and **Giv adgang** (person, reason, last day); its password and the
+  actions above; its name and embedsgrupper. The address cannot be changed: another address is another mailbox.
 - Only for the `administrator` role, like the rest of /admin/.
 
 ## Audit trail

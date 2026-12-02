@@ -427,6 +427,51 @@ def test_the_mail_page_lists_what_you_may_open(beboer: Resident, indstillingen: 
     assert "Åbn webmail" in body
 
 
+def test_the_mail_page_says_why_you_have_access(
+    beboer: Resident, indstillingen: Workgroup, admin: Resident
+) -> None:
+    regnskab = _mailbox("regnskab@gahk.dk")
+    pr = _mailbox("pr@gahk.dk")
+    _mailbox("indstillingen@gahk.dk", indstillingen)
+    _on_list(beboer, indstillingen)
+    last_day = current_date() + datetime.timedelta(days=10)
+    MailboxAssignment.objects.create(
+        mailbox=regnskab, account=beboer, reason="Revision", starts_on=current_date(), ends_on=last_day
+    )
+    MailboxAssignment.objects.create(mailbox=pr, account=beboer, reason="PR", starts_on=current_date())
+    body = _client(beboer).get("/mail/").content.decode()
+    assert "Adgang gennem din embedsgruppe Indstillingen på månedens liste" in body
+    assert "Tildelt adgang uden slutdato" in body
+    months = [
+        "januar",
+        "februar",
+        "marts",
+        "april",
+        "maj",
+        "juni",
+        "juli",
+        "august",
+        "september",
+        "oktober",
+        "november",
+        "december",
+    ]
+    assert (
+        f"Tildelt adgang, udløber efter {last_day.day}. {months[last_day.month - 1]} {last_day.year}" in body
+    )
+    why = {m.address: w for m, w in access.openable_with_reasons(beboer)}
+    assert why["indstillingen@gahk.dk"].workgroups == ["Indstillingen"]
+    assert why["indstillingen@gahk.dk"].assigned_until == []
+    assert why["regnskab@gahk.dk"].assigned_until == [last_day]
+    assert why["pr@gahk.dk"].assigned_until == [None]
+
+
+def test_the_admin_page_puts_the_password_below_who_may_open(admin: Resident) -> None:
+    mailbox = _mailbox("regnskab@gahk.dk")
+    body = _client(admin).get(f"/admin/postkasser/{mailbox.pk}").content.decode()
+    assert body.index("Hvem kan åbne den") < body.index("<h2>Adgangskode</h2>") < body.index("Indstillinger")
+
+
 def test_open_posts_the_token_to_webmail(beboer: Resident, indstillingen: Workgroup) -> None:
     mailbox = _mailbox("indstillingen@gahk.dk", indstillingen)
     _on_list(beboer, indstillingen)

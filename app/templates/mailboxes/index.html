@@ -6,11 +6,17 @@
     Gruppernes postkasser, som du kan åbne i webmail. Du skal ikke kende adgangskoden: intern logger
     dig ind.
   </p>
-  {% for mailbox in mailboxes %}
+  {% for mailbox, why in mailboxes %}
     <div class="card mb-2 flex items-center justify-between gap-2">
       <div>
         <strong>{{ mailbox.name }}</strong>
         <div class="muted text-sm">{{ mailbox.address }}</div>
+        {% for name in why.workgroups %}
+          <div class="muted text-sm">Adgang gennem din embedsgruppe {{ name }} på månedens liste</div>
+        {% endfor %}
+        {% for until in why.assigned_until %}
+          <div class="muted text-sm">Tildelt adgang{% if until %}, udløber efter {{ until|date:"j. F Y" }}{% else %} uden slutdato{% endif %}</div>
+        {% endfor %}
       </div>
       <form method="post" action="{% url 'mailboxes:open' mailbox.pk %}" target="_blank">{% csrf_token %}
         <button type="submit" class="btn">Åbn webmail</button>

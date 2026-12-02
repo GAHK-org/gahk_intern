@@ -41,7 +41,7 @@ def index(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "mailboxes/index.html",
-        {"mailboxes": access.openable(current_resident(request))},
+        {"mailboxes": access.openable_with_reasons(current_resident(request))},
     )
 
 
