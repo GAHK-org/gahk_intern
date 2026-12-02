@@ -21,6 +21,7 @@ KITCHEN_ALLOWED_PREFIXES = (
     "/opslagstavle/",
     "/reparationer/",
     "/notifikationer/",
+    "/search/",  # the top bar's search, which leaves out what this list does not let through
     # Password change and reset, with the reset links (residents.urls).
     "/password-change",
     "/password-reset",
