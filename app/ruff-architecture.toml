@@ -3,7 +3,7 @@
 #   uv run ruff check --config ruff-architecture.toml .     (from app/; `task architecture` runs it)
 #
 # Kept out of ruff.toml on purpose: CI's required `lint` job reads that file, and this rule only
-# reports for now (.github/workflows/architecture.yml). Raw SQL bypasses every boundary check — the
+# reports for now (the `architecture` job in ci.yml). Raw SQL bypasses every boundary check — the
 # ORM is how the checks know which app's table a query touches — so it belongs to the kernel's
 # infrastructure: health checks, Celery's and kombu's tables, locks, sequences, per-thread
 # connections. The per-file-ignores below are that allow-list, and tests/architecture_guard.py reads

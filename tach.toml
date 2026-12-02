@@ -1,7 +1,7 @@
 # Domain boundaries, checked by Tach (https://docs.gauge.sh). The rules in prose are in
 # spec/architecture.md; `task architecture` runs this together with the other architecture checks.
 #
-#   uv run tach check           what CI's architecture workflow runs
+#   uv run tach check           what CI's architecture jobs run
 #   uv run tach show --mermaid  draw the module graph
 #
 # This file describes the TARGET design, not today's code: nothing is allow-listed, so the check

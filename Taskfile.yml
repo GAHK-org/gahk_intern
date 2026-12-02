@@ -206,7 +206,7 @@ tasks:
   architecture:
     desc: Report code that crosses app boundaries (spec/architecture.md). Reports, never fails; the tests report the runtime half
     # Each check runs even when the one before it found something: the point is the whole list.
-    # The CI counterpart is .github/workflows/architecture.yml, which also compares with the base.
+    # The CI counterpart is the `architecture` job in ci.yml, which also compares with the base.
     cmds:
       - cmd: uv run tach check
         ignore_error: true
