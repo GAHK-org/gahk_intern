@@ -8,7 +8,7 @@ import access.audiences
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("events", "0004_eventcomment_parent_eventcommentreaction"),
+        ("events", "0005_move_calendar_feed_token"),
     ]
 
     operations = [
