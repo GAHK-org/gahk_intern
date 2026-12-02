@@ -8,7 +8,7 @@ name: Architecture baseline
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, feature/architecture-ci-once]  # TEMPORARY: testing, remove before merging
 
 permissions:
   contents: read
