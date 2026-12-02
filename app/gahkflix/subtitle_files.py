@@ -8,8 +8,8 @@ since the player draws it with getCueAsHTML, which keeps those few tags and runs
 escaped and its italic and bold become <i> and <b>.
 
 The track's language is what the file says (TTML's xml:lang, a WebVTT "Language:" header), else a
-language code in the file name ("film.da.srt") (detect_language). Nothing is guessed from the words:
-when neither gives it, the editor picks it.
+language code in the file name ("film.da.srt") (detect_language). Nothing is guessed from the words,
+and the editor is not asked unless neither gives it.
 """
 
 import re
@@ -37,9 +37,7 @@ LANGUAGE_NAMES = {
     "jpn": "Japansk", "kor": "Koreansk", "grc": "Oldgræsk", "ell": "Græsk", "gre": "Græsk",
     "lat": "Latin",
 }  # fmt: skip
-# The language menu's first choice: what the file or its name says (detect_language).
-AUTO_LANGUAGE = "auto"
-# The languages an editor picks from for a file they upload, one code each; Danish first.
+# The languages an editor picks from for a file that does not say its own, one code each; Danish first.
 UPLOAD_LANGUAGES = [
     (code, LANGUAGE_NAMES[code])
     for code in (
@@ -97,7 +95,7 @@ def _stamp(seconds: float) -> str:
 
 
 def max_bytes() -> int:
-    return settings.GAHKFLIX_SUBTITLE_MAX_KB * 1024
+    return settings.GAHKFLIX_SUBTITLE_MAX_MB * 1024 * 1024
 
 
 def _decode(data: bytes) -> str:
@@ -128,7 +126,7 @@ def read(data: bytes, filename: str) -> Parsed:
     if suffix not in SUFFIXES:
         raise ValidationError(f"Kun {FORMATS} kan bruges som undertekster.")
     if len(data) > max_bytes():
-        raise ValidationError(f"Undertekstfilen må højst fylde {settings.GAHKFLIX_SUBTITLE_MAX_KB} kB.")
+        raise ValidationError(f"Undertekstfilen må højst fylde {settings.GAHKFLIX_SUBTITLE_MAX_MB} MB.")
     text = _decode(data)
     if suffix in TTML_SUFFIXES:
         return _parse_ttml(text)
@@ -367,7 +365,7 @@ def read_upload(upload: Any) -> Upload:  # noqa: ANN401 — an UploadedFile
     if upload is None:
         raise ValidationError("Vælg en undertekstfil.")
     if upload.size is not None and upload.size > max_bytes():
-        raise ValidationError(f"Undertekstfilen må højst fylde {settings.GAHKFLIX_SUBTITLE_MAX_KB} kB.")
+        raise ValidationError(f"Undertekstfilen må højst fylde {settings.GAHKFLIX_SUBTITLE_MAX_MB} MB.")
     # One byte past the limit is enough to know it is too big, without reading a huge file whole.
     data = upload.read(max_bytes() + 1)
     name = upload.name or ""

@@ -3227,12 +3227,16 @@ SRT = (
 
 
 def _post_subtitles(
-    client: Client, video: Video, content: bytes | None, name: str = "film.srt", **fields: str
+    client: Client, video: Video, content: bytes | None, name: str = "film.da.srt", **fields: str
 ) -> Any:  # noqa: ANN401
-    data: dict[str, Any] = {"language": "dan", "title": "", **fields}
+    data: dict[str, Any] = {"title": "", **fields}
     if content is not None:
         data["file"] = SimpleUploadedFile(name, content, content_type="application/octet-stream")
     return client.post(reverse("gahkflix:subtitle_upload", args=[video.pk]), data, follow=True)
+
+
+def _post_language(client: Client, video: Video, **fields: str) -> Any:  # noqa: ANN401
+    return client.post(reverse("gahkflix:subtitle_language", args=[video.pk]), fields, follow=True)
 
 
 def _errors(response: Any) -> list[str]:  # noqa: ANN401
@@ -3337,10 +3341,16 @@ def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) 
     assert (
         "Kun SRT-, WebVTT- og TTML-filer" in _errors(_post_subtitles(client, video, SRT, name="film.txt"))[0]
     )
-    settings.GAHKFLIX_SUBTITLE_MAX_KB = 1
-    big = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * 2000 + b"\n"
-    assert _errors(_post_subtitles(client, video, big)) == ["Undertekstfilen må højst fylde 1 kB."]
-    assert _errors(_post_subtitles(client, video, SRT, language="xxx"))  # not a language offered
+    settings.GAHKFLIX_SUBTITLE_MAX_MB = 1
+    big = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * (1024 * 1024) + b"\n"
+    assert _errors(_post_subtitles(client, video, big)) == ["Undertekstfilen må højst fylde 1 MB."]
+    # A language asked for: only one offered, and only for a file that waits for one.
+    assert _errors(_post_language(client, video, language="dan")) == [
+        "Undertekstfilen er ikke gemt længere. Upload den igen."
+    ]
+    _post_subtitles(client, video, SRT, name="film.srt")
+    assert _errors(_post_language(client, video, language="xxx"))  # not a language offered
+    assert _errors(_post_language(client, video)) == ["Vælg underteksternes sprog."]
     assert not VideoSubtitle.objects.exists()
     assert not video.events.filter(kind=VideoEvent.Kind.EDITED).exists()
 
@@ -3468,10 +3478,16 @@ def test_the_language_is_found_in_the_file_then_its_name_and_never_guessed() -> 
     assert detect(SRT, "revy.final.srt") is None
 
 
-def test_an_editor_leaves_the_language_to_the_file(admin: Resident) -> None:
+def test_the_language_comes_from_the_file_and_the_editor_is_asked_only_when_it_does_not(
+    admin: Resident, plain: Resident, member: Resident
+) -> None:
     video = make_video(admin)
     client = client_for(admin)
-    response = _post_subtitles(client, video, TTML, name="film.ttml", language="auto")
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    # The upload form has no language to pick.
+    page = client.get(edit).content.decode()
+    assert 'name="language"' not in page and "Find sproget i filen" not in page
+    response = _post_subtitles(client, video, TTML, name="film.ttml")
     assert _errors(response) == []
     assert "»Dansk« er tilføjet. Sproget står i filen." in response.content.decode()
     track = VideoSubtitle.objects.get()
@@ -3483,17 +3499,34 @@ def test_an_editor_leaves_the_language_to_the_file(admin: Resident) -> None:
         .decode()
         .startswith("WEBVTT\n\n00:00:11.000 --> 00:00:12.500\nHej <i>med</i> dig\n&amp; 1 &lt; 2")
     )
-    response = _post_subtitles(client, video, _srt(ENGLISH), name="film.en.srt", language="auto")
+    response = _post_subtitles(client, video, _srt(ENGLISH), name="film.en.srt")
     assert "»Engelsk« er tilføjet. Sproget står i filnavnet." in response.content.decode()
-    # A file that does not say its language is refused, asking for one, however English its words.
-    for content in (SRT, _srt(ENGLISH)):
-        response = _post_subtitles(client, video, content, language="auto")
-        assert _errors(response) == [
-            "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
-        ]
-    # A language picked is used as it is, whatever the file says.
-    assert _errors(_post_subtitles(client, video, TTML, name="film.ttml", language="swe")) == []
-    assert [t.language for t in VideoSubtitle.objects.order_by("position")] == ["dan", "eng", "swe"]
-    # The form starts on finding it.
-    page = client.get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
-    assert '<option value="auto" selected>Find sproget i filen</option>' in page
+
+    # A file that does not say its language, however English its words, is not added yet: the page
+    # asks for the language of that file, and the upload form waits.
+    response = _post_subtitles(client, video, _srt(ENGLISH), name="english.srt", title="Kommentarer")
+    page = response.content.decode()
+    assert _errors(response) == [] and VideoSubtitle.objects.count() == 2
+    assert "Sproget står hverken i »english.srt« eller i filnavnet." in page
+    assert 'name="language"' in page and 'name="file"' not in page
+    # It waits in this editor's session: another editor is not asked, and a viewer cannot answer.
+    assert "english.srt" not in client_for(member).get(edit).content.decode()
+    assert _post_language(client_for(plain), video, language="eng").status_code == 403
+    # The answer adds it, with no new upload.
+    response = _post_language(client, video, language="eng")
+    assert _errors(response) == []
+    assert "»Engelsk (Kommentarer)« er tilføjet." in response.content.decode()
+    added = VideoSubtitle.objects.order_by("position").last()
+    assert added is not None and (added.language, added.title) == ("eng", "Kommentarer")
+    assert get_video_storage().open(added.track.name).read().decode().startswith("WEBVTT\n\n00:00:01.000")
+    assert 'name="file"' in client.get(edit).content.decode()
+
+    # Annullér drops the waiting file; so does uploading another.
+    _post_subtitles(client, video, SRT, name="film.srt")
+    response = _post_language(client, video, cancel="1")
+    assert _errors(response) == [] and 'name="file"' in response.content.decode()
+    _post_subtitles(client, video, SRT, name="a.srt")
+    _post_subtitles(client, video, SRT, name="b.srt")
+    assert "»b.srt«" in client.get(edit).content.decode()
+    _post_language(client, video, language="swe")
+    assert [t.language for t in VideoSubtitle.objects.order_by("position")] == ["dan", "eng", "eng", "swe"]

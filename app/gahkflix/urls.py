@@ -44,6 +44,7 @@ urlpatterns = [
     path("v/<int:pk>/billeder", views.choose_picture, name="choose_picture"),
     path("v/<int:pk>/nye-billeder", views.new_frames, name="new_frames"),
     path("v/<int:pk>/undertekster", views.subtitle_upload, name="subtitle_upload"),
+    path("v/<int:pk>/undertekster/sprog", views.subtitle_language, name="subtitle_language"),
     path("v/<int:pk>/undertekster/<int:track>/slet", views.subtitle_delete, name="subtitle_delete"),
     path("v/<int:pk>/udgiv", views.publish, name="publish"),
     path("v/<int:pk>/slet", views.delete, name="delete"),

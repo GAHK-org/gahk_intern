@@ -70,8 +70,9 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   and only the original keeps them.
 - Whoever may edit a video (its uploader and the administrators) can add subtitles to it on the edit
   page under Undertekster, at any time: an SRT, WebVTT or TTML file (`.srt`, `.vtt`, `.ttml`,
-  `.dfxp`; UTF-8 or Windows-1252, at most `GAHKFLIX_SUBTITLE_MAX_KB`, 1024 kB by default), a language
-  and optionally a description (`Kommentarer`). The file is read cue by cue and stored as a new WebVTT
+  `.dfxp`; UTF-8 or Windows-1252, at most `GAHKFLIX_SUBTITLE_MAX_MB`, 10 MB by default: a film's SRT
+  is some 100 kB, its TTML often ten times that) and optionally a description (`Kommentarer`). The
+  file is read cue by cue and stored as a new WebVTT
   file, after the file's own tracks; a file that is not one of these, is too big, is not text, has no
   cue or a cue that ends before it begins is refused with a Danish message saying which. TTML is read
   without any DOCTYPE (one is refused): each `<p>`'s `begin` and `end` or `dur`, in clock, frame,
@@ -79,11 +80,13 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   spans stay italic and bold. Up to 10 such tracks per video. They can be deleted again (the file's
   own tracks cannot), they go on with a new version of the file, and adding or deleting one is a line
   in the video's history. They play for exactly whoever may see the video, like its other tracks.
-- The language defaults to "Find sproget i filen": the language the file states (TTML's `xml:lang`, a
+- The upload form asks for no language. It is the language the file states (TTML's `xml:lang`, a
   WebVTT `Language:` header line), else a code in the file name (`film.da.srt`, `film.en-US.vtt`),
-  and nothing else: the language is never guessed from the words. The success message says which of
-  the two it was; when neither gives a language (an SRT file has nowhere to state one) the upload is
-  refused, asking the editor to pick it.
+  and the success message says which of the two it was. It is never guessed from the words. Only when
+  neither gives a language (an SRT file has nowhere to state one) is the editor asked: the file, read
+  and checked, waits in their session, and the Undertekster panel asks which language that file is in
+  instead of offering another upload. Answering adds the track without uploading the file again;
+  `Annullér`, or uploading another file, drops it.
 - The subtitles menu names each track by its language in Danish (`Dansk`, `Engelsk (Kommentarer)`),
   with `Fra` for none. A video without subtitles still has the button, dimmed, its menu saying there
   are none; the quality menu likewise lists Full HD and HD always, greying out the one a video lacks. The choice is remembered by language: a film with that language starts with

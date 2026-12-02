@@ -5,13 +5,16 @@ they belong to, checked against access.can_see, and only then served from the lo
 redirected to a short-lived signed URL — never a bucket URL rendered into a page (storage.py).
 """
 
+import base64
 import json
 import logging
 import math
 import mimetypes
+import zlib
 from datetime import timedelta
 from typing import Any
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Prefetch, Q, QuerySet
@@ -38,7 +41,14 @@ from residents.models import Resident
 from residents.permissions import current_resident
 
 from . import access, cache, dating, encoding, services, subtitle_files
-from .forms import DeletionRequestForm, SeriesForm, SubtitleUploadForm, VideoDetailsForm, VoteForm
+from .forms import (
+    DeletionRequestForm,
+    SeriesForm,
+    SubtitleLanguageForm,
+    SubtitleUploadForm,
+    VideoDetailsForm,
+    VoteForm,
+)
 from .models import (
     MAX_DRAFTS,
     PART_MAX,
@@ -989,24 +999,40 @@ def _edit_page(request: HttpRequest, video: Video, form: VideoDetailsForm) -> Ht
                 {"track": track, "label": _subtitle_label(track, number)}
                 for number, track in enumerate(video.file.subtitles.all() if video.file else [], start=1)
             ],
-            "subtitle_max_kb": subtitle_files.max_bytes() // 1024,
+            "subtitle_max_mb": settings.GAHKFLIX_SUBTITLE_MAX_MB,
+            "subtitle_pending": _pending_subtitle(request, video),
+            "subtitle_language_form": SubtitleLanguageForm(),
         },
     )
 
 
 SUBTITLES_ANCHOR = "#undertekster"
-# Said after "added" when the language was found rather than picked, by where it was found.
+# Said after "added", by where the language was found.
 SUBTITLE_LANGUAGE_FOUND = {
     "file": " Sproget står i filen.",
     "filename": " Sproget står i filnavnet.",
+    "editor": "",
 }
+
+
+def _pending_key(video: Video) -> str:
+    return f"gahkflix-subtitle-pending-{video.pk}"
+
+
+def _pending_subtitle(request: HttpRequest, video: Video) -> dict[str, str] | None:
+    """The uploaded subtitle file of this video that waits for the editor to say its language: its
+    "name", "title" and, compressed, its "webvtt" (subtitle_upload). None when there is none."""
+    pending = request.session.get(_pending_key(video))
+    return pending if isinstance(pending, dict) else None
 
 
 @access.access_required
 @require_POST
 def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
     """An SRT, WebVTT or TTML file as one more subtitle track of the video (services.add_subtitle), in
-    the language the editor picked or else the one found from the file (subtitle_files.detect_language)."""
+    the language found in the file or its name (subtitle_files.detect_language). When neither says it,
+    the file is read and kept in the session, and the edit page asks the editor for the language
+    (subtitle_language): they are asked only then, and need not upload the file again."""
     video = _editable(request, pk)
     form = SubtitleUploadForm(request.POST, request.FILES)
     target = f"{reverse('gahkflix:edit', args=[video.pk])}{SUBTITLES_ANCHOR}"
@@ -1015,25 +1041,59 @@ def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
             for message in errors:
                 messages.error(request, str(message))
         return redirect(target)
+    request.session.pop(_pending_key(video), None)  # a new file replaces one still waiting
     try:
         upload = subtitle_files.read_upload(form.cleaned_data["file"])
-        language, found = form.cleaned_data["language"], ""
-        if language == subtitle_files.AUTO_LANGUAGE:
-            if upload.language is None:
-                raise ValidationError(
-                    "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
-                )
-            language, source = upload.language
-            found = SUBTITLE_LANGUAGE_FOUND[source]
-        subtitle = services.add_subtitle(
-            video, upload.webvtt, language, form.cleaned_data["title"], current_resident(request)
-        )
+        if upload.language is None:
+            request.session[_pending_key(video)] = {
+                "name": (form.cleaned_data["file"].name or "")[:200],
+                "title": form.cleaned_data["title"],
+                "webvtt": base64.b64encode(zlib.compress(upload.webvtt.encode())).decode(),
+            }
+            return redirect(target)
+        _add_subtitle(request, video, upload.webvtt, *upload.language, form.cleaned_data["title"])
+    except ValidationError as exc:
+        for message in exc.messages:
+            messages.error(request, message)
+    return redirect(target)
+
+
+def _add_subtitle(
+    request: HttpRequest, video: Video, webvtt: str, language: str, source: str, title: str
+) -> None:
+    subtitle = services.add_subtitle(video, webvtt, language, title, current_resident(request))
+    label = _subtitle_label(subtitle, subtitle.position + 1)
+    messages.success(request, f"Underteksterne »{label}« er tilføjet.{SUBTITLE_LANGUAGE_FOUND[source]}")
+
+
+@access.access_required
+@require_POST
+def subtitle_language(request: HttpRequest, pk: int) -> HttpResponse:
+    """The language of the uploaded file that did not say it (subtitle_upload), and so the track
+    added; or, with "cancel", the file dropped."""
+    video = _editable(request, pk)
+    target = f"{reverse('gahkflix:edit', args=[video.pk])}{SUBTITLES_ANCHOR}"
+    pending = _pending_subtitle(request, video)
+    if pending is None:
+        messages.error(request, "Undertekstfilen er ikke gemt længere. Upload den igen.")
+        return redirect(target)
+    if "cancel" in request.POST:
+        request.session.pop(_pending_key(video), None)
+        return redirect(target)
+    form = SubtitleLanguageForm(request.POST)
+    if not form.is_valid():
+        for errors in form.errors.values():
+            for message in errors:
+                messages.error(request, str(message))
+        return redirect(target)
+    try:
+        webvtt = zlib.decompress(base64.b64decode(pending["webvtt"])).decode()
+        _add_subtitle(request, video, webvtt, form.cleaned_data["language"], "editor", pending["title"])
     except ValidationError as exc:
         for message in exc.messages:
             messages.error(request, message)
         return redirect(target)
-    label = _subtitle_label(subtitle, subtitle.position + 1)
-    messages.success(request, f"Underteksterne »{label}« er tilføjet.{found}")
+    request.session.pop(_pending_key(video), None)
     return redirect(target)
 
 
