@@ -28,6 +28,7 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.mime.base import MIMEBase
+from email.utils import parseaddr
 from typing import Any, Literal
 
 from django.conf import settings
@@ -179,6 +180,27 @@ def kind(mail_kind: str, *, lifetime: timedelta | None = None) -> Iterator[None]
         _sending.reset(token)
 
 
+def sender(name: str) -> str:
+    """The From of a group's mail: its name in front of MAIL_SENDER, the one address mail goes out from
+    (settings) — "GAHK Indstillingen <…>". Replies go to the group's own address, given as reply_to."""
+    return f"{name} <{settings.MAIL_SENDER}>"
+
+
+# On every mail: it is sent by a program, so out-of-office and other automatic replies are not sent back
+# (RFC 3834's header, and Exchange/Outlook's own). Without them a month's alumneregninger would fill
+# regnskab@ with holiday replies.
+AUTOMATIC_HEADERS = {"Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All"}
+
+
+def _complete(message: EmailMessage) -> None:
+    """What every mail carries: AUTOMATIC_HEADERS, and DEFAULT_REPLY_TO unless it names its own Reply-To.
+    Here, so mail from third-party code (Django's password reset) gets them too."""
+    if not message.reply_to and settings.DEFAULT_REPLY_TO:
+        message.reply_to = [settings.DEFAULT_REPLY_TO]
+    for header, value in AUTOMATIC_HEADERS.items():
+        message.extra_headers.setdefault(header, value)
+
+
 _without_delivery: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "core.mail.without_delivery", default=False
 )
@@ -200,6 +222,7 @@ def queue(message: EmailMessage) -> OutgoingMail:
     """Store the message for delivery, and set it as message.outgoing_mail — how a caller that
     tracks delivery (regnskab.alumneregning) finds its row. Delivery starts once the caller's
     transaction commits; if it rolls back, so does the mail."""
+    _complete(message)
     sending = _sending.get() or _NORMAL
     now = timezone.now()
     mail = OutgoingMail.objects.create(
@@ -537,15 +560,45 @@ def can_send_again(mail: OutgoingMail, now: datetime | None = None) -> bool:
 
 
 def send_again(mails: Collection[OutgoingMail]) -> int:
-    """Queue these failed or cut-off mails again, as they were (can_send_again). Returns how many."""
+    """Queue these failed or cut-off mails again, as they were (can_send_again) but from today's sender
+    (_from_the_sender). Returns how many."""
     now = timezone.now()
-    ids = [mail.pk for mail in mails if can_send_again(mail, now)]
-    count = OutgoingMail.objects.filter(pk__in=ids).update(
-        status=Status.QUEUED, attempts=0, next_attempt_at=now, error=""
-    )
+    count = 0
+    for mail in mails:
+        if can_send_again(mail, now):
+            count += (
+                OutgoingMail.objects.filter(pk=mail.pk, status__in=(Status.FAILED, Status.UNKNOWN))
+                .exclude(payload={})
+                .update(
+                    status=Status.QUEUED,
+                    attempts=0,
+                    next_attempt_at=now,
+                    error="",
+                    payload=_from_the_sender(mail.payload),
+                )
+            )
     if count:
         _schedule_delivery(None)
     return count
+
+
+def _from_the_sender(payload: dict[str, Any]) -> dict[str, Any]:
+    """A stored mail as queue() would store it now: from MAIL_SENDER under the name it had (sender),
+    with AUTOMATIC_HEADERS. A mail stored before — from a group's own address, or a refused sender like
+    the one it may have failed on — would otherwise be refused again. Without a Reply-To, replies go
+    where they went before, to the address it came from, or to DEFAULT_REPLY_TO if that was MAIL_SENDER."""
+    name, address = parseaddr(payload.get("from_email") or settings.DEFAULT_FROM_EMAIL)
+    reply_to = payload.get("reply_to") or []
+    if not reply_to and address.lower() != settings.MAIL_SENDER.lower():
+        reply_to = [address]
+    elif not reply_to and settings.DEFAULT_REPLY_TO:
+        reply_to = [settings.DEFAULT_REPLY_TO]
+    return {
+        **payload,
+        "from_email": sender(name or parseaddr(settings.DEFAULT_FROM_EMAIL)[0]),
+        "reply_to": reply_to,
+        "headers": {**AUTOMATIC_HEADERS, **(payload.get("headers") or {})},
+    }
 
 
 def purge(now: datetime | None = None) -> tuple[int, int]:
