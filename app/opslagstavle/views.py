@@ -107,6 +107,12 @@ def _visible(request: HttpRequest) -> NoticeQuerySet:
     return Notice.objects.all()
 
 
+def visible_notices(request: HttpRequest) -> NoticeQuerySet:
+    """What the board shows this reader, for the site-wide search (search.sources.notices): a post
+    the board would not show must not turn up there either, its words least of all."""
+    return _visible(request)
+
+
 def _list_queryset(request: HttpRequest) -> NoticeQuerySet:
     """The columns and relations every listing needs. `prefetch_related("reactions")` is what keeps
     the reaction rows from being an N+1 across a page of posts."""
