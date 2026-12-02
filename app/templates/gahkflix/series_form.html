@@ -4,10 +4,11 @@
   <div class="flix-page flix-page-narrow">
     <h1 class="flix-page-title">{% if series %}Rediger {{ series.title }}{% else %}Ny serie{% endif %}</h1>
     {% if needs_approval %}<p class="flix-banner-note" style="margin:0 0 18px">Serien er over 30 dage gammel, så ændringen sendes til godkendelse hos en anden administrator.</p>{% endif %}
+    {% include "gahkflix/_pending.html" %}
     <form method="post" class="flix-panel flix-form">{% csrf_token %}
       {{ form.non_field_errors }}
-      <label for="{{ form.title.id_for_label }}">Titel</label>{{ form.title }}{{ form.title.errors }}
-      <label for="{{ form.description.id_for_label }}">Beskrivelse</label>{{ form.description }}{{ form.description.errors }}
+      <label for="{{ form.title.id_for_label }}">Titel</label>{{ form.title }}{{ form.title.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.title %}
+      <label for="{{ form.description.id_for_label }}">Beskrivelse</label>{{ form.description }}{{ form.description.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.description %}
       {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
       {% if not series %}<span class="flix-help">Enhver kan oprette en serie og lægge sine egne videoer i den.</span>{% endif %}
       <div class="flix-actions">

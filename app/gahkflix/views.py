@@ -192,7 +192,7 @@ def series_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "cover": services.series_cover(series),
             "can_edit": access.can_edit_series(request, series),
             "can_delete": access.can_delete_series(request, series),
-            "open_edit": services.open_request(series, ChangeRequest.Kind.EDIT),
+            "open_edit": _readable(request, services.open_request(series, ChangeRequest.Kind.EDIT)),
         },
     )
 
@@ -230,6 +230,7 @@ def series_edit(request: HttpRequest, pk: int) -> HttpResponse:
         raise PermissionDenied
     needs_approval = access.series_edit_needs_approval(series)
     form = SeriesForm(request.POST or None, instance=Series.objects.get(pk=pk))
+    open_edit = services.open_request(series, ChangeRequest.Kind.EDIT)
     if request.method == "POST" and form.is_valid():
         try:
             outcome = services.edit_series(
@@ -245,12 +246,12 @@ def series_edit(request: HttpRequest, pk: int) -> HttpResponse:
             for message in exc.messages:
                 messages.error(request, message)
         else:
-            _report(request, outcome)
+            _report(request, outcome, open_edit)
             return redirect("gahkflix:series", series.pk)
     return _render(
         request,
         "gahkflix/series_form.html",
-        {"form": form, "series": series, "needs_approval": needs_approval},
+        {"form": form, "series": series, "needs_approval": needs_approval, **_pending(request, open_edit)},
     )
 
 
@@ -933,11 +934,48 @@ def _editable(request: HttpRequest, pk: int) -> Video:
     return video
 
 
-def _report(request: HttpRequest, outcome: services.Outcome) -> None:
-    if outcome.proposal is not None:
-        messages.info(request, "Ændringen er sendt til godkendelse hos en anden administrator.")
+def _readable(request: HttpRequest, change: ChangeRequest | None) -> ChangeRequest | None:
+    return change if change is not None and access.can_read_request(request, change) else None
+
+
+def _pending(request: HttpRequest, change: ChangeRequest | None) -> dict[str, Any]:
+    """An editor's view of the open proposal for what it edits. Its values only for those who may
+    read the request (the administrators and the one who asked); anybody else editing learns only
+    that one waits, and from whom, as saving would tell them. The values are never applied here."""
+    if change is None:
+        return {"open_edit": None, "pending": None, "pending_rows": [], "pending_fields": {}}
+    if not access.can_read_request(request, change):
+        return {"open_edit": None, "pending": change, "pending_rows": [], "pending_fields": {}}
+    rows = describe(change)
+    return {
+        "open_edit": change,
+        "pending": change,
+        "pending_rows": rows,
+        "pending_fields": {row["key"]: row for row in rows},
+        "pending_is_mine": change.requested_by_id == current_resident(request).pk,
+    }
+
+
+def _report(request: HttpRequest, outcome: services.Outcome, waiting: ChangeRequest | None = None) -> None:
+    """`waiting`: the open proposal for what was edited, if any, as it stood before the save."""
+    if outcome.already_proposed:
+        messages.info(
+            request,
+            "Ændringen venter allerede på godkendelse hos en anden administrator. "
+            "Du behøver ikke sende den igen.",
+        )
+    elif outcome.proposal is not None:
+        messages.info(
+            request,
+            "Ændringen er sendt til godkendelse hos en anden administrator. Indtil den er godkendt "
+            "eller afvist, står den under Afventer godkendelse, og du behøver ikke sende den igen.",
+        )
     elif outcome.applied:
         messages.success(request, "Ændringerne er gemt.")
+    elif waiting is not None and waiting.requested_by_id == current_resident(request).pk:
+        messages.info(
+            request, "Der var ingen nye ændringer at gemme. Dit forslag venter stadig på godkendelse."
+        )
     else:
         messages.info(request, "Der var ingen ændringer at gemme.")
     for note in outcome.notes:
@@ -950,6 +988,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
     if request.method == "POST":
         form = VideoDetailsForm(request.POST, video=video)
         if form.is_valid():
+            waiting = services.open_request(video, ChangeRequest.Kind.EDIT)
             try:
                 outcome = services.edit_video(
                     video,
@@ -961,7 +1000,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
                 for message in exc.messages:
                     messages.error(request, message)
             else:
-                _report(request, outcome)
+                _report(request, outcome, waiting)
                 return redirect("gahkflix:edit", video.pk)
         return _edit_page(request, video, form)
     initial = services.snapshot(video)
@@ -987,7 +1026,7 @@ def _edit_page(request: HttpRequest, video: Video, form: VideoDetailsForm) -> Ht
             "latest_file": latest,
             "frames": services.current_frames(video),
             "needs_approval": access.edit_needs_approval(video),
-            "open_edit": services.open_request(video, ChangeRequest.Kind.EDIT),
+            **_pending(request, services.open_request(video, ChangeRequest.Kind.EDIT)),
             "open_delete": services.open_request(video, ChangeRequest.Kind.DELETE),
             "missing": services.missing_for_publishing(video) if video.is_draft else [],
             # What the details sent with "Udgiv" cannot fix: the button waits for it.
@@ -1166,6 +1205,7 @@ def _change_rows(
             sides = {picture.side: picture for picture in services.pictures_named(event, key)}
             rows.append(
                 {
+                    "key": key,
                     "label": DETAIL_LABELS[key],
                     "picture": True,
                     "before": sides.get("before"),
@@ -1180,6 +1220,7 @@ def _change_rows(
             continue
         rows.append(
             {
+                "key": key,
                 "label": DETAIL_LABELS.get(key, key),
                 "before": _shown(key, entry.get("before"), series_names),
                 "after": _shown(key, entry["after"], series_names),
@@ -1302,7 +1343,7 @@ def bin(request: HttpRequest) -> HttpResponse:
 
 def _readable_request(request: HttpRequest, pk: int) -> ChangeRequest:
     change = get_object_or_404(ChangeRequest.objects.select_related("video", "series", "requested_by"), pk=pk)
-    if not (access.is_administrator(request) or change.requested_by_id == current_resident(request).pk):
+    if not access.can_read_request(request, change):
         raise Http404("no such request")
     return change
 
@@ -1458,6 +1499,7 @@ def describe(change: ChangeRequest) -> list[dict[str, Any]]:
         if key in PICTURES:
             rows.append(
                 {
+                    "key": key,
                     "label": DETAIL_LABELS[key],
                     "picture": True,
                     "before": reverse("gahkflix:picture", args=[change.video_id, key])
@@ -1469,6 +1511,7 @@ def describe(change: ChangeRequest) -> list[dict[str, Any]]:
             continue
         rows.append(
             {
+                "key": key,
                 "label": DETAIL_LABELS.get(key, key),
                 "before": _shown(key, current.get(key), series_names),
                 "after": _shown(key, value, series_names),

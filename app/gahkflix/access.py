@@ -206,6 +206,11 @@ def can_vote(request: HttpRequest, change: ChangeRequest) -> bool:
     )
 
 
+def can_read_request(request: HttpRequest, change: ChangeRequest) -> bool:
+    """A request and what it proposes: the administrators', and the one who asked."""
+    return is_administrator(request) or change.requested_by_id == current_resident(request).pk
+
+
 def can_withdraw(request: HttpRequest, change: ChangeRequest) -> bool:
     return change.is_open and change.requested_by_id == current_resident(request).pk
 

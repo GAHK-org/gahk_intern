@@ -928,6 +928,140 @@ def test_a_rejected_picture_proposal_is_thrown_away(
     assert not get_video_storage().exists(proposed)
 
 
+# --- What waits for approval, on the editor --------------------------------------------------------
+
+
+def _messages(response: Any) -> list[str]:  # noqa: ANN401 — a followed response
+    return [str(message) for message in response.context["messages"]]
+
+
+def _title_input(page: str) -> str:
+    match = re.search(r'<input[^>]*name="title"[^>]*>', page)
+    assert match is not None
+    return match.group(0)
+
+
+def test_a_proposal_stays_on_the_editor_beside_the_approved_values(
+    admin: Resident, admin2: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    video = make_video(admin, days_old=40, description="Den gamle")
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    with django_capture_on_commit_callbacks(execute=True):
+        sent = client_for(admin).post(edit, details(video, title="Ny titel"), follow=True)
+    assert any("du behøver ikke sende den igen" in m for m in _messages(sent))
+    change = ChangeRequest.objects.get()
+
+    # Reloaded, or opened again later: the proposal is there, apart from the fields, which still hold
+    # what is approved (and what a save is measured against).
+    for page in (sent.content.decode(), client_for(admin).get(edit).content.decode()):
+        assert 'id="afventer"' in page and "Afventer godkendelse" in page
+        assert "Godkendt nu" in page and "<strong>Ny titel</strong>" in page
+        assert 'value="Revy 2026"' in _title_input(page)
+        assert reverse("gahkflix:request_withdraw", args=[change.pk]) in page
+
+    # Another administrator editing sees it too, as someone else's.
+    other = client_for(admin2).get(edit).content.decode()
+    assert "<strong>Ny titel</strong>" in other and admin.full_name in other
+    assert reverse("gahkflix:request_withdraw", args=[change.pk]) not in other
+
+    # Sent again as it stands: the same request, still waiting, and no second notification.
+    with django_capture_on_commit_callbacks(execute=True):
+        again = client_for(admin).post(edit, details(video, title="Ny titel"), follow=True)
+    assert any("venter allerede på godkendelse" in m for m in _messages(again))
+    # Saved with nothing new: the proposal goes on waiting.
+    unchanged = client_for(admin).post(edit, details(video), follow=True)
+    assert any("Dit forslag venter stadig" in m for m in _messages(unchanged))
+    assert ChangeRequest.objects.get() == change
+    change.refresh_from_db()
+    assert change.changes == {"title": "Ny titel"} and change.is_open
+
+    # Another field joins the same proposal, and both are shown.
+    client_for(admin).post(edit, details(video, description="Den nye"))
+    change.refresh_from_db()
+    assert change.changes == {"title": "Ny titel", "description": "Den nye"}
+    page = client_for(admin).get(edit).content.decode()
+    assert "<strong>Ny titel</strong>" in page and "<strong>Den nye</strong>" in page
+
+    # Nobody watching sees what is proposed, and nothing of it is applied.
+    video.refresh_from_db()
+    assert video.title == "Revy 2026" and video.description == "Den gamle"
+    watching = client_for(plain).get(reverse("gahkflix:detail", args=[video.pk])).content.decode()
+    assert "Ny titel" not in watching and "Den nye" not in watching
+
+    # Approved: applied, and no longer waiting.
+    client_for(admin2).post(reverse("gahkflix:request_vote", args=[change.pk]), {"decision": "approve"})
+    video.refresh_from_db()
+    assert video.title == "Ny titel" and video.description == "Den nye"
+    page = client_for(admin).get(edit).content.decode()
+    assert 'id="afventer"' not in page and 'value="Ny titel"' in _title_input(page)
+
+
+def test_a_rejected_proposal_leaves_the_editor(admin: Resident, admin2: Resident) -> None:
+    video = make_video(admin, days_old=40)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    client_for(admin).post(edit, details(video, title="Ny titel", released_on="2015-03"))
+    change = ChangeRequest.objects.get()
+    page = client_for(admin).get(edit).content.decode()
+    assert "Udgivelsesdato: <strong>marts 2015</strong>" in page
+
+    client_for(admin2).post(
+        reverse("gahkflix:request_vote", args=[change.pk]), {"decision": "reject", "comment": "Nej"}
+    )
+    page = client_for(admin).get(edit).content.decode()
+    assert 'id="afventer"' not in page and "Ny titel" not in page
+    video.refresh_from_db()
+    assert video.title == "Revy 2026"
+    # Free to propose again, as a new request.
+    client_for(admin).post(edit, details(video, title="Tredje titel"))
+    assert ChangeRequest.objects.filter(state=ChangeRequest.State.OPEN).get().changes == {
+        "title": "Tredje titel"
+    }
+
+
+def test_a_proposed_picture_is_shown_beside_the_current_one(admin: Resident) -> None:
+    video = make_video(admin, days_old=40)
+    frame = VideoFrame(video=video, at_seconds=1.0)
+    frame.image.save("frame.jpg", ContentFile(jpeg_bytes(size=(320, 180))), save=False)
+    frame.save()
+    client_for(admin).post(
+        reverse("gahkflix:choose_picture", args=[video.pk]), {"kind": "thumbnail", "frame": frame.pk}
+    )
+    change = ChangeRequest.objects.get()
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
+    assert page.count(reverse("gahkflix:request_picture", args=[change.pk, "thumbnail"])) == 2  # table, field
+
+
+def test_an_uploader_who_may_not_read_the_proposal_learns_only_that_one_waits(
+    open_gate: None, admin: Resident, plain: Resident
+) -> None:
+    video = make_video(plain, days_old=40)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    client_for(admin).post(edit, details(video, title="Hemmelig titel"))
+    change = ChangeRequest.objects.get()
+    page = client_for(plain).get(edit).content.decode()
+    assert 'id="afventer"' in page and admin.full_name in page
+    assert "Hemmelig titel" not in page
+    assert reverse("gahkflix:request", args=[change.pk]) not in page
+    assert client_for(plain).get(reverse("gahkflix:request", args=[change.pk])).status_code == 404
+
+
+def test_a_series_proposal_stays_on_its_editor(admin: Resident, admin2: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    Series.objects.filter(pk=series.pk).update(created_at=timezone.now() - timedelta(days=40))
+    edit = reverse("gahkflix:series_edit", args=[series.pk])
+    client_for(admin).post(edit, {"title": "Gangen II", "description": ""})
+    change = ChangeRequest.objects.get()
+    page = client_for(admin).get(edit).content.decode()
+    assert "<strong>Gangen II</strong>" in page and "Godkendt nu" in page
+    again = client_for(admin).post(edit, {"title": "Gangen II", "description": ""}, follow=True)
+    assert any("venter allerede på godkendelse" in m for m in _messages(again))
+    assert ChangeRequest.objects.count() == 1
+    client_for(admin2).post(reverse("gahkflix:request_vote", args=[change.pk]), {"decision": "approve"})
+    series.refresh_from_db()
+    assert series.title == "Gangen II"
+    assert 'id="afventer"' not in client_for(admin).get(edit).content.decode()
+
+
 def test_episode_numbers_are_unique_within_a_series(admin: Resident) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Pilot", series=series, season=1, episode=1)
@@ -3148,7 +3282,12 @@ def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) 
     video = make_video(admin, premiere_at=evening(2), cast_preview=True)
     change = ChangeRequest(kind=ChangeRequest.Kind.EDIT, video=video, changes={"cast_preview": False})
     [row] = describe(change)
-    assert row == {"label": "Medvirkende må se den før premieren", "before": "Ja", "after": "Nej"}
+    assert row == {
+        "key": "cast_preview",
+        "label": "Medvirkende må se den før premieren",
+        "before": "Ja",
+        "after": "Nej",
+    }
 
 
 def test_what_the_cast_fetches_early_is_never_cached(
