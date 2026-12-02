@@ -9,6 +9,7 @@ import secrets
 import subprocess
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ from gahkflix.models import (
     VideoEvent,
     VideoFile,
     VideoFrame,
+    VideoSubtitle,
     ViewEvent,
     original_key,
 )
@@ -78,7 +80,7 @@ def admin3(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def member(make_resident: Callable[..., Resident]) -> Resident:
-    """Fotogruppen: inside the rollout gate, and an "administrator" in GAHKFlix's sense."""
+    """Fotogruppen: an "administrator" in GAHKFlix's sense."""
     return make_resident(email="foto@gahk.dk", roles=(Role.FOTO,), first_name="Dorte")
 
 
@@ -89,7 +91,15 @@ def plain(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def open_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the rollout gate open. Redundant against the shipped value now the trial is over, and kept
+    so these tests go on asserting the same thing if somebody re-gates GAHKFlix."""
     monkeypatch.setattr(access, "ACCESS_ROLES", None)
+
+
+@pytest.fixture
+def gate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn the rollout gate back on, as it was during the trial (administrators and Fotogruppen)."""
+    monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
 
 
 def client_for(resident: Resident) -> Client:
@@ -222,9 +232,12 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
             else {}
         ),
         "premiere_blur": current["premiere_blur"],
+        # A checkbox: sent only when ticked, as a browser does.
+        **({"cast_preview": "on"} if current.get("cast_preview", True) else {}),
         "series": str(current["series"] or ""),
         "season": str(current["season"] or ""),
-        "episode": str(current["episode"] or ""),
+        "episode": "" if current["episode"] is None else str(current["episode"]),  # 0 is a trailer
+        "part": "" if current.get("part") is None else str(current["part"]),
         "cast": json.dumps(current["cast"]),
         "tags": json.dumps(current["tags"]),
     }
@@ -234,14 +247,14 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
 
 
 def test_gate_admits_administrators_and_fotogruppen_only(
-    admin: Resident, member: Resident, plain: Resident
+    gate_limited: None, admin: Resident, member: Resident, plain: Resident
 ) -> None:
     assert client_for(admin).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(member).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(plain).get(reverse("gahkflix:home")).status_code == 403
 
 
-def test_sidebar_entry_follows_the_gate(admin: Resident, plain: Resident) -> None:
+def test_sidebar_entry_follows_the_gate(gate_limited: None, admin: Resident, plain: Resident) -> None:
     def urls(resident: Resident) -> list[str]:
         nav = client_for(resident).get("/").context["nav_intern"]
         return [url for _section, items in nav for url, _label, _icon in items]
@@ -250,19 +263,36 @@ def test_sidebar_entry_follows_the_gate(admin: Resident, plain: Resident) -> Non
     assert "/gahkflix/" not in urls(plain)
 
 
-def test_opening_the_gate_lets_every_resident_in(open_gate: None, plain: Resident) -> None:
-    assert client_for(plain).get(reverse("gahkflix:home")).status_code == 200
-
-
-def test_every_resident_is_let_in_with_debug_on(settings: Any, plain: Resident, admin: Resident) -> None:  # noqa: ANN401
-    """So a non-administrator's GAHKFlix can be tried locally while it is still under test."""
-    settings.DEBUG = True
+def test_every_resident_is_let_in_as_shipped(plain: Resident) -> None:
+    """The trial is over: no fixture here, so this asserts the shipped ACCESS_ROLES."""
     client = client_for(plain)
-    assert client.get(reverse("gahkflix:home")).status_code == 200
+    page = client.get(reverse("gahkflix:home"))
+    assert page.status_code == 200
+    assert "Under test" not in page.content.decode()
     assert "/gahkflix/" in [url for _s, items in client.get("/").context["nav_intern"] for url, *_ in items]
     # Inside, a resident is still a resident: none of the administrators' pages.
     assert client.get(reverse("gahkflix:drafts")).status_code == 403
     assert plain in access.audience(Resident.objects.all())
+
+
+def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
+    """The left menu's GAHKFlix entry shows GAHKFlix's own icon and red wordmark, not the generic film
+    icon, and is still an ordinary link named "GAHKFlix" — on a phone's drawer too, which is the same
+    menu."""
+    html = client_for(plain).get("/").content.decode()
+    sidebar = html[html.index('<nav class="sidebar"') :]
+    sidebar = sidebar[: sidebar.index("</nav>")]
+    entry = re.search(r'<a class="nav-item[^"]*"[^>]*href="/gahkflix/"[^>]*>(.*?)</a>', sidebar, re.DOTALL)
+    assert entry is not None
+    assert "nav-item-flix" in entry.group(0)
+    inner = entry.group(1)
+    # The brand's icon, decorative: the link's name comes from its text.
+    assert '<svg class="ni" aria-hidden="true"><use href="#i-gahkflix"></use></svg>' in inner
+    assert "#i-film" not in inner
+    assert re.sub(r"<[^>]+>", "", inner).strip() == "GAHKFlix"
+    assert '<span class="nav-flix-wordmark">GAHKFlix</span>' in inner
+    # No new tab, no aria-label to drift from the text: the link behaves as the others do.
+    assert "target=" not in entry.group(0) and "aria-label" not in entry.group(0)
 
 
 # --- Uploading and processing -------------------------------------------------------------------
@@ -512,7 +542,7 @@ def test_season_and_episode_titles_of_drafts_you_cannot_see(
     make_video(admin, title="Hemmelig", series=series, season=1, episode=2, published=False)
     own = make_video(plain, title="Mit afsnit", published=False)
     numbers = client_for(plain).get(reverse("gahkflix:edit", args=[own.pk])).context["episode_numbers"]
-    assert numbers[str(series.pk)] == [{"season": 1, "episode": 2, "title": "Kladde"}]
+    assert numbers[str(series.pk)] == [{"season": 1, "episode": 2, "part": None, "title": "Kladde"}]
     response = client_for(plain).post(
         reverse("gahkflix:edit", args=[own.pk]), details(own, series=series.pk, season="1", episode="x")
     )
@@ -784,6 +814,21 @@ def test_the_player_config_for_the_overlay(admin: Resident) -> None:
 
 
 # --- Editing ------------------------------------------------------------------------------------
+
+
+def test_subtitle_labels_name_the_language_and_what_else_the_file_says() -> None:
+    from gahkflix.views import _subtitle_label
+
+    def label(**fields: Any) -> str:  # noqa: ANN401
+        return _subtitle_label(VideoSubtitle(position=0, **fields), 3)
+
+    assert label(language="dan") == "Dansk"
+    assert label(language="ENG", title="English") == "Engelsk (English)"
+    assert label(language="eng", title="Engelsk") == "Engelsk"
+    assert label(language="dan", title="Kommentarer") == "Dansk (Kommentarer)"
+    assert label(language="dan", is_forced=True) == "Dansk – kun tvungne"
+    assert label(language="xho") == "xho"  # a language not in the list: its code
+    assert label() == "Spor 3"
 
 
 def test_edits_within_30_days_apply_directly(
@@ -1214,7 +1259,9 @@ def test_an_upcoming_premiere_is_listed_but_not_opened(
     with django_capture_on_commit_callbacks(execute=True):
         published = client.post(
             reverse("gahkflix:publish", args=[video.pk]),
-            details(video, premiere_at=evening(2), premiere_blur=PremiereBlur.HEAVY),
+            # Its cast (plain) is kept out too here; that they may otherwise watch it early is
+            # test_the_cast_may_watch_an_upcoming_premiere_early.
+            details(video, premiere_at=evening(2), premiere_blur=PremiereBlur.HEAVY, cast_preview=False),
         )
     assert published.status_code == 302
     video.refresh_from_db()
@@ -2092,7 +2139,9 @@ def test_search_finds_titles_tags_credits_and_series(admin: Resident, plain: Res
     assert "Sommerfest" in response.content.decode()
 
 
-def test_cast_pages_and_the_profile_strip(admin: Resident, plain: Resident) -> None:
+def test_cast_pages_and_the_profile_strip(
+    admin: Resident, plain: Resident, monkeypatch: pytest.MonkeyPatch
+) -> None:
     video = make_video(admin, title="Revy")
     CastMember.objects.create(video=video, resident=plain, name=plain.full_name, role="Hamlet")
     CastMember.objects.create(video=video, name="Ole Udefra")
@@ -2101,7 +2150,11 @@ def test_cast_pages_and_the_profile_strip(admin: Resident, plain: Resident) -> N
     assert "Revy" in client.get(reverse("gahkflix:cast_name"), {"navn": "ole udefra"}).content.decode()
     assert client.get(reverse("gahkflix:cast_name"), {"navn": "ingen"}).status_code == 404
     assert "Medvirker i" in client.get(reverse("resident_profile", args=[plain.pk])).content.decode()
+    assert (
+        "Medvirker i" in client_for(plain).get(reverse("resident_profile", args=[plain.pk])).content.decode()
+    )
     # Behind the gate the strip is not drawn for a reader who cannot open GAHKFlix.
+    monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
     assert (
         "Medvirker i"
         not in client_for(plain).get(reverse("resident_profile", args=[plain.pk])).content.decode()
@@ -2153,6 +2206,294 @@ def test_up_next_is_the_next_episode_else_a_film_not_yet_watched(admin: Resident
     assert services.up_next(revy, admin) == revy2
     assert services.up_next(revy2, admin) == revy
     assert services.up_next(second, admin) == revy2
+
+
+# --- Trailers and parts -------------------------------------------------------------------------
+#
+# Episode 0 is a trailer; an episode, a trailer too, can be in parts I–X ("1.II", "0.I").
+
+
+@pytest.mark.parametrize(
+    ("season", "episode", "part", "label"),
+    [
+        (2, 3, None, "S2:A3"),  # unsuffixed, as before
+        (None, 3, None, "Afsnit 3"),
+        (2, None, None, "Sæson 2"),
+        (None, None, None, ""),
+        (1, 0, None, "S1:Trailer"),
+        (None, 0, None, "Trailer"),
+        (1, 0, 1, "S1:Trailer 0.I"),
+        (1, 0, 2, "S1:Trailer 0.II"),
+        (None, 0, 2, "Trailer 0.II"),
+        (1, 1, 1, "S1:A1.I"),
+        (1, 1, 2, "S1:A1.II"),
+        (None, 1, 4, "Afsnit 1.IV"),
+        (3, 12, 9, "S3:A12.IX"),
+        (3, 12, 10, "S3:A12.X"),
+    ],
+)
+def test_episode_labels_with_trailers_and_parts(
+    season: int | None, episode: int | None, part: int | None, label: str
+) -> None:
+    video = Video(title="Revy", season=season, episode=episode, part=part)
+    assert video.episode_label == label
+    assert video.is_trailer == (episode == 0)
+
+
+def test_episode_zero_is_accepted_as_a_trailer(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, title="Teaser", series=series, season=1, episode=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, season=1, episode=0)
+    )
+    assert response.status_code == 302, response.content.decode()
+    video.refresh_from_db()
+    assert (video.episode, video.part, video.episode_label) == (0, None, "S1:Trailer")
+    # A trailer still needs a series, like any episode number.
+    film = make_video(admin, title="Film")
+    refused = client_for(admin).post(reverse("gahkflix:edit", args=[film.pk]), details(film, episode=0))
+    assert refused.status_code == 200 and "Vælg en serie" in refused.content.decode()
+
+
+@pytest.mark.parametrize(("part", "accepted"), [("0", False), ("1", True), ("10", True), ("11", False)])
+def test_a_part_is_one_to_ten(admin: Resident, part: str, accepted: bool) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1, episode=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, part=part)
+    )
+    video.refresh_from_db()
+    if accepted:
+        assert response.status_code == 302
+        assert video.part == int(part)
+    else:
+        assert response.status_code == 200
+        assert video.part is None
+
+
+def test_a_part_needs_an_episode_and_the_database_keeps_it_in_range(admin: Resident) -> None:
+    from django.db import IntegrityError, transaction
+
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1)
+    response = client_for(admin).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, part="2")
+    )
+    assert response.status_code == 200 and "Vælg et afsnit" in response.content.decode()
+    for bad in ({"episode": 1, "part": 11}, {"episode": 1, "part": 0}, {"episode": None, "part": 1}):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Video.objects.filter(pk=video.pk).update(**bad)
+    with pytest.raises(ValidationError):
+        Video(title="Revy", uploaded_by=admin, episode=1, part=11).full_clean()
+
+
+def test_the_edit_page_offers_parts_one_to_ten_in_roman_numerals(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(admin, series=series, season=1, episode=1, part=2)
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
+    assert 'name="part"' in page
+    assert '<option value="2" selected>II</option>' in page
+    assert '<option value="10">X</option>' in page
+    other = make_video(admin, title="Trailer", series=series, season=1, episode=0, part=1)
+    response = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert {"season": 1, "episode": 0, "part": 1, "title": "Trailer"} in response.context["episode_numbers"][
+        str(series.pk)
+    ]
+    assert other.pk
+
+
+def test_episode_numbers_are_unique_counting_the_part(admin: Resident) -> None:
+    """Within a season, an episode number is used once without a part, or only in parts."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer en", series=series, season=1, episode=0, part=1)
+    make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    make_video(admin, title="Finale del et", series=series, season=1, episode=2, part=1)
+    video = make_video(admin, title="Ny", series=series)
+    client = client_for(admin)
+    url = reverse("gahkflix:edit", args=[video.pk])
+
+    def refused(**numbers: Any) -> str:  # noqa: ANN401
+        response = client.post(url, details(video, series=series.pk, season=1, **numbers))
+        assert response.status_code == 200, numbers
+        return response.content.decode()
+
+    assert "Sæson 1, afsnit 0.I findes allerede" in refused(episode=0, part=1)
+    assert "findes allerede" in refused(episode=0)  # a trailer without a part beside 0.I
+    assert "findes allerede" in refused(episode=1, part=1)  # 1.I beside an unsuffixed 1
+    assert "findes allerede" in refused(episode=2)  # an unsuffixed 2 beside 2.I
+    assert "findes allerede" in refused(episode=2, part=1)
+
+    assert client.post(url, details(video, series=series.pk, season=1, episode=0, part=2)).status_code == 302
+    video.refresh_from_db()
+    assert video.episode_label == "S1:Trailer 0.II"
+    # The same numbers in another season are free.
+    assert client.post(url, details(video, series=series.pk, season=2, episode=1, part=1)).status_code == 302
+
+
+def test_trailers_and_parts_are_in_numeric_order_and_autoplay_follows_it(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    two = make_video(admin, title="2", series=series, season=1, episode=2)
+    one_b = make_video(admin, title="1.II", series=series, season=1, episode=1, part=2)
+    trailer_b = make_video(admin, title="0.II", series=series, season=1, episode=0, part=2)
+    ten = make_video(admin, title="10", series=series, season=1, episode=10)
+    one_a = make_video(admin, title="1.I", series=series, season=1, episode=1, part=1)
+    trailer_a = make_video(admin, title="0.I", series=series, season=1, episode=0, part=1)
+    s2_trailer = make_video(admin, title="S2 trailer", series=series, season=2, episode=0)
+    s2_one = make_video(admin, title="S2 1", series=series, season=2, episode=1)
+    assert [(season, [v.title for v in videos]) for season, videos in services.episodes(series)] == [
+        (1, ["0.I", "0.II", "1.I", "1.II", "2", "10"]),
+        (2, ["S2 trailer", "S2 1"]),
+    ]
+    chain = [trailer_a, trailer_b, one_a, one_b, two, ten, s2_trailer, s2_one]
+    for video, following in pairwise(chain):
+        assert services.next_episode(video) == following
+        assert services.up_next(video, admin) == following
+    config = client_for(admin).get(reverse("gahkflix:play", args=[one_a.pk]))
+    assert config.status_code == 200
+
+
+def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    trailer = make_video(admin, title="Første trailer", series=series, season=1, episode=0, part=1)
+    make_video(admin, title="Anden trailer", series=series, season=1, episode=0, part=2)
+    part = make_video(admin, title="Pilot, del to", series=series, season=1, episode=1, part=2)
+    make_video(admin, title="Afsnit to", series=series, season=1, episode=2)
+    client = client_for(admin)
+    page = client.get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert re.search(r'class="flix-episode-no[^"]*">0\.<wbr>I<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">0\.<wbr>II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">1\.<wbr>II<', page)
+    assert re.search(r'class="flix-episode-no[^"]*">2<', page)
+    assert ">Trailer<" in page
+    assert "S1:Trailer 0.I" in client.get(reverse("gahkflix:detail", args=[trailer.pk])).content.decode()
+    assert "S1:A1.II" in client.get(reverse("gahkflix:detail", args=[part.pk])).content.decode()
+
+
+def test_the_part_select_is_hidden_until_it_is_needed(admin: Resident) -> None:
+    """Most episodes are in one piece: "Del" starts hidden, unless the video already has a part (the
+    page's script also shows it once the episode number is taken in the season)."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    whole = make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    in_parts = make_video(admin, title="Finale, del 2", series=series, season=1, episode=2, part=2)
+    client = client_for(admin)
+    page = client.get(reverse("gahkflix:edit", args=[whole.pk])).content.decode()
+    assert re.search(r"<div data-flix-part hidden>", page)
+    assert re.search(r"<span data-flix-part-help hidden>", page)
+    assert "data-flix-part-reveal" in page  # the way to split an episode in one piece up
+    page = client.get(reverse("gahkflix:edit", args=[in_parts.pk])).content.decode()
+    assert re.search(r"<div data-flix-part>", page)
+    assert re.search(r"<span data-flix-part-help>", page)
+
+
+def test_a_late_change_of_part_is_proposed_and_applied_with_it(
+    admin: Resident, admin2: Resident, member: Resident
+) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(member, title="Pilot", series=series, season=1, episode=1, days_old=40)
+    response = client_for(member).post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, series=series.pk, episode=0, part=2)
+    )
+    assert response.status_code == 302
+    video.refresh_from_db()
+    assert (video.episode, video.part) == (1, None)
+    change = ChangeRequest.objects.get()
+    assert change.changes == {"episode": 0, "part": 2}
+    page = client_for(admin).get(reverse("gahkflix:request", args=[change.pk])).content.decode()
+    assert "Del" in page and ">II<" in page
+    services.vote(change, admin, approve=True)
+    video.refresh_from_db()
+    assert (video.episode, video.part, video.episode_label) == (0, 2, "S1:Trailer 0.II")
+    edit = video.events.get(kind=VideoEvent.Kind.EDITED)
+    assert edit.changes["part"] == {"before": None, "after": 2}
+    history = client_for(admin).get(reverse("gahkflix:history", args=[video.pk])).content.decode()
+    assert ">II<" in history
+
+
+def test_a_number_taken_while_a_proposal_waits_is_not_applied(
+    admin: Resident, admin2: Resident, member: Resident
+) -> None:
+    """The form checks the number when the change is proposed; approving it later checks again, so
+    it never makes 1 beside 1.I."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    video = make_video(member, title="Pilot", series=series, season=1, episode=3, days_old=40)
+    client_for(member).post(
+        reverse("gahkflix:edit", args=[video.pk]),
+        details(video, series=series.pk, episode=1, part=1, title="Pilot, del et"),
+    )
+    change = ChangeRequest.objects.get()
+    make_video(admin, title="Hele piloten", series=series, season=1, episode=1)  # taken meanwhile
+    services.vote(change, admin, approve=True)
+    video.refresh_from_db()
+    change.refresh_from_db()
+    assert (video.title, video.episode, video.part) == ("Pilot, del et", 3, None)
+    assert change.state == ChangeRequest.State.APPROVED
+    assert "S1:A1.I findes allerede i Gangen (Hele piloten)" in change.note
+
+
+def test_a_series_starts_with_its_first_episode_not_its_trailer(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer", series=series, season=1, episode=0)
+    first = make_video(admin, title="Pilot", series=series, season=1, episode=1)
+    assert services.series_cover(series) == first
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert reverse("gahkflix:play", args=[first.pk]) in page.split("Afspil første afsnit")[0]
+    only_trailer = Series.objects.create(title="Snart", created_by=admin)
+    trailer = make_video(admin, title="Trailer", series=only_trailer, season=1, episode=0)
+    assert services.series_cover(only_trailer) == trailer
+
+
+def test_a_series_card_counts_episodes_not_trailers_or_parts(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    for episode, part in [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (2, None)]:
+        make_video(admin, title=f"{episode}.{part}", series=series, season=1, episode=episode, part=part)
+    make_video(admin, title="Uden nummer", series=series)
+    assert services.episode_counts([series]) == {series.pk: 3}
+    page = client_for(admin).get(reverse("gahkflix:series_list")).content.decode()
+    assert ">3 afsnit<" in page
+
+
+def test_an_upcoming_trailer_is_marked_as_one(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Trailer", series=series, season=1, episode=0, premiere_at=evening(2))
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert ">Trailer · Premiere<" in page
+
+
+def test_a_long_episode_number_may_break_after_its_dot(admin: Resident) -> None:
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    make_video(admin, title="Lang", series=series, season=1, episode=999, part=8)
+    page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
+    assert re.search(r'class="flix-episode-no has-part">999\.<wbr>VIII<', page)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_part_migration_keeps_existing_episodes_unsuffixed(admin: Resident) -> None:
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    before, after = [("gahkflix", "0010_file_date_guess")], [("gahkflix", "0011_episode_part")]
+    executor = MigrationExecutor(connection)
+    leaves = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate(before)
+        old = executor.loader.project_state(before).apps
+        old_series = old.get_model("gahkflix", "Series").objects.create(
+            title="Gangen", created_by_id=admin.pk
+        )
+        old_video = old.get_model("gahkflix", "Video")
+        pilot = old_video.objects.create(
+            title="Pilot", uploaded_by_id=admin.pk, series=old_series, season=2, episode=3
+        )
+        film = old_video.objects.create(title="Film", uploaded_by_id=admin.pk)
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(after)
+    finally:
+        executor = MigrationExecutor(connection)
+        executor.migrate(leaves)
+    migrated = Video.objects.get(pk=pilot.pk)
+    assert (migrated.season, migrated.episode, migrated.part, migrated.episode_label) == (2, 3, None, "S2:A3")
+    assert Video.objects.get(pk=film.pk).part is None
 
 
 def test_series_rules(open_gate: None, plain: Resident, make_resident: Callable[..., Resident]) -> None:
@@ -2319,8 +2660,8 @@ def test_the_sound_is_the_track_with_most_channels_not_a_broken_first_one(
     assert encoding.probe(Path(video_file.hd.path)).has_audio
 
 
-def test_text_subtitles_are_kept_as_webvtt(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+def test_text_subtitles_are_kept_as_webvtt_and_offered(
+    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         upload(client_for(admin), subtitled_mkv_bytes(), name="film.mkv")
@@ -2340,9 +2681,74 @@ def test_text_subtitles_are_kept_as_webvtt(
     assert danish.track.name.startswith(f"gahkflix/{video.uuid}/{video_file.uuid}/subtitles/")
     assert {danish.track.name, english.track.name} <= services.referenced_keys()
 
+    # The player offers them, by language, from the page's own origin.
+    client = client_for(admin)
+    config = client.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert [(t["label"], t["language"], t["default"], t["forced"]) for t in config["subtitles"]] == [
+        ("Dansk", "dan", True, False),
+        ("Engelsk", "eng", False, False),
+    ]
+    served = client.get(config["subtitles"][0]["url"])
+    assert served.status_code == 200 and served["Content-Type"].startswith("text/vtt")
+    assert "Hej med dig" in served.content.decode()
+    # Only for the video it belongs to, and only to whoever may see that video.
+    other = make_video(admin, title="Anden")
+    assert client.get(reverse("gahkflix:subtitles", args=[other.pk, danish.pk])).status_code == 404
+    assert client_for(plain).get(config["subtitles"][0]["url"]).status_code in (403, 404)
+
     with django_capture_on_commit_callbacks(execute=True):
         services.delete_permanently(video)
     assert not get_video_storage().exists(danish.track.name)
+
+
+def test_the_player_keeps_to_what_a_premiere_or_a_draft_may_show(
+    open_gate: None, admin: Resident, plain: Resident
+) -> None:
+    """Before its premiere, and as a draft, a video plays only for its uploader and the
+    administrators: its streams and subtitles too, no viewing is counted, and it is never the next
+    episode or a film the player goes on to."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    first = make_video(admin, title="Afsnit 1", series=series, episode=1)
+    upcoming = make_video(admin, title="Afsnit 2", series=series, episode=2, premiere_at=evening(3))
+    draft = make_video(admin, title="Kladden", published=False)
+    for video in (upcoming, draft):
+        assert video.file is not None
+        track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
+        track.track.save(
+            "dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHemmeligt\n"), save=False
+        )
+        track.save()
+
+    reader = client_for(plain)
+    for video in (upcoming, draft):
+        track = video.file.subtitles.get()  # type: ignore[union-attr]
+        for url in (
+            reverse("gahkflix:play", args=[video.pk]),
+            reverse("gahkflix:stream", args=[video.pk, "hd"]),
+            reverse("gahkflix:subtitles", args=[video.pk, track.pk]),
+        ):
+            assert reader.get(url).status_code in (403, 404), url
+        for url in (
+            reverse("gahkflix:record_view", args=[video.pk]),
+            reverse("gahkflix:position", args=[video.pk]),
+        ):
+            assert reader.post(url, {"position": 30}, content_type="application/json").status_code in (
+                403,
+                404,
+            )
+
+        # Its uploader may try it out, subtitles and all, but that is no viewing.
+        uploader = client_for(admin)
+        config = uploader.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+        assert config["viewing"] is None
+        assert "Hemmeligt" in uploader.get(config["subtitles"][0]["url"]).content.decode()
+        counted = uploader.post(config["viewUrl"], {"viewing": None}, content_type="application/json")
+        assert counted.json() == {"counted": False}
+    assert not ViewEvent.objects.exists()
+
+    # The player never goes on to it: not as the next episode, nor as a film.
+    config = client_for(plain).get(reverse("gahkflix:play", args=[first.pk]), {"format": "json"}).json()
+    assert config["next"] is None or config["next"]["title"] not in ("Afsnit 2", "Kladden")
 
 
 def test_the_jobs_page_names_what_a_gahkflix_job_works_on(admin: Resident) -> None:
@@ -2490,3 +2896,329 @@ def test_frame_times_are_spread_across_the_film() -> None:
     assert all(5 <= t <= 95 for t in times)
     assert times == sorted(times)
     assert all(int((t - 5) // 9) == index for index, t in enumerate(times))
+
+
+# --- Cast watching a premiere early ---------------------------------------------------------------
+
+
+@pytest.fixture
+def neighbour(make_resident: Callable[..., Resident]) -> Resident:
+    """A resident with access to GAHKFlix who is not in the film."""
+    return make_resident(email="nabo@gahk.dk", first_name="Frida", last_name="Nielsen")
+
+
+@pytest.fixture
+def uploader(make_resident: Callable[..., Resident]) -> Resident:
+    """An uploader who is no administrator, so their rights are their own."""
+    return make_resident(email="filmer@gahk.dk", first_name="Gorm", last_name="Jensen")
+
+
+def premiere_with_cast(owner: Resident, *cast: Resident, **fields: Any) -> Video:  # noqa: ANN401
+    """An upcoming premiere two days ahead, with a subtitle track, crediting `cast` (and somebody
+    from outside, known only by name)."""
+    fields.setdefault("premiere_at", evening(2))
+    fields.setdefault("cast_preview", True)  # turned on, as the tests below are about it
+    video = make_video(owner, title="Julerevyen", **fields)
+    assert video.file is not None
+    track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
+    track.track.save("dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHemmeligt\n"), save=False)
+    track.save()
+    credits = [{"resident": r.pk, "name": "", "role": "Nisse"} for r in cast]
+    services.apply_changes(
+        video, {"cast": [*credits, {"resident": None, "name": "Ekstern Gæst", "role": ""}]}, owner
+    )
+    video.refresh_from_db()
+    return video
+
+
+def watch_urls(video: Video) -> list[str]:
+    """Everything it takes to watch a video: its page, the player as a page and as JSON, a stream,
+    its subtitles and its banner."""
+    assert video.file is not None
+    track = video.file.subtitles.get()
+    return [
+        reverse("gahkflix:detail", args=[video.pk]),
+        reverse("gahkflix:play", args=[video.pk]),
+        reverse("gahkflix:play", args=[video.pk]) + "?format=json",
+        reverse("gahkflix:stream", args=[video.pk, "hd"]),
+        reverse("gahkflix:subtitles", args=[video.pk, track.pk]),
+        reverse("gahkflix:picture", args=[video.pk, "banner"]),
+    ]
+
+
+def report_urls(video: Video) -> list[str]:
+    """What the player reports to while it plays."""
+    return [reverse("gahkflix:position", args=[video.pk]), reverse("gahkflix:record_view", args=[video.pk])]
+
+
+def download_urls(video: Video) -> list[str]:
+    return [reverse("gahkflix:download", args=[video.pk, variant]) for variant in ("hd", "original")]
+
+
+def can_watch(resident: Resident, video: Video) -> bool:
+    """Whether every part of watching opens for `resident`; asserts it is all or nothing."""
+    client = client_for(resident)
+    opened = [client.get(url).status_code in (200, 302) for url in watch_urls(video)]
+    opened += [
+        client.post(url, {"position": 30}, content_type="application/json").status_code == 200
+        for url in report_urls(video)
+    ]
+    assert len(set(opened)) == 1, opened
+    return opened[0]
+
+
+def can_download(resident: Resident, video: Video) -> bool:
+    client = client_for(resident)
+    got = [client.get(url).status_code in (200, 302) for url in download_urls(video)]
+    assert len(set(got)) == 1, got
+    return got[0]
+
+
+def test_cast_preview_is_off_by_default(admin: Resident) -> None:
+    from gahkflix.forms import VideoDetailsForm
+
+    assert Video._meta.get_field("cast_preview").default is False
+    video = make_video(admin, premiere_at=evening(2))
+    assert video.cast_preview is False
+    assert services.snapshot(video)["cast_preview"] is False
+    # The edit page offers it unticked, under the premiere.
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert page.context["form"]["cast_preview"].value() is False
+    assert 'name="cast_preview"' in page.content.decode()
+    assert "Medvirkende må se den før premieren" in page.content.decode()
+    # A form that never saw it keeps it off.
+    assert VideoDetailsForm(video=video).fields["cast_preview"].initial is False
+
+
+def test_the_cast_may_watch_an_upcoming_premiere_early(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    assert video.is_upcoming and video.cast_preview
+    assert can_watch(plain, video)
+    assert not can_watch(neighbour, video)
+    # Trying it out early is no viewing: nothing counts in the statistics.
+    reader = client_for(plain)
+    config = reader.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert config["viewing"] is None
+    assert "Hemmeligt" in reader.get(config["subtitles"][0]["url"]).content.decode()
+    assert reader.post(config["viewUrl"], {}, content_type="application/json").json() == {"counted": False}
+    assert not ViewEvent.objects.exists()
+    # Its page says why, and is a link from the premiere card for them, not for the neighbour.
+    page = reader.get(reverse("gahkflix:detail", args=[video.pk]))
+    assert "Du medvirker" in page.content.decode()
+    detail = reverse("gahkflix:detail", args=[video.pk])
+    assert f'href="{detail}"' in reader.get(reverse("gahkflix:home")).content.decode()
+    assert f'href="{detail}"' not in client_for(neighbour).get(reverse("gahkflix:home")).content.decode()
+
+
+def test_the_cast_gets_nothing_more_than_watching(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    """No "Hent" — they are shown it, not handed it — no editing, no history, no statistics."""
+    video = premiere_with_cast(uploader, plain)
+    reader = client_for(plain)
+    assert not can_download(plain, video)
+    page = reader.get(reverse("gahkflix:detail", args=[video.pk]))
+    assert page.context["stats"] is None and not page.context["can_edit"]
+    assert not page.context["can_view_history"]
+    content = page.content.decode()
+    assert reverse("gahkflix:download", args=[video.pk, "hd"]) not in content
+    assert reverse("gahkflix:edit", args=[video.pk]) not in content
+    assert reader.get(reverse("gahkflix:edit", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(
+        reverse("gahkflix:edit", args=[video.pk]), details(video, cast_preview=False)
+    ).status_code in (
+        403,
+        404,
+    )
+    assert reader.get(reverse("gahkflix:history", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(reverse("gahkflix:unpublish", args=[video.pk])).status_code in (403, 404)
+    assert reader.post(reverse("gahkflix:delete", args=[video.pk])).status_code in (403, 404)
+    video.refresh_from_db()
+    assert video.cast_preview and video.is_upcoming and not video.is_binned
+
+
+def test_the_cast_may_not_watch_early_when_it_is_turned_off(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain, cast_preview=False)
+    for resident in (plain, neighbour):
+        assert not can_watch(resident, video)
+        assert not can_download(resident, video)
+    # Its card is no link for them.
+    detail = reverse("gahkflix:detail", args=[video.pk])
+    assert f'href="{detail}"' not in client_for(plain).get(reverse("gahkflix:home")).content.decode()
+
+
+def test_a_credit_by_name_only_opens_nothing(open_gate: None, uploader: Resident, plain: Resident) -> None:
+    """Somebody credited by name, not as a resident, is nobody's account — even if the name is theirs."""
+    video = premiere_with_cast(uploader)
+    CastMember.objects.create(video=video, resident=None, name=plain.full_name, role="Nisse")
+    assert not can_watch(plain, video)
+
+
+def test_the_cast_of_a_draft_or_a_binned_premiere_gets_nothing(
+    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+) -> None:
+    draft = premiere_with_cast(uploader, plain)
+    Video.objects.filter(pk=draft.pk).update(published_at=None)
+    draft.refresh_from_db()
+    assert draft.is_draft and draft.premiere_to_come and draft.cast_preview
+    assert not can_watch(plain, draft)
+    assert can_watch(uploader, draft) and can_watch(admin, draft)
+
+    binned = premiere_with_cast(uploader, plain)
+    Video.objects.filter(pk=binned.pk).update(deleted_at=timezone.now())
+    binned.refresh_from_db()
+    assert binned.is_binned and binned.cast_preview
+    assert not can_watch(plain, binned)
+    assert not can_watch(uploader, binned)
+    assert can_watch(admin, binned)
+
+
+def test_the_uploader_and_the_administrators_watch_a_premiere_either_way(
+    open_gate: None, uploader: Resident, admin: Resident, member: Resident, plain: Resident
+) -> None:
+    for on in (True, False):
+        video = premiere_with_cast(uploader, plain, cast_preview=on)
+        for resident in (uploader, admin, member):
+            assert can_watch(resident, video), (resident, on)
+            assert can_download(resident, video), (resident, on)
+
+
+def test_at_its_premiere_everybody_watches_whatever_the_setting(
+    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+) -> None:
+    for on in (True, False):
+        moment = evening(2)
+        video = premiere_with_cast(uploader, plain, premiere_at=moment, cast_preview=on)
+        just_before = moment - timedelta(seconds=1)
+        with patch("django.utils.timezone.now", return_value=just_before):
+            assert video.is_upcoming
+            assert can_watch(plain, video) is on
+            assert not can_watch(neighbour, video)
+            assert not can_download(plain, video) and not can_download(neighbour, video)
+        for now in (moment, moment + timedelta(days=1)):
+            with patch("django.utils.timezone.now", return_value=now):
+                assert video.is_released
+                for resident in (plain, neighbour):
+                    assert can_watch(resident, video), (resident, on, now)
+                    assert can_download(resident, video), (resident, on, now)
+
+
+def test_the_uploader_turns_cast_preview_off_and_on_in_the_form(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    client = client_for(uploader)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    assert client.post(edit, details(video, cast_preview=False)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is False and not can_watch(plain, video)
+    event = video.events.filter(kind=VideoEvent.Kind.EDITED).latest("pk")
+    assert "cast_preview" in event.changes
+    history = client.get(reverse("gahkflix:history", args=[video.pk])).content.decode()
+    assert "Medvirkende må se den før premieren" in history
+
+    assert client.post(edit, details(video, cast_preview=True)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is True and can_watch(plain, video)
+
+
+def test_an_administrator_may_turn_cast_preview_off(
+    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+) -> None:
+    video = premiere_with_cast(uploader, plain)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    assert client_for(admin).post(edit, details(video, cast_preview=False)).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is False
+
+
+def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: Resident) -> None:
+    """The box shows only with a premiere: a video saved without one keeps the setting it has, so
+    giving it a premiere later starts from it."""
+    video = make_video(uploader, released_on=date(2020, 1, 1), cast_preview=True)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    posted = details(video)
+    posted.pop("cast_preview", None)
+    assert client_for(uploader).post(edit, posted).status_code == 302
+    video.refresh_from_db()
+    assert video.cast_preview is True
+
+
+def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) -> None:
+    from gahkflix.views import describe
+
+    video = make_video(admin, premiere_at=evening(2), cast_preview=True)
+    change = ChangeRequest(kind=ChangeRequest.Kind.EDIT, video=video, changes={"cast_preview": False})
+    [row] = describe(change)
+    assert row == {"label": "Medvirkende må se den før premieren", "before": "Ja", "after": "Nej"}
+
+
+def test_what_the_cast_fetches_early_is_never_cached(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    """Turning the preview off, or taking somebody out of the cast, holds from their next request:
+    their browser keeps no banner, stream redirect or subtitles from before. The uploader's may."""
+    video = premiere_with_cast(uploader, plain)
+    assert video.file is not None
+    urls = [
+        reverse("gahkflix:picture", args=[video.pk, "banner"]),
+        reverse("gahkflix:picture", args=[video.pk, "thumbnail"]) + "?premiere=none",
+        reverse("gahkflix:stream", args=[video.pk, "hd"]),
+        reverse("gahkflix:subtitles", args=[video.pk, video.file.subtitles.get().pk]),
+    ]
+    for url in urls:
+        cast_response = client_for(plain).get(url)
+        assert cast_response.status_code in (200, 302), url
+        assert cast_response.headers["Cache-Control"] == "no-store", url
+        assert client_for(uploader).get(url).headers.get("Cache-Control") != "no-store", url
+
+
+def test_premiere_cards_ask_about_the_cast_once_per_page(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    from django.db import connection
+    from django.test import RequestFactory
+    from django.test.utils import CaptureQueriesContext
+
+    from gahkflix import access
+
+    premieres = [premiere_with_cast(uploader, plain) for _ in range(3)]
+    request = RequestFactory().get("/")
+    request.user = plain
+    request.session = {}  # type: ignore[assignment]
+    with CaptureQueriesContext(connection) as queries:
+        assert all(access.can_see(request, video) for video in premieres)
+        assert all(access.can_see(request, video) for video in premieres)
+    assert len([q for q in queries.captured_queries if "gahkflix_castmember" in q["sql"]]) == 1
+
+
+def test_the_pages_promise_the_cast_only_when_a_resident_is_in_it(
+    open_gate: None, uploader: Resident, plain: Resident
+) -> None:
+    named_only = premiere_with_cast(uploader)  # a credit by name only lets nobody in
+    with_resident = premiere_with_cast(uploader, plain)
+    client = client_for(uploader)
+    for video, promised in ((named_only, False), (with_resident, True)):
+        for name in ("gahkflix:detail", "gahkflix:edit"):
+            page = client.get(reverse(name, args=[video.pk])).content.decode()
+            assert ("administratorerne og de medvirkende" in page) is promised, (name, promised)
+
+
+def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
+    open_gate: None, uploader: Resident
+) -> None:
+    """The box is hidden without a premiere, so it is not sent: the form drawn again after an error
+    shows what is stored, and ticking Premiere then does not turn it off."""
+    from gahkflix.forms import VideoDetailsForm
+
+    video = make_video(uploader, released_on=date(2020, 1, 1), cast_preview=True)
+    posted = details(video, title="")  # an error: a title is required
+    posted.pop("cast_preview", None)
+    response = client_for(uploader).post(reverse("gahkflix:edit", args=[video.pk]), posted)
+    assert response.status_code == 200
+    assert response.context["form"]["cast_preview"].value() is True
+    assert VideoDetailsForm(posted, video=video)["cast_preview"].value() is True

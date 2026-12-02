@@ -26,7 +26,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet, Value
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
@@ -327,6 +328,8 @@ def notify_grouped(
         row.updated_at = now
         row.expires_at = expires_at
         row.seen_at = None
+        # News again, so back out of the "Færdige" tab and into the dropdown.
+        row.done_at = None
         row.save()
     if decision.in_app:
         live.inbox_changed([recipient_id])
@@ -359,10 +362,34 @@ def mark_seen(rows: QuerySet[Notification]) -> int:
     return marked
 
 
+def mark_done(rows: QuerySet[Notification]) -> int:
+    """Done is also seen: a row marked done without having been read gets both stamps, and one read
+    earlier keeps its own "seen at"."""
+    pending = rows.filter(done_at__isnull=True)
+    recipients = list(pending.values_list("recipient_id", flat=True).distinct())
+    now = current_datetime()
+    marked = pending.update(done_at=now, seen_at=Coalesce(F("seen_at"), Value(now)))
+    if marked:
+        live.inbox_changed(recipients)
+    return marked
+
+
+def mark_not_done(rows: QuerySet[Notification]) -> int:
+    """Back from the "Færdige" tab. It stays seen, so only a Kritisk one returns to the dropdown."""
+    done = rows.filter(done_at__isnull=False)
+    recipients = list(done.values_list("recipient_id", flat=True).distinct())
+    restored = done.update(done_at=None)
+    if restored:
+        live.inbox_changed(recipients)
+    return restored
+
+
 def withdraw(*, url: str, category_in: Iterable[str]) -> int:
     """Take back what was said about `url` in the categories `category_in`: delete those rows, and
-    refresh the open bells of whoever could see one, so a badge never counts what is gone. A push
-    already shown on a phone cannot be taken back. Returns how many rows were deleted."""
+    refresh the open bells of whoever could see one, so neither badge nor panel shows what is gone.
+    Read, unread and done rows alike: a withdrawn row leaves the "Færdige" tab too, read and done
+    state with it. A push already shown on a phone cannot be taken back. Returns how many rows were
+    deleted."""
     rows = Notification.objects.filter(url=url, category__in=list(category_in))
     # Read before the DELETE: afterwards there is nothing left to say whose they were.
     recipients = list(rows.filter(in_app=True).values_list("recipient_id", flat=True).distinct())

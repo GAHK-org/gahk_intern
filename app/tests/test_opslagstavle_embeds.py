@@ -16,7 +16,7 @@ from django.utils import timezone
 import config.urls
 from core import embeds as embed_syntax
 from gahkflix import access as gahkflix_access
-from gahkflix.models import Series, Video, Watch
+from gahkflix.models import PremiereBlur, Series, Video, Watch
 from opslagstavle import access as board_access
 from opslagstavle import embeds
 from opslagstavle import services as board_services
@@ -51,7 +51,7 @@ def other(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def member(make_resident: Callable[..., Resident]) -> Resident:
-    """Fotogruppen: inside GAHKFlix's rollout gate, and one of its administrators."""
+    """Fotogruppen: one of GAHKFlix's administrators."""
     return make_resident(email="foto@gahk.dk", roles=(Role.FOTO,), first_name="Dorte")
 
 
@@ -59,6 +59,13 @@ def member(make_resident: Callable[..., Resident]) -> Resident:
 def videos_open(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lift GAHKFlix's rollout gate: these tests are about the widget. The ones about the gate say so."""
     monkeypatch.setattr(gahkflix_access, "ACCESS_ROLES", None)
+
+
+@pytest.fixture
+def videos_gated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn GAHKFlix's rollout gate back on, as it was during the trial: GAHKFlix is open to every
+    resident now, and these tests are about a reader the gate would keep out."""
+    monkeypatch.setattr(gahkflix_access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
 
 
 def client_for(resident: Resident) -> Client:
@@ -163,13 +170,13 @@ def test_the_feed_shows_the_excerpt_and_the_first_widget_under_it(beboer: Reside
     ]
 
 
-def test_an_embed_in_a_sentence_is_drawn_after_its_paragraph(beboer: Resident) -> None:
-    notice = post(beboer, f"Se {embed(album())} fra i går.")
+def test_an_embed_between_two_lines_is_drawn_between_them(beboer: Resident) -> None:
+    notice = post(beboer, f"Se\n{embed(album())}\nfra i går.")
 
     text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
 
     [widget] = album_widgets(text)
-    assert text.index("<p>Se  fra i går.</p>") < text.index(widget)
+    assert text.index("<p>Se</p>") < text.index(widget) < text.index("<p>fra i går.</p>")
 
 
 def test_the_album_widget_counts_pictures_and_videos_all_the_way_down(beboer: Resident) -> None:
@@ -359,7 +366,70 @@ def test_a_draft_or_binned_film_is_drawn_only_for_those_who_may_see_it(
     assert '<span class="flix-state is-binned">I papirkurven</span>' in administrator
 
 
-def test_no_film_widget_for_a_reader_gahkflix_keeps_out(beboer: Resident, member: Resident) -> None:
+def test_an_upcoming_premiere_is_drawn_for_everybody_as_its_premiere_card(
+    beboer: Resident, other: Resident, videos_open: None
+) -> None:
+    """As GAHKFlix's own card: the thumbnail blurred as chosen, never the banner (it is not blurred),
+    no description, length or play button, and a link to the page only for its uploader."""
+    show = Series.objects.create(title="Revyen", created_by=other)
+    film = make_video(
+        other,
+        title="Revy 2027",
+        series=show,
+        episode=2,
+        description="Hemmeligt indhold.",
+        premiere_at=timezone.now() + timedelta(days=2),
+        premiere_blur=PremiereBlur.MEDIUM,
+    )
+    notice = post(other, f"Premiere på fredag!\n\n{embed(film)}")
+    reader = client_for(beboer)
+
+    resident = body_of(reader.get(f"{BOARD}{notice.pk}").content.decode())
+    uploader = body_of(client_for(other).get(f"{BOARD}{notice.pk}").content.decode())
+
+    assert '<div class="flix-embed is-premiere">' in resident
+    assert '<span class="flix-embed-title">Revy 2027</span>' in resident
+    assert f'<span class="flix-state is-premiere">Premiere {film.premiere_label}</span>' in resident
+    assert '<b aria-hidden="true">G</b>Revyen' in resident and "Afsnit 2" in resident
+    picture = re.search(
+        rf'class="flix-embed-img" src="(/gahkflix/v/{film.pk}/billede/thumbnail\?v=[^"]+)"', resident
+    )
+    assert picture is not None
+    assert picture.group(1).endswith("&amp;premiere=medium")
+    for hidden in ("banner", "afspil", "Hemmeligt indhold.", "flix-embed-quality", "10 min"):
+        assert hidden not in resident
+    # The picture it names is one this reader is served.
+    assert reader.get(picture.group(1).replace("&amp;", "&")).status_code == 200
+    assert f'<a class="flix-embed-title" href="/gahkflix/v/{film.pk}">Revy 2027</a>' in uploader
+    assert "afspil" not in uploader
+
+    Video.objects.filter(pk=film.pk).update(premiere_at=timezone.now() - timedelta(minutes=1))
+    out = body_of(reader.get(f"{BOARD}{notice.pk}").content.decode())
+
+    assert '<div class="flix-embed">' in out
+    assert f'href="/gahkflix/v/{film.pk}/afspil"' in out
+    assert "Hemmeligt indhold." in out
+    assert "flix-state" not in out
+
+
+def test_an_upcoming_premiere_between_two_lines_is_drawn_between_them(
+    beboer: Resident, other: Resident, videos_open: None
+) -> None:
+    film = make_video(other, title="Revy 2027", premiere_at=timezone.now() + timedelta(days=2))
+    notice = post(other, f"Premiere på fredag!\n{embed(film)}\nKom og se den.")
+
+    text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
+
+    assert (
+        text.index("<p>Premiere på fredag!</p>")
+        < text.index('<div class="flix-embed is-premiere">')
+        < text.index("<p>Kom og se den.</p>")
+    )
+
+
+def test_no_film_widget_for_a_reader_gahkflix_keeps_out(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     """GAHKFlix's own rollout gate: its widget would be a play button that answers 403."""
     film = make_video(member, title="Revy")
     notice = post(member, f"{embed(film)}\n\n{embed(album())}")
@@ -506,6 +576,17 @@ def test_sharing_nothing_embeddable_opens_an_empty_composer(beboer: Resident, qu
     assert "autofocus" not in tag
 
 
+def test_an_upcoming_premiere_can_be_shared(beboer: Resident, videos_open: None) -> None:
+    film = make_video(beboer, title="Revy 2027", premiere_at=timezone.now() + timedelta(days=2))
+
+    page = client_for(beboer).get(f"/gahkflix/v/{film.pk}").content.decode()
+    html = client_for(beboer).get(BOARD + f"opret?gahkflix={film.pk}").content.decode()
+
+    assert f'href="/opslagstavle/opret?gahkflix={film.pk}"' in page
+    assert f"![Revy 2027](gahkflix:{film.pk})" in textarea(html)[1]
+    assert '<div class="flix-embed is-premiere">' in html
+
+
 def test_a_draft_cannot_be_shared(beboer: Resident, videos_open: None) -> None:
     draft = make_video(beboer, published=False)
 
@@ -514,7 +595,9 @@ def test_a_draft_cannot_be_shared(beboer: Resident, videos_open: None) -> None:
     assert textarea(html)[1].strip() == ""
 
 
-def test_the_composer_offers_what_the_reader_may_embed(beboer: Resident, member: Resident) -> None:
+def test_the_composer_offers_what_the_reader_may_embed(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     plain = client_for(beboer).get(BOARD + "opret").content.decode()
     fotogruppen = client_for(member).get(BOARD + "opret").content.decode()
 
@@ -544,9 +627,12 @@ def test_the_album_picker_lists_the_newest_and_finds_by_name(beboer: Resident) -
     assert "Ingen albummer matcher «xyz»." in none
 
 
-def test_the_film_picker_lists_published_films_only(beboer: Resident, videos_open: None) -> None:
+def test_the_film_picker_lists_published_films_and_upcoming_premieres_only(
+    beboer: Resident, videos_open: None
+) -> None:
     show = Series.objects.create(title="Gangen", created_by=beboer)
     film = make_video(beboer, title="Pilot", series=show)
+    upcoming = make_video(beboer, title="Snart", premiere_at=timezone.now() + timedelta(days=2))
     draft = make_video(beboer, title="Ufærdig", published=False)
     binned = make_video(beboer, title="Væk", deleted_at=timezone.now())
     client = client_for(beboer)
@@ -555,12 +641,18 @@ def test_the_film_picker_lists_published_films_only(beboer: Resident, videos_ope
     by_series = client.get(BOARD + "indlejr/gahkflix", {"q": "gang"}).content.decode()
 
     assert f"(gahkflix:{film.pk})" in listed
+    assert f"(gahkflix:{upcoming.pk})" in listed
+    assert f"Premiere {upcoming.premiere_label}" in listed
+    # Newest first, an upcoming premiere by its moment: it leads.
+    assert listed.index("Snart") < listed.index("Pilot")
     assert f"(gahkflix:{draft.pk})" not in listed
     assert f"(gahkflix:{binned.pk})" not in listed
     assert f"(gahkflix:{film.pk})" in by_series
 
 
-def test_no_film_picker_for_a_reader_gahkflix_keeps_out(beboer: Resident, member: Resident) -> None:
+def test_no_film_picker_for_a_reader_gahkflix_keeps_out(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     make_video(member, title="Revy")
 
     assert "Revy" not in client_for(beboer).get(BOARD + "indlejr/gahkflix").content.decode()
@@ -603,7 +695,7 @@ def test_the_composer_endpoints_are_for_residents(client: Client, method: str, u
     response = getattr(client, method)(BOARD + url)
 
     assert response.status_code == 302
-    assert response["Location"].startswith("/admin/login")
+    assert response["Location"].startswith("/login")
 
 
 def test_an_albums_widget_in_the_composer_offers_to_pick_its_pictures(

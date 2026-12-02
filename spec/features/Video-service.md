@@ -6,10 +6,9 @@ intern site's sidebar and top bar; its own header links back to the intern site.
 
 ## Access
 
-- While it is under test, only administrators and Fotogruppen can open GAHKFlix. The sidebar entry,
-  every page, its notifications and the profile strip follow the same gate, and the header shows
-  `Under test`. Opening it to every resident is one setting. In local development (DEBUG) every
-  resident is let in, so the view of a non-administrator can be tried.
+- Every resident can open GAHKFlix. It was tried out by administrators and Fotogruppen first; the
+  rollout gate stays, so limiting it again is one setting, and the sidebar entry, every page, its
+  notifications and the profile strip follow it together, with `Under test` in the header.
 - In GAHKFlix, "administrators" means the administrator role and Fotogruppen.
 
 ## Browsing
@@ -26,7 +25,8 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   that person's cast page), tags, the series' episodes by season, `Mere som denne` (videos sharing
   tags or cast) and `Hent`: HD, Full HD (when there is one) or the original, each with its size.
 - A published video's page has `Del på opslagstavlen`, which opens a new post with the video
-  embedded. The post shows it as a small GAHKFlix hero (see opslagstavle.md).
+  embedded. The post shows it as a small GAHKFlix hero (see opslagstavle.md); an upcoming premiere,
+  as its premiere card, with the thumbnail blurred as chosen, until it comes out.
 - Series pages list the published episodes by season and episode. The timeline lists every video by
   its release date (else its upload), grouped by year and month, with a jump to each year; a video
   known only by its year comes after that year's months, under `Uden måned`.
@@ -43,13 +43,37 @@ intern site's sidebar and top bar; its own header links back to the intern site.
 - Every video has an HD rendition and, when the original is larger than HD, a Full HD one. Nothing is
   upscaled, cropped or stretched: a video keeps its own shape (portrait, 4:3, 15:9, …) and the player
   shows it whole, with black bars where it does not fill the screen. The player switches quality without losing its place,
-  remembers the choice in the browser, and starts phones in HD.
+  remembers the choice in the browser, and otherwise starts in the best quality there is.
+- The player has its own controls, the same in every browser. At the bottom: a timeline (what has
+  loaded, the moment under the pointer, click or drag to go there), play/pause, 10 seconds back and
+  forward, sound (mute, and a volume slider where there is a mouse), time played of the whole,
+  subtitles, a settings menu with quality and speed (0.5× to 2×), picture-in-picture where the
+  browser has it, and fullscreen. At the top: back (the arrow and the title together), and the
+  autoplay switch. Both fade out after 3 seconds of playing undisturbed.
+- A click on the picture plays or pauses; a double click is fullscreen. With a mouse, a big play
+  button sits in the middle while the film is paused, and starting it again shows for a moment
+  there. With a finger, a tap shows or hides the controls, which have play/pause in the middle too,
+  and a double tap on the left or right third jumps 10 seconds back or forward. Keys: Space or K play/pause, ← → or J L jump 10 seconds,
+  ↑ ↓ volume, F fullscreen, M mute, C subtitles on/off, Escape closes a menu, then the end card,
+  then the player.
+- The installed app plays fullscreen, from the first click or tap the browser allows it on; once
+  left, it stays as left. Fullscreen on a phone or tablet turns the screen to the film's shape
+  (landscape for a wide film), so it fills the screen without turning the phone; the rest of the
+  app stays upright.
+- Sound (volume and mute) is remembered in the browser; speed holds while the player is open (the
+  intro always plays at normal speed).
 - A video keeps one sound track: the one with the most channels, as ffmpeg would choose. A track
   with nothing in it (an old camera's broken one) is never taken, and a video with no usable sound
   is kept silent rather than refused.
 - Text subtitles (SRT, ASS, the MP4 kind) are kept as WebVTT files beside the renditions, each with
-  its language and its default and forced flags, so the player can offer them later; it does not
-  yet. Picture subtitles (DVD, Blu-ray) cannot become text, and only the original keeps them.
+  its language and its default and forced flags. Picture subtitles (DVD, Blu-ray) cannot become text,
+  and only the original keeps them.
+- The subtitles menu names each track by its language in Danish (`Dansk`, `Engelsk (Kommentarer)`),
+  with `Fra` for none. A video without subtitles still has the button, dimmed, its menu saying there
+  are none; the quality menu likewise lists Full HD and HD always, greying out the one a video lacks. The choice is remembered by language: a film with that language starts with
+  it, any other with the track the file marks as its default, if any. Forced tracks (signs, foreign
+  speech) are not in the menu; they show whenever nothing else is chosen. Subtitles are drawn above
+  the controls while those show, and lower when they fade.
 - Playback resumes where the reader stopped, once they are 10 seconds in. Within the last 5% (at
   least 5 seconds) a video counts as watched and starts from the beginning next time.
 - A view counts after 5 seconds of actual playback, or half of a very short video. Views by the same
@@ -69,9 +93,9 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   watched longest ago.
 - Autoplay can be switched off in the player, remembered per browser; the end card then waits. After
   3 autoplays in a row with no key press or click, it asks `Ser du stadig med?` instead.
-- Fullscreen is always the whole player, so the end card shows there too: the video's own fullscreen
-  button is turned into that. On an iPhone, where fullscreen is the system's player, the video
-  leaves fullscreen when it ends if there is something next.
+- Fullscreen is always the whole player, so the end card shows there too. On an iPhone, where
+  fullscreen is the system's own player (with the chosen subtitles), the video leaves fullscreen
+  when it ends if there is something next.
 
 ## Uploading
 
@@ -239,7 +263,12 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   once. Either way the job is listed as failed on the worker-jobs page with the reason, and a job
   Celery sends again after its worker died says so instead of passing as done.
 - Subtitles are kept as files of their own rather than inside the MP4s: WebVTT is what a browser's
-  player reads, and inside an MP4 only Safari shows them.
+  player reads, and inside an MP4 only Safari shows them. They are served from the app, not
+  redirected to the bucket: a browser loads a subtitle track only from the page's own origin, unless
+  the bucket sends CORS headers.
+- The controls are built by hand rather than taken from a player library: the player already runs its
+  own flow (intro, one video element for intro, film and next episode, the end card), which a library
+  would want to own. The browser's own controls looked different everywhere and sat under ours.
 - The file's date is offered, not filled in: a guess filled in by itself was saved and published
   unchecked, and an empty date is a question the uploader must answer.
 - A date somebody wrote beats the camera's clock in the guess: an exported or re-encoded film carries

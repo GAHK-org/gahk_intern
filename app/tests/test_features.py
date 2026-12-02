@@ -80,7 +80,7 @@ def test_password_reset_is_case_insensitive(make_resident: Callable) -> None:
     email__iexact) — a capital first letter must still receive the reset link."""
     make_resident(email="reset@gahk.dk", password="hemmelig")  # usable password → eligible for reset
     mail.outbox = []
-    resp = Client().post("/admin/password-reset", {"email": "Reset@gahk.dk"})
+    resp = Client().post("/password-reset", {"email": "Reset@gahk.dk"})
     assert resp.status_code == 302  # redirects to the "done" page
     assert len(mail.outbox) == 1  # reset link sent despite the capital
     assert "reset@gahk.dk" in mail.outbox[0].to
@@ -96,7 +96,7 @@ def test_reset_reaches_a_resident_who_never_set_a_password() -> None:
     r.set_unusable_password()  # exactly what the alumneliste's add_new does
     r.save()
     mail.outbox = []
-    resp = Client().post("/admin/password-reset", {"email": "ny@gahk.dk"})
+    resp = Client().post("/password-reset", {"email": "ny@gahk.dk"})
     assert resp.status_code == 302
     assert len(mail.outbox) == 1
     assert mail.outbox[0].to == ["ny@gahk.dk"]
@@ -110,7 +110,7 @@ def test_reset_still_ignores_deactivated_residents() -> None:
     r.set_unusable_password()
     r.save()
     mail.outbox = []
-    assert Client().post("/admin/password-reset", {"email": "ude@gahk.dk"}).status_code == 302
+    assert Client().post("/password-reset", {"email": "ude@gahk.dk"}).status_code == 302
     assert mail.outbox == []  # no link for a deactivated account
 
 
@@ -982,6 +982,25 @@ def test_sidebar_wiki_link_leaves_the_app(make_resident: Callable) -> None:
         '<a class="nav-item" href="https://wiki.gahk.dk/" target="_blank" rel="noopener">'
         in r.content.decode()
     )
+
+
+@pytest.mark.django_db
+def test_every_sidebar_icon_is_a_symbol_of_the_sprite(make_resident: Callable) -> None:
+    """Every menu entry's icon is a base.html sprite symbol, GAHKFlix's own included, so anything that
+    draws the menu as `#i-<icon>` gets a picture for each — checked with every role's entries shown."""
+    from django.template.loader import get_template
+
+    admin = make_resident(
+        email="navicons@gahk.dk", roles=("administrator", "indstilling", "ak", "oelkaelder", "regnskab")
+    )
+    c = Client()
+    c.force_login(admin)
+    sprite = get_template("base.html").template.source  # type: ignore[attr-defined]
+
+    icons = {icon for _sec, items in c.get("/").context["nav_intern"] for _url, _label, icon in items}
+    assert "gahkflix" in icons and "gear" in icons
+    for icon in icons:
+        assert f'<symbol id="i-{icon}"' in sprite, icon
 
 
 @pytest.mark.django_db
