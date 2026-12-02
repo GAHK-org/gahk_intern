@@ -51,7 +51,7 @@ def other(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def member(make_resident: Callable[..., Resident]) -> Resident:
-    """Fotogruppen: inside GAHKFlix's rollout gate, and one of its administrators."""
+    """Fotogruppen: one of GAHKFlix's administrators."""
     return make_resident(email="foto@gahk.dk", roles=(Role.FOTO,), first_name="Dorte")
 
 
@@ -59,6 +59,13 @@ def member(make_resident: Callable[..., Resident]) -> Resident:
 def videos_open(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lift GAHKFlix's rollout gate: these tests are about the widget. The ones about the gate say so."""
     monkeypatch.setattr(gahkflix_access, "ACCESS_ROLES", None)
+
+
+@pytest.fixture
+def videos_gated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn GAHKFlix's rollout gate back on, as it was during the trial: GAHKFlix is open to every
+    resident now, and these tests are about a reader the gate would keep out."""
+    monkeypatch.setattr(gahkflix_access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
 
 
 def client_for(resident: Resident) -> Client:
@@ -163,13 +170,13 @@ def test_the_feed_shows_the_excerpt_and_the_first_widget_under_it(beboer: Reside
     ]
 
 
-def test_an_embed_in_a_sentence_is_drawn_after_its_paragraph(beboer: Resident) -> None:
-    notice = post(beboer, f"Se {embed(album())} fra i går.")
+def test_an_embed_between_two_lines_is_drawn_between_them(beboer: Resident) -> None:
+    notice = post(beboer, f"Se\n{embed(album())}\nfra i går.")
 
     text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
 
     [widget] = album_widgets(text)
-    assert text.index("<p>Se  fra i går.</p>") < text.index(widget)
+    assert text.index("<p>Se</p>") < text.index(widget) < text.index("<p>fra i går.</p>")
 
 
 def test_the_album_widget_counts_pictures_and_videos_all_the_way_down(beboer: Resident) -> None:
@@ -405,7 +412,24 @@ def test_an_upcoming_premiere_is_drawn_for_everybody_as_its_premiere_card(
     assert "flix-state" not in out
 
 
-def test_no_film_widget_for_a_reader_gahkflix_keeps_out(beboer: Resident, member: Resident) -> None:
+def test_an_upcoming_premiere_between_two_lines_is_drawn_between_them(
+    beboer: Resident, other: Resident, videos_open: None
+) -> None:
+    film = make_video(other, title="Revy 2027", premiere_at=timezone.now() + timedelta(days=2))
+    notice = post(other, f"Premiere på fredag!\n{embed(film)}\nKom og se den.")
+
+    text = body_of(client_for(beboer).get(f"{BOARD}{notice.pk}").content.decode())
+
+    assert (
+        text.index("<p>Premiere på fredag!</p>")
+        < text.index('<div class="flix-embed is-premiere">')
+        < text.index("<p>Kom og se den.</p>")
+    )
+
+
+def test_no_film_widget_for_a_reader_gahkflix_keeps_out(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     """GAHKFlix's own rollout gate: its widget would be a play button that answers 403."""
     film = make_video(member, title="Revy")
     notice = post(member, f"{embed(film)}\n\n{embed(album())}")
@@ -571,7 +595,9 @@ def test_a_draft_cannot_be_shared(beboer: Resident, videos_open: None) -> None:
     assert textarea(html)[1].strip() == ""
 
 
-def test_the_composer_offers_what_the_reader_may_embed(beboer: Resident, member: Resident) -> None:
+def test_the_composer_offers_what_the_reader_may_embed(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     plain = client_for(beboer).get(BOARD + "opret").content.decode()
     fotogruppen = client_for(member).get(BOARD + "opret").content.decode()
 
@@ -624,7 +650,9 @@ def test_the_film_picker_lists_published_films_and_upcoming_premieres_only(
     assert f"(gahkflix:{film.pk})" in by_series
 
 
-def test_no_film_picker_for_a_reader_gahkflix_keeps_out(beboer: Resident, member: Resident) -> None:
+def test_no_film_picker_for_a_reader_gahkflix_keeps_out(
+    videos_gated: None, beboer: Resident, member: Resident
+) -> None:
     make_video(member, title="Revy")
 
     assert "Revy" not in client_for(beboer).get(BOARD + "indlejr/gahkflix").content.decode()

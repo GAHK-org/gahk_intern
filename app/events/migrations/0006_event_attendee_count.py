@@ -10,7 +10,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("events", "0004_eventcomment_parent_eventcommentreaction"),
+        ("events", "0005_move_calendar_feed_token"),
     ]
 
     operations = [

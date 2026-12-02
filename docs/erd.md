@@ -131,6 +131,14 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident {
         int id PK
         string password
@@ -284,18 +292,6 @@ erDiagram
     cms_SiteSettings {
         int id PK
         string default_background
-    }
-
-    cms_ContentChange {
-        int id PK
-        datetime at
-        int by_id FK
-        string by_name
-        string action
-        string kind
-        string object_id
-        string label
-        json changes
     }
 
     cms_Publication {
@@ -642,13 +638,16 @@ erDiagram
         datetime created_at
     }
 
-    events_CalendarFeedToken {
+    calendars_CalendarSubscription {
         int id PK
         int resident_id FK
         string token
         datetime created_at
         datetime rotated_at
+        string events
+        bool include_birthdays
         datetime last_used_at
+        int fetch_count
     }
 
     reparationer_RepairTask {
@@ -833,6 +832,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {
@@ -877,11 +877,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1044,6 +1046,7 @@ erDiagram
     audit_AuditEntity }o--|| audit_AuditEvent : "event"
     audit_AuditChange }o--|| audit_AuditEntity : "entity"
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
     residents_Resident }o--|o residents_Resident : "sponsor"
     residents_Residency }o--|| residents_Resident : "resident"
     residents_Residency }o--|| core_Room : "room"
@@ -1061,7 +1064,6 @@ erDiagram
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
-    cms_ContentChange }o--|o residents_Resident : "by"
     cms_Publication }o--|o residents_Resident : "triggered_by"
     ak_AkEntry }o--|| residents_Resident : "resident"
     ak_AkEntry }o--|o residents_Resident : "created_by"
@@ -1112,7 +1114,7 @@ erDiagram
     events_EventComment }o--|| residents_Resident : "author"
     events_EventCommentReaction }o--|| events_EventComment : "comment"
     events_EventCommentReaction }o--|| residents_Resident : "author"
-    events_CalendarFeedToken ||--|| residents_Resident : "resident"
+    calendars_CalendarSubscription ||--|| residents_Resident : "resident"
     reparationer_RepairTask }o--|| residents_Resident : "reported_by"
     reparationer_RepairComment }o--|| reparationer_RepairTask : "task"
     reparationer_RepairComment }o--|| residents_Resident : "author"
@@ -1281,6 +1283,27 @@ erDiagram
     audit_AuditChange }o--|| audit_AuditEntity : "entity"
 ```
 
+## calendars
+
+```mermaid
+erDiagram
+    calendars_CalendarSubscription {
+        int id PK
+        int resident_id FK
+        string token
+        datetime created_at
+        datetime rotated_at
+        string events
+        bool include_birthdays
+        datetime last_used_at
+        int fetch_count
+    }
+
+    residents_Resident { }
+
+    calendars_CalendarSubscription ||--|| residents_Resident : "resident"
+```
+
 ## cms
 
 ```mermaid
@@ -1363,18 +1386,6 @@ erDiagram
         string default_background
     }
 
-    cms_ContentChange {
-        int id PK
-        datetime at
-        int by_id FK
-        string by_name
-        string action
-        string kind
-        string object_id
-        string label
-        json changes
-    }
-
     cms_Publication {
         int id PK
         datetime started_at
@@ -1411,7 +1422,6 @@ erDiagram
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
-    cms_ContentChange }o--|o residents_Resident : "by"
     cms_Publication }o--|o residents_Resident : "triggered_by"
 ```
 
@@ -1511,9 +1521,18 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident { }
 
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
 ```
 
 ## den_hurtige
@@ -1618,15 +1637,6 @@ erDiagram
         datetime created_at
     }
 
-    events_CalendarFeedToken {
-        int id PK
-        int resident_id FK
-        string token
-        datetime created_at
-        datetime rotated_at
-        datetime last_used_at
-    }
-
     residents_Resident { }
 
     events_Event }o--|| residents_Resident : "organiser"
@@ -1641,7 +1651,6 @@ erDiagram
     events_EventComment }o--|| residents_Resident : "author"
     events_EventCommentReaction }o--|| events_EventComment : "comment"
     events_EventCommentReaction }o--|| residents_Resident : "author"
-    events_CalendarFeedToken ||--|| residents_Resident : "resident"
 ```
 
 ## gahkflix
@@ -1674,11 +1683,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1856,6 +1867,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {

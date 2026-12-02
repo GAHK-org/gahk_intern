@@ -22,6 +22,7 @@ from core.danish import MONTHS
 from core.mentions import mentionable
 from core.models import Cleaning, Room, Workgroup
 
+from . import search
 from .forms import ProfileEditForm, ResidentEditForm, password_link_mail
 from .models import (
     WORKGROUP_ROLE,
@@ -138,15 +139,7 @@ def _directory_rows(
         .select_related("resident", "resident__sponsor", "room", "workgroup", "cleaning")
         .order_by(*order)
     )
-    q = (query or "").strip()
-    if q:
-        qs = qs.filter(
-            Q(resident__first_name__icontains=q)
-            | Q(resident__last_name__icontains=q)
-            | Q(resident__study__icontains=q)
-            | Q(resident__email__icontains=q)
-        )
-    return qs
+    return search.matching(qs, query)
 
 
 def _parse_period(request: HttpRequest) -> tuple[int, int]:
@@ -423,8 +416,8 @@ def _add_form_draft(request: HttpRequest, action: str) -> dict[str, object]:
 def _send_welcome_email(request: HttpRequest, resident: Resident) -> bool:
     """Welcome a newly created resident with a link to set their password (F-014). Best-effort — a
     mail failure must not undo the creation — but it is logged and reported, never swallowed: the
-    caller reports delivery to the user, and a wrong DEFAULT_FROM_EMAIL (one.com refuses senders the
-    SMTP account is not an alias of) must not look like success. Returns whether the mail was queued:
+    caller reports delivery to the user, and a refused mail (one.com refuses a MAIL_SENDER that is not
+    the SMTP account) must not look like success. Returns whether the mail was queued:
     core.mail sends it at once (password_link_mail), and a refusal then shows on the worker-jobs page."""
     uid = urlsafe_base64_encode(force_bytes(resident.pk))
     token = default_token_generator.make_token(resident)

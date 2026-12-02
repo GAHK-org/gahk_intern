@@ -107,9 +107,10 @@ widget where it stands:
   drawn as GAHKFlix's premiere card: its thumbnail blurred as its uploader chose (never the banner),
   series, title, episode and `Premiere <moment>`, with nothing to play; its title opens the film's
   page only for its uploader and the administrators. From the premiere on it is an ordinary film.
-- In the text an embed is `![Julefrokost 2026](album:12)`: a reference, not an address. An embed
-  in the middle of a sentence is drawn right after its paragraph. The feed shows the text and the
-  first widget under it; the post's own page draws up to ten, each where it stands.
+- In the text an embed is `![Julefrokost 2026](album:12)`: a reference, not an address. A widget
+  is drawn where its embed stands, between the text before it and the text after it, even on the
+  next line or in the middle of a sentence. The feed shows the text and the first widget under it;
+  the post's own page draws up to ten.
 - In the composer, `Indsæt` → `Fotoalbum` / `Video fra GAHKFlix` opens a picker of the newest albums
   or published films (upcoming premieres too, marked so), searched by name (and series) as you type; picking one puts its embed at the
   cursor. The widgets show under the text as they will in the post, each with `Fjern`, and the
