@@ -161,3 +161,54 @@ def test_the_kitchen_reads_the_channel_whose_audience_has_it(people: dict[str, A
     assert kitchen.get("/den-hurtige/koekken/").status_code == 200
     assert kitchen.get("/den-hurtige/generelt/").status_code == 404
     assert kitchen.get("/den-hurtige/").url == "/den-hurtige/koekken/"
+
+
+# ---- the site-wide search and the calendar feed ---------------------------------------------------
+# Neither may show a title or a word its reader's pages would not: the search draws it without a
+# click, and the feed carries it into somebody's phone on a bearer token, with no session at all.
+
+
+def _titled_event(organiser: Account, title: str, audience: frozenset[str]) -> Event:
+    start = timezone.now() + datetime.timedelta(days=3)
+    return Event.objects.create(organiser=organiser, title=title, starts_at=start, audience=sorted(audience))
+
+
+def test_the_search_finds_no_post_meant_for_another_audience(people: dict[str, Account]) -> None:
+    Notice.objects.create(author=people["resident"], body="Husmøde om vaskeriet", audience=sorted(LIVING))
+    Notice.objects.create(
+        author=people["resident"], body="Vaskeriet er åbent for alle", audience=sorted(HOUSE)
+    )
+
+    former = _client(people["former"]).get("/search/", {"q": "vaskeriet"}).content.decode()
+    assert "åbent for alle" in former
+    assert "Husmøde" not in former
+    assert "Husmøde" in _client(people["resident"]).get("/search/", {"q": "vaskeriet"}).content.decode()
+    # The kitchen is in neither audience.
+    kitchen = _client(people["kitchen"]).get("/search/", {"q": "vaskeriet"}).content.decode()
+    assert "Husmøde" not in kitchen
+    assert "åbent for alle" not in kitchen
+
+
+def test_the_search_finds_no_event_meant_for_another_audience(people: dict[str, Account]) -> None:
+    _titled_event(people["resident"], "Husfest for dem der bor her", LIVING)
+    _titled_event(people["resident"], "Husfest for gamle beboere", FORMER)
+
+    former = _client(people["former"]).get("/search/", {"q": "husfest"}).content.decode()
+    assert "for gamle beboere" in former
+    assert "for dem der bor her" not in former
+
+
+def test_the_calendar_feed_leaves_out_events_meant_for_another_audience(people: dict[str, Account]) -> None:
+    from calendars.models import CalendarSubscription
+
+    _titled_event(people["resident"], "Husfest for dem der bor her", LIVING)
+    _titled_event(people["former"], "Genforening", FORMER)  # an organiser always sees their own
+
+    def feed(account: Account) -> str:
+        token = CalendarSubscription.for_resident(account).token
+        return Client().get(f"/calendar/feed/{token}.ics").content.decode().replace("\r\n ", "")
+
+    assert "Genforening" in feed(people["former"])
+    assert "Husfest" not in feed(people["former"])
+    assert "Husfest" in feed(people["resident"])
+    assert "Genforening" not in feed(people["resident"])
