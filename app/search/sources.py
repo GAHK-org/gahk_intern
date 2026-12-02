@@ -359,6 +359,48 @@ def films(request: HttpRequest, query: Query, limit: int) -> Section | None:
     return section
 
 
+# --- Drive -------------------------------------------------------------------------------------------
+
+
+def drive(request: HttpRequest, query: Query, limit: int) -> Section | None:
+    """Folders and files by name (drive.search, Drive's own search box). Only what the reader may open
+    by Drive's access rules, and nothing for whom Drive's rollout gate keeps out or who no longer
+    lives here (the kitchen account too), as Drive itself shows them nothing."""
+    from drive import access, preview
+    from drive import search as drive_search
+
+    if not access.gate.request_allowed(request):
+        return None
+    viewer = access.Viewer.for_request(request)
+    if not viewer.living:
+        return None
+    hits = [
+        Hit(
+            title=hit.folder.name,
+            url=reverse("drive:folder", args=[hit.folder.uuid]),
+            detail=hit.where,
+            icon="folder",
+        )
+        if hit.folder is not None
+        else Hit(
+            title=hit.name,
+            url=reverse("drive:file", args=[hit.file.uuid]),  # type: ignore[union-attr]
+            detail=hit.where,
+            icon=preview.icon(hit.name),
+        )
+        for hit in drive_search.search(viewer, query.text).hits[: limit + 1]
+    ]
+    section = Section(
+        "drive",
+        "Drive",
+        "folder",
+        more_url=_with_query(reverse("drive:search"), query),
+        more_label="Søg i Drive",
+    )
+    section.hits, section.more = _clip(hits, limit)
+    return section
+
+
 # --- Reparationer ------------------------------------------------------------------------------------
 
 
@@ -431,4 +473,4 @@ def website_pages(request: HttpRequest, query: Query, limit: int) -> Section | N
 Source = Callable[[HttpRequest, Query, int], Section | None]
 
 # In the order the results page shows them.
-SOURCES: list[Source] = [pages, residents, notices, events, albums, films, repairs, website_pages]
+SOURCES: list[Source] = [pages, residents, notices, events, albums, films, drive, repairs, website_pages]
