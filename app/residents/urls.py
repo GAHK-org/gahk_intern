@@ -37,6 +37,9 @@ urlpatterns = [
     path("oelkaelder/", in_feature(Feature.OELKAELDER, include("oelkaelder.urls"))),
     path("credit/", in_feature(Feature.CREDIT, include("credit.urls"))),
     path("statistik/", in_feature(Feature.STATS, include("stats.urls"))),
+    # The site-wide search reaches every account, as the top bar does; what it finds is each
+    # feature's own business (search.sources and search.views ask every page's gate).
+    path("search/", in_feature(Feature.ACCOUNT, include("search.urls"))),
     path("vaerelsestjek/", in_feature(Feature.VAERELSESTJEK, include("rooms.urls_vaerelsestjek"))),
     path("soegvaerelse/", in_feature(Feature.SOEGVAERELSE, include("rooms.urls_soegvaerelse"))),
 ]
