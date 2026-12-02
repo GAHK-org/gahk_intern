@@ -238,12 +238,12 @@ def residents(request: HttpRequest, query: Query, limit: int) -> Section | None:
 def notices(request: HttpRequest, query: Query, limit: int) -> Section | None:
     from opslagstavle import access
     from opslagstavle import search as notice_search
-    from opslagstavle.models import Notice
+    from opslagstavle.views import visible_notices
 
     if not (may_open(request.user, reverse("opslagstavle:board")) and access.request_allowed(request)):
         return None
     found = list(
-        notice_search.search(Notice.objects.select_related("author"), query.text).order_by(
+        notice_search.search(visible_notices(request).select_related("author"), query.text).order_by(
             "-created_at", "-pk"
         )[: limit + 1]
     )

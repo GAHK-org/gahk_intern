@@ -99,8 +99,13 @@ def test_the_kitchen_account_finds_only_what_it_may_open(
     Album.objects.create(folder="2026", name="Vaskemaskinefesten")
 
     assert section_keys(beboer, "vaskemaskine") == ["residents", "notices", "events", "albums", "repairs"]
-    assert section_keys(kitchen, "vaskemaskine") == ["notices", "repairs"]
+    assert section_keys(kitchen, "vaskemaskine") == ["repairs"]
     assert "Vaskemaskinekursus" not in suggestions(kitchen, "vaskemaskine")
+    # Opslagstavlen shows the kitchen its own posts only, and so does the search.
+    Notice.objects.create(author=kitchen, body="Vaskemaskinen i køkkenet drypper")
+    assert section_keys(kitchen, "vaskemaskine") == ["notices", "repairs"]
+    assert "køkkenet drypper" in results(kitchen, "vaskemaskine")
+    assert "kælderen er fixet" not in results(kitchen, "vaskemaskine")
 
     # Its own menu's pages and the account pages it may open, but no profile: it has none.
     assert hit_titles(kitchen, "reparation", "pages") == ["Reparationer"]
