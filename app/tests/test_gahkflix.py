@@ -3435,12 +3435,6 @@ def test_ttml_files_that_are_not_are_refused(content: bytes, message: str) -> No
 DANISH = (
     "Hvad laver du? Jeg ved ikke. Det er meget mærkeligt, synes jeg. Måske skal vi bare gå. Tak for i dag."
 )
-NORWEGIAN = (
-    "Hva gjør du? Jeg vet ikke. Det er veldig rart, synes jeg. Kanskje vi bare skal gå. Takk for i dag."
-)
-SWEDISH = (
-    "Vad gör du? Jag vet inte. Det är mycket konstigt, tycker jag. Kanske ska vi bara gå. Tack för idag."
-)
 ENGLISH = (
     "What are you doing? I don't know. It's just very strange, you know. Maybe we can go. Yes, thank you."
 )
@@ -3452,16 +3446,7 @@ def _srt(text: str, times: int = 3) -> bytes:
     ).encode()
 
 
-@pytest.mark.parametrize(
-    ("text", "code"), [(DANISH, "dan"), (NORWEGIAN, "nob"), (SWEDISH, "swe"), (ENGLISH, "eng")]
-)
-def test_the_language_is_guessed_from_the_words(text: str, code: str) -> None:
-    from gahkflix import subtitle_files
-
-    assert subtitle_files.guess_language(subtitle_files.parse(_srt(text), "film.srt")) == code
-
-
-def test_the_language_is_found_in_the_file_then_its_name_then_its_words() -> None:
+def test_the_language_is_found_in_the_file_then_its_name_and_never_guessed() -> None:
     from gahkflix import subtitle_files
 
     def detect(content: bytes, name: str) -> tuple[str, str] | None:
@@ -3474,12 +3459,13 @@ def test_the_language_is_found_in_the_file_then_its_name_then_its_words() -> Non
     assert detect(b"WEBVTT\n00:01.000 --> 00:02.000\nHej\n", "film.vtt") is None
     assert detect(SRT, "Revy 2024.sv.srt") == ("swe", "filename")
     assert detect(SRT, "film.dan.srt") == ("dan", "filename")
-    assert detect(_srt(DANISH), "Revy 2024.srt") == ("dan", "text")
-    # Too few words to tell, an unknown code, and a name that only looks like it has one.
+    # Plainly Danish words are not a language: only the file or its name says one.
+    assert detect(_srt(DANISH), "Revy 2024.srt") is None
+    assert detect(_srt(ENGLISH), "film.srt") is None
+    # An unknown code, and a name that only looks like it has one.
     assert detect(SRT, "film.srt") is None
     assert detect(SRT, "film.xx.srt") is None
     assert detect(SRT, "revy.final.srt") is None
-    assert detect(_srt(DANISH + " " + NORWEGIAN), "film.srt") is None  # no clear winner
 
 
 def test_an_editor_leaves_the_language_to_the_file(admin: Resident) -> None:
@@ -3497,13 +3483,14 @@ def test_an_editor_leaves_the_language_to_the_file(admin: Resident) -> None:
         .decode()
         .startswith("WEBVTT\n\n00:00:11.000 --> 00:00:12.500\nHej <i>med</i> dig\n&amp; 1 &lt; 2")
     )
-    response = _post_subtitles(client, video, _srt(ENGLISH), language="auto")
-    assert "»Engelsk« er tilføjet. Sproget er gættet ud fra teksten." in response.content.decode()
-    # A file with no clue to its language is refused, asking for one.
-    response = _post_subtitles(client, video, SRT, language="auto")
-    assert _errors(response) == [
-        "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
-    ]
+    response = _post_subtitles(client, video, _srt(ENGLISH), name="film.en.srt", language="auto")
+    assert "»Engelsk« er tilføjet. Sproget står i filnavnet." in response.content.decode()
+    # A file that does not say its language is refused, asking for one, however English its words.
+    for content in (SRT, _srt(ENGLISH)):
+        response = _post_subtitles(client, video, content, language="auto")
+        assert _errors(response) == [
+            "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
+        ]
     # A language picked is used as it is, whatever the file says.
     assert _errors(_post_subtitles(client, video, TTML, name="film.ttml", language="swe")) == []
     assert [t.language for t in VideoSubtitle.objects.order_by("position")] == ["dan", "eng", "swe"]

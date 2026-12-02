@@ -8,8 +8,8 @@ since the player draws it with getCueAsHTML, which keeps those few tags and runs
 escaped and its italic and bold become <i> and <b>.
 
 The track's language is what the file says (TTML's xml:lang, a WebVTT "Language:" header), else a
-language code in the file name ("film.da.srt"), else a guess from the words of the text
-(detect_language); the editor may also just pick it.
+language code in the file name ("film.da.srt") (detect_language). Nothing is guessed from the words:
+when neither gives it, the editor picks it.
 """
 
 import re
@@ -17,7 +17,6 @@ import re
 # Only ever given text with no DOCTYPE and so no entity declarations (_parse_ttml refuses those first):
 # the XML attacks defusedxml guards against need one. ElementTree never fetches anything.
 import xml.etree.ElementTree as ET  # nosec B405
-from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -38,7 +37,7 @@ LANGUAGE_NAMES = {
     "jpn": "Japansk", "kor": "Koreansk", "grc": "Oldgræsk", "ell": "Græsk", "gre": "Græsk",
     "lat": "Latin",
 }  # fmt: skip
-# The language menu's first choice: what the file says, or else what its words are (detect_language).
+# The language menu's first choice: what the file or its name says (detect_language).
 AUTO_LANGUAGE = "auto"
 # The languages an editor picks from for a file they upload, one code each; Danish first.
 UPLOAD_LANGUAGES = [
@@ -345,52 +344,14 @@ def language_code(tag: str) -> str | None:
     return code if code in LANGUAGE_NAMES else None
 
 
-# Common words of each language the text guess knows, none of them common in another of these: what
-# tells Danish from Norwegian and Swedish is the few words they write differently.
-_WORDS = {
-    "dan": "hvad noget nogen meget lige synes måske gør sgu jer hende blive bliver tak lidt mand ud vores "
-    "hvornår rigtig rigtigt øjeblik",
-    "nob": "hva noe noen mye veldig kanskje gjør takk dere sånn litt mann meg deg seg hei etter nei",
-    "swe": "och inte är jag att vad hon honom någon något mycket kanske bara tack också varför hur här där "
-    "vill gör",
-    "eng": "the and you it that what this have not are with your he she they know just do be can don't "
-    "i'm it's yes",
-    "deu": "und ist nicht ich das die der sie ein eine mit auf nein wir haben habe sein mir dich mich auch "
-    "noch aber wenn zu schon doch",
-    "fra": "les et est vous nous pas une des ce c'est qui pour dans avec mais oui moi toi suis ça sur j'ai",
-    "spa": "el los las qué por para pero está estoy sí yo muy como lo su eso esto nada aquí tengo puedo",
-    "ita": "che di è sono questo cosa sei io ho hai gli della anche bene molto perché dove voglio grazie "
-    "ciao lei",
-    "nld": "het een niet ik van dat wat zijn maar hij ze jij mij ook nog naar hebben heb wel moet goed nee "
-    "waarom",
-}
-_LANGUAGE_OF_WORD = {word: code for code, words in _WORDS.items() for word in words.split()}
-# A guess needs this many telling words, and this many times as many as the runner-up has.
-_GUESS_MIN, _GUESS_MARGIN = 8, 3
-
-
-def guess_language(cues: list[Cue]) -> str | None:
-    """The language most of the cues' words are in, when it is clearly one of _WORDS'; else None."""
-    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", re.sub(r"<[^>]*>", " ", " ".join(c.text for c in cues)))
-    counts = Counter(_LANGUAGE_OF_WORD[w] for w in (word.lower() for word in words) if w in _LANGUAGE_OF_WORD)
-    ranked = counts.most_common(2)
-    if not ranked or ranked[0][1] < _GUESS_MIN:
-        return None
-    if len(ranked) > 1 and ranked[0][1] < _GUESS_MARGIN * ranked[1][1]:
-        return None
-    return ranked[0][0]
-
-
 def detect_language(parsed: Parsed, filename: str) -> tuple[str, str] | None:
-    """The track's language code and where it was found ("file", "filename" or "text"), or None."""
+    """The track's language code and where it was found ("file" or "filename"), or None."""
     if code := language_code(parsed.language):
         return code, "file"
     # "film.da.srt", "Revy 2024.dan.vtt", "film.en-US.ttml"
     parts = filename.rsplit(".", 2)
     if len(parts) == 3 and (code := language_code(parts[1])) and len(parts[1]) <= 6:
         return code, "filename"
-    if code := guess_language(parsed.cues):
-        return code, "text"
     return None
 
 

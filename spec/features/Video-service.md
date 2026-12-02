@@ -81,9 +81,9 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   in the video's history. They play for exactly whoever may see the video, like its other tracks.
 - The language defaults to "Find sproget i filen": the language the file states (TTML's `xml:lang`, a
   WebVTT `Language:` header line), else a code in the file name (`film.da.srt`, `film.en-US.vtt`),
-  else a guess from the words of the text, made only when they are clearly Danish, Norwegian,
-  Swedish, English, German, French, Spanish, Italian or Dutch. The success message says which of the
-  three it was; when none gives a language the upload is refused, asking the editor to pick it.
+  and nothing else: the language is never guessed from the words. The success message says which of
+  the two it was; when neither gives a language (an SRT file has nowhere to state one) the upload is
+  refused, asking the editor to pick it.
 - The subtitles menu names each track by its language in Danish (`Dansk`, `Engelsk (Kommentarer)`),
   with `Fra` for none. A video without subtitles still has the button, dimmed, its menu saying there
   are none; the quality menu likewise lists Full HD and HD always, greying out the one a video lacks. The choice is remembered by language: a film with that language starts with

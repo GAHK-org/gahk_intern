@@ -999,7 +999,6 @@ SUBTITLES_ANCHOR = "#undertekster"
 SUBTITLE_LANGUAGE_FOUND = {
     "file": " Sproget står i filen.",
     "filename": " Sproget står i filnavnet.",
-    "text": " Sproget er gættet ud fra teksten. Er det forkert, så slet sporet og upload filen igen med sproget valgt.",
 }
 
 
