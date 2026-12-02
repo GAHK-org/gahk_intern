@@ -51,7 +51,8 @@ Imports point down this list, never up.
 - `task architecture` runs the first three. The tests print the guard's findings at the end of each
   run. `ARCHITECTURE_STRICT=1` makes a test fail when it crosses a boundary.
 - CI's Architecture workflow runs all four on the pull request and on its base. Its summary lists
-  what the PR adds and what it fixes.
+  what the PR adds and what it fixes. Findings are compared by file and content, not line number.
+- The workflow fails while any finding remains.
 
 ## Not checked, so left to review
 

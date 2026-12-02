@@ -15,7 +15,9 @@ A missing or unreadable file on the base side means the base predates that check
 counts as new; on the head side it means the check itself broke, which fails the report.
 
 Exits 1 when the head has any finding (`--fail-on any`, the workflow's setting) or only when it
-has new ones (`--fail-on new`).
+has new ones (`--fail-on new`). New runtime findings never count as new: the runtime guard sees only
+code the tests run, so a pull request that adds tests can reveal a crossing that was already there.
+They are listed all the same.
 """
 
 import argparse
@@ -37,6 +39,8 @@ CHECKS = {
     "runtime.json": "Runtime: writes and raw SQL seen by the tests",
 }
 SHOWN = 150
+# Shown, but their new findings do not fail `--fail-on new` (see the module docstring).
+REPORTED_ONLY = {"runtime.json"}
 
 
 def _tach(rows: list[dict[str, Any]]) -> list[Item]:
@@ -134,12 +138,13 @@ def _listing(title: str, lines: list[str]) -> list[str]:
 
 
 def report(head: Path, base: Path) -> tuple[str, int, int, list[str]]:
-    """The Markdown report, the head's total, the number of new findings, and broken checks."""
+    """The Markdown report, the head's total, the number of new findings that fail the report
+    (the runtime check's are only listed), and broken checks."""
     table = ["| Check | This PR | Base | New | Fixed |", "|---|---:|---:|---:|---:|"]
     sections: list[str] = []
     broken: list[str] = []
     no_base: list[str] = []
-    total = new_total = 0
+    total = new_total = reported_only_new = 0
     for name, title in CHECKS.items():
         head_items = load(head, name)
         base_items = load(base, name)
@@ -159,7 +164,10 @@ def report(head: Path, base: Path) -> tuple[str, int, int, list[str]]:
             shown[key] for key, count in removed.items() for _ in range(count)
         ]
         total += len(head_items)
-        new_total += len(new_lines)
+        if name in REPORTED_ONLY:
+            reported_only_new += len(new_lines)
+        else:
+            new_total += len(new_lines)
         base_cell = "n/a" if base_items is None else str(len(base_items))
         table.append(
             f"| {title} | {len(head_items)} | {base_cell} | {len(new_lines)} | {len(fixed_lines)} |"
@@ -192,6 +200,15 @@ def report(head: Path, base: Path) -> tuple[str, int, int, list[str]]:
     if new_total:
         lines += [
             f"**This PR adds {new_total} finding(s).** Each is listed under *new in this PR*.",
+            "",
+        ]
+    if reported_only_new:
+        lines += [
+            (
+                f"The tests saw {reported_only_new} runtime finding(s) the base did not. They do "
+                "not fail this check: tests this PR adds may only have revealed crossings that "
+                "were already there. If this PR wrote them, fix them."
+            ),
             "",
         ]
     if broken:

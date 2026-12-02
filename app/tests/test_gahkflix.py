@@ -38,6 +38,7 @@ from gahkflix.models import (
     VideoEvent,
     VideoFile,
     VideoFrame,
+    VideoSubtitle,
     ViewEvent,
     original_key,
 )
@@ -78,7 +79,7 @@ def admin3(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def member(make_resident: Callable[..., Resident]) -> Resident:
-    """Fotogruppen: inside the rollout gate, and an "administrator" in GAHKFlix's sense."""
+    """Fotogruppen: an "administrator" in GAHKFlix's sense."""
     return make_resident(email="foto@gahk.dk", roles=(Role.FOTO,), first_name="Dorte")
 
 
@@ -89,7 +90,15 @@ def plain(make_resident: Callable[..., Resident]) -> Resident:
 
 @pytest.fixture
 def open_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the rollout gate open. Redundant against the shipped value now the trial is over, and kept
+    so these tests go on asserting the same thing if somebody re-gates GAHKFlix."""
     monkeypatch.setattr(access, "ACCESS_ROLES", None)
+
+
+@pytest.fixture
+def gate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn the rollout gate back on, as it was during the trial (administrators and Fotogruppen)."""
+    monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
 
 
 def client_for(resident: Resident) -> Client:
@@ -234,14 +243,14 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
 
 
 def test_gate_admits_administrators_and_fotogruppen_only(
-    admin: Resident, member: Resident, plain: Resident
+    gate_limited: None, admin: Resident, member: Resident, plain: Resident
 ) -> None:
     assert client_for(admin).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(member).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(plain).get(reverse("gahkflix:home")).status_code == 403
 
 
-def test_sidebar_entry_follows_the_gate(admin: Resident, plain: Resident) -> None:
+def test_sidebar_entry_follows_the_gate(gate_limited: None, admin: Resident, plain: Resident) -> None:
     def urls(resident: Resident) -> list[str]:
         nav = client_for(resident).get("/").context["nav_intern"]
         return [url for _section, items in nav for url, _label, _icon in items]
@@ -250,15 +259,12 @@ def test_sidebar_entry_follows_the_gate(admin: Resident, plain: Resident) -> Non
     assert "/gahkflix/" not in urls(plain)
 
 
-def test_opening_the_gate_lets_every_resident_in(open_gate: None, plain: Resident) -> None:
-    assert client_for(plain).get(reverse("gahkflix:home")).status_code == 200
-
-
-def test_every_resident_is_let_in_with_debug_on(settings: Any, plain: Resident, admin: Resident) -> None:  # noqa: ANN401
-    """So a non-administrator's GAHKFlix can be tried locally while it is still under test."""
-    settings.DEBUG = True
+def test_every_resident_is_let_in_as_shipped(plain: Resident) -> None:
+    """The trial is over: no fixture here, so this asserts the shipped ACCESS_ROLES."""
     client = client_for(plain)
-    assert client.get(reverse("gahkflix:home")).status_code == 200
+    page = client.get(reverse("gahkflix:home"))
+    assert page.status_code == 200
+    assert "Under test" not in page.content.decode()
     assert "/gahkflix/" in [url for _s, items in client.get("/").context["nav_intern"] for url, *_ in items]
     # Inside, a resident is still a resident: none of the administrators' pages.
     assert client.get(reverse("gahkflix:drafts")).status_code == 403
@@ -784,6 +790,21 @@ def test_the_player_config_for_the_overlay(admin: Resident) -> None:
 
 
 # --- Editing ------------------------------------------------------------------------------------
+
+
+def test_subtitle_labels_name_the_language_and_what_else_the_file_says() -> None:
+    from gahkflix.views import _subtitle_label
+
+    def label(**fields: Any) -> str:  # noqa: ANN401
+        return _subtitle_label(VideoSubtitle(position=0, **fields), 3)
+
+    assert label(language="dan") == "Dansk"
+    assert label(language="ENG", title="English") == "Engelsk (English)"
+    assert label(language="eng", title="Engelsk") == "Engelsk"
+    assert label(language="dan", title="Kommentarer") == "Dansk (Kommentarer)"
+    assert label(language="dan", is_forced=True) == "Dansk – kun tvungne"
+    assert label(language="xho") == "xho"  # a language not in the list: its code
+    assert label() == "Spor 3"
 
 
 def test_edits_within_30_days_apply_directly(
@@ -2086,7 +2107,9 @@ def test_search_finds_titles_tags_credits_and_series(admin: Resident, plain: Res
     assert "Sommerfest" in response.content.decode()
 
 
-def test_cast_pages_and_the_profile_strip(admin: Resident, plain: Resident) -> None:
+def test_cast_pages_and_the_profile_strip(
+    admin: Resident, plain: Resident, monkeypatch: pytest.MonkeyPatch
+) -> None:
     video = make_video(admin, title="Revy")
     CastMember.objects.create(video=video, resident=plain, name=plain.full_name, role="Hamlet")
     CastMember.objects.create(video=video, name="Ole Udefra")
@@ -2095,7 +2118,11 @@ def test_cast_pages_and_the_profile_strip(admin: Resident, plain: Resident) -> N
     assert "Revy" in client.get(reverse("gahkflix:cast_name"), {"navn": "ole udefra"}).content.decode()
     assert client.get(reverse("gahkflix:cast_name"), {"navn": "ingen"}).status_code == 404
     assert "Medvirker i" in client.get(reverse("resident_profile", args=[plain.pk])).content.decode()
+    assert (
+        "Medvirker i" in client_for(plain).get(reverse("resident_profile", args=[plain.pk])).content.decode()
+    )
     # Behind the gate the strip is not drawn for a reader who cannot open GAHKFlix.
+    monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
     assert (
         "Medvirker i"
         not in client_for(plain).get(reverse("resident_profile", args=[plain.pk])).content.decode()
@@ -2313,8 +2340,8 @@ def test_the_sound_is_the_track_with_most_channels_not_a_broken_first_one(
     assert encoding.probe(Path(video_file.hd.path)).has_audio
 
 
-def test_text_subtitles_are_kept_as_webvtt(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+def test_text_subtitles_are_kept_as_webvtt_and_offered(
+    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         upload(client_for(admin), subtitled_mkv_bytes(), name="film.mkv")
@@ -2334,9 +2361,74 @@ def test_text_subtitles_are_kept_as_webvtt(
     assert danish.track.name.startswith(f"gahkflix/{video.uuid}/{video_file.uuid}/subtitles/")
     assert {danish.track.name, english.track.name} <= services.referenced_keys()
 
+    # The player offers them, by language, from the page's own origin.
+    client = client_for(admin)
+    config = client.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert [(t["label"], t["language"], t["default"], t["forced"]) for t in config["subtitles"]] == [
+        ("Dansk", "dan", True, False),
+        ("Engelsk", "eng", False, False),
+    ]
+    served = client.get(config["subtitles"][0]["url"])
+    assert served.status_code == 200 and served["Content-Type"].startswith("text/vtt")
+    assert "Hej med dig" in served.content.decode()
+    # Only for the video it belongs to, and only to whoever may see that video.
+    other = make_video(admin, title="Anden")
+    assert client.get(reverse("gahkflix:subtitles", args=[other.pk, danish.pk])).status_code == 404
+    assert client_for(plain).get(config["subtitles"][0]["url"]).status_code in (403, 404)
+
     with django_capture_on_commit_callbacks(execute=True):
         services.delete_permanently(video)
     assert not get_video_storage().exists(danish.track.name)
+
+
+def test_the_player_keeps_to_what_a_premiere_or_a_draft_may_show(
+    open_gate: None, admin: Resident, plain: Resident
+) -> None:
+    """Before its premiere, and as a draft, a video plays only for its uploader and the
+    administrators: its streams and subtitles too, no viewing is counted, and it is never the next
+    episode or a film the player goes on to."""
+    series = Series.objects.create(title="Gangen", created_by=admin)
+    first = make_video(admin, title="Afsnit 1", series=series, episode=1)
+    upcoming = make_video(admin, title="Afsnit 2", series=series, episode=2, premiere_at=evening(3))
+    draft = make_video(admin, title="Kladden", published=False)
+    for video in (upcoming, draft):
+        assert video.file is not None
+        track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
+        track.track.save(
+            "dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHemmeligt\n"), save=False
+        )
+        track.save()
+
+    reader = client_for(plain)
+    for video in (upcoming, draft):
+        track = video.file.subtitles.get()  # type: ignore[union-attr]
+        for url in (
+            reverse("gahkflix:play", args=[video.pk]),
+            reverse("gahkflix:stream", args=[video.pk, "hd"]),
+            reverse("gahkflix:subtitles", args=[video.pk, track.pk]),
+        ):
+            assert reader.get(url).status_code in (403, 404), url
+        for url in (
+            reverse("gahkflix:record_view", args=[video.pk]),
+            reverse("gahkflix:position", args=[video.pk]),
+        ):
+            assert reader.post(url, {"position": 30}, content_type="application/json").status_code in (
+                403,
+                404,
+            )
+
+        # Its uploader may try it out, subtitles and all, but that is no viewing.
+        uploader = client_for(admin)
+        config = uploader.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+        assert config["viewing"] is None
+        assert "Hemmeligt" in uploader.get(config["subtitles"][0]["url"]).content.decode()
+        counted = uploader.post(config["viewUrl"], {"viewing": None}, content_type="application/json")
+        assert counted.json() == {"counted": False}
+    assert not ViewEvent.objects.exists()
+
+    # The player never goes on to it: not as the next episode, nor as a film.
+    config = client_for(plain).get(reverse("gahkflix:play", args=[first.pk]), {"format": "json"}).json()
+    assert config["next"] is None or config["next"]["title"] not in ("Afsnit 2", "Kladden")
 
 
 def test_the_jobs_page_names_what_a_gahkflix_job_works_on(admin: Resident) -> None:

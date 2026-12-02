@@ -223,6 +223,18 @@ def _ruff(path: str, row: int) -> dict[str, Any]:
     }
 
 
+def _runtime(app: str, table: str, where: str) -> dict[str, Any]:
+    return {
+        "check": "db-write",
+        "app": app,
+        "subject": table,
+        "where": where,
+        "message": f"{app} writes to {table}",
+        "count": 1,
+        "first_test": "tests/test_x.py::test_y",
+    }
+
+
 def test_the_report_compares_with_the_base_ignoring_line_numbers(tmp_path: Path) -> None:
     head, base = tmp_path / "head", tmp_path / "base"
     for side in (head, base):
@@ -238,6 +250,24 @@ def test_the_report_compares_with_the_base_ignoring_line_numbers(tmp_path: Path)
     assert (total, new, broken) == (2, 1, [])
     assert "| Raw SQL (ruff) | 2 | 2 | 1 | 1 |" in markdown
     assert "app/events/views.py:5 TID251 banned" in markdown
+
+
+def test_new_runtime_findings_are_listed_but_do_not_count_as_new(tmp_path: Path) -> None:
+    """Tests a PR adds can reach a crossing that was already there; only the static checks fail."""
+    head, base = tmp_path / "head", tmp_path / "base"
+    for side in (head, base):
+        _write(side, "tach.json", [])
+        _write(side, "ruff.json", [])
+        _write(side, "models.json", [])
+    _write(base, "runtime.json", [])
+    _write(head, "runtime.json", [_runtime("rooms", "residents_residency", "rooms.views.end_round")])
+
+    markdown, total, new, broken = _report_module().report(head, base)
+
+    assert (total, new, broken) == (1, 0, [])
+    assert "| Runtime: writes and raw SQL seen by the tests | 1 | 0 | 1 | 0 |" in markdown
+    assert "The tests saw 1 runtime finding(s) the base did not." in markdown
+    assert "rooms.views.end_round" in markdown
 
 
 def test_the_report_treats_a_missing_base_as_all_new_and_a_missing_head_as_broken(tmp_path: Path) -> None:
