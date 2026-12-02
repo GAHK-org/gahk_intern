@@ -40,6 +40,9 @@ CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_DOMAIN = None
 SESSION_COOKIE_NAME = "intern_sessionid" if DEBUG else "__Host-intern_sessionid"
 CSRF_COOKIE_NAME = "intern_csrftoken" if DEBUG else "__Host-intern_csrftoken"
+# When this browser last changed something here, so a page brought back by Back can tell it is out of
+# date (core.back_navigation). Not a secret: it holds a time and nothing else.
+LAST_WRITE_COOKIE_NAME = "intern_last_write" if DEBUG else "__Host-intern_last_write"
 
 # Absolute base of THIS site, for links that leave the request: mail sent off the request thread
 # (residents.tasks, core.admin_summary), push payloads opened by a service worker, calendar exports.
@@ -66,6 +69,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django_celery_beat",
     # GAHK domains
+    "audit",
     "core",
     "residents",
     "admissions",
@@ -78,7 +82,6 @@ INSTALLED_APPS = [
     "opslagstavle",
     "events",
     "reparationer",
-    "arkiv",
     "photo_album",
     "notifications",
     "gahkflix",
@@ -94,11 +97,15 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Each request is one source of audit events: its resident, its address (audit.trail).
+    "audit.middleware.AuditContext",
     # The "gahk_editor" hint cookie for gahk.dk's "Rediger siden" (EDITOR_HINT_COOKIE_DOMAIN).
     # Needs the user; set or deleted only when its state changes, never on static files or media.
     "cms.middleware.EditorHintCookie",
     "core.middleware.KitchenAccountGate",
     "django.contrib.messages.middleware.MessageMiddleware",
+    # Stamps each page with its request time and sets the last-write cookie; see core/back_navigation.py.
+    "core.back_navigation.LastWriteCookie",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # No visit counter: gahk.dk counts its own visits, and cms.tasks.sync_gahk_web pulls the totals.
     # DEBUG only: presigned URLs follow the host the page was opened on, so a phone on the LAN works.
@@ -138,6 +145,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.navigation",
+                "core.back_navigation.rendered",
                 "notifications.context_processors.notifications",
             ],
         },
@@ -189,6 +197,12 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Password-reset links expire after 2 hours (F-014 decision, 2026-06).
 PASSWORD_RESET_TIMEOUT = 7200
+
+# The audit trail (audit.trail). A registered model written outside trail.event() is recorded as an
+# "unclaimed" event; from a request or a job that is a missing event(), logged as a warning — except
+# under these paths, where unclaimed is how writes are recorded: the Django admin has no events of its
+# own, so each of its saves becomes "<kind>.updated" with the admin's resident and every field.
+AUDIT_UNCLAIMED_PATHS = ("/django-admin/",)
 
 LANGUAGE_CODE = "da"
 TIME_ZONE = "Europe/Copenhagen"
@@ -372,6 +386,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "gahkflix.tasks.recover_stalled",
         "schedule": crontab(minute="13-59/15"),
     },
+    # Lines up each GAHKFlix premiere of the next 20 minutes to be announced on its minute, and
+    # announces any that came out unannounced (gahkflix.services.announce_premieres). Not every
+    # minute: that is 1440 jobs a day on the worker-jobs page for a handful of premieres a year.
+    # Free quarter-hour minutes, off the */15 sweeps above and the 2-minute gahk.dk sync.
+    "gahkflix-announce-premieres": {
+        "task": "gahkflix.tasks.announce_premieres",
+        "schedule": crontab(minute="3-59/15"),
+    },
     # GAHKFlix's bin and expired requests after 30 days, unpublished drafts after 90, and stored files
     # nothing refers to (gahkflix.services.sweep_orphans).
     "gahkflix-housekeeping": {
@@ -392,6 +414,12 @@ CELERY_BEAT_SCHEDULE = {
     "gahkflix-warn-expiring-drafts": {
         "task": "gahkflix.tasks.warn_expiring_drafts",
         "schedule": crontab(minute=15, hour=10),
+    },
+    # Daily, after the draft warnings: a draft with a premiere ahead is not published yet, and will
+    # have no premiere unless it is (gahkflix.services.warn_unpublished_premieres).
+    "gahkflix-warn-unpublished-premieres": {
+        "task": "gahkflix.tasks.warn_unpublished_premieres",
+        "schedule": crontab(minute=20, hour=10),
     },
     "purge-worker-job-logs": {
         "task": "core.tasks.purge_worker_job_logs",
@@ -419,6 +447,12 @@ CELERY_BEAT_SCHEDULE = {
     "purge-delivered-broker-messages": {
         "task": "core.tasks.purge_delivered_broker_messages",
         "schedule": crontab(minute=50, hour=4),
+    },
+    # 03:10: the audit trail's retention, a year for logins and reset requests and five years for the
+    # rest (audit migration 0002).
+    "purge-expired-audit-events": {
+        "task": "audit.tasks.purge_expired",
+        "schedule": crontab(minute=10, hour=3),
     },
     "purge-outgoing-mail": {
         "task": "core.tasks.purge_outgoing_mail",
@@ -610,15 +644,19 @@ EMAIL_PORT = int(os.environ.get("SMTP_PORT", "587"))
 # Port 465 = implicit TLS/SMTPS (e.g. one.com's send.one.com); 587 = STARTTLS. Django forbids both.
 EMAIL_USE_SSL = EMAIL_PORT == 465
 EMAIL_USE_TLS = not EMAIL_USE_SSL
-# Sender addresses. one.com rejects any From the SMTP_USER account is not itself or an alias of
-# ("550 5.7.1 [M9] User [x] not authorized to send on behalf of <y>"), so every *_FROM_EMAIL below
-# must be aliased onto SMTP_USER in the one.com control panel — otherwise nothing is delivered.
-# Verify each one after changing SMTP_USER:  manage.py sendtestemail you@example.com
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "autosvar@gahk.dk")
-# Sender for the ølkælder debt-warning mails (legacy used bierkeller@gahk.dk).
-OELKAELDER_FROM_EMAIL = os.environ.get("OELKAELDER_FROM_EMAIL", "bierkeller@gahk.dk")
-# Recipient (not a sender) — where the admissions committee notifications go.
+# Every mail goes out from MAIL_SENDER, a mailbox used for nothing but sending: SMTP_USER itself (one.com
+# refuses any From that is not the account or an alias of it, "550 5.7.1 [M9]"). A mail shows whose it
+# is by the name in front of the address (core.mail.sender) and sends replies to that group's own
+# address (Reply-To); a mail without one gets DEFAULT_REPLY_TO (core.mail.queue).
+# Check after changing the account:  manage.py check_mail_server you@example.com
+MAIL_SENDER = os.environ.get("MAIL_SENDER", "besked@gahk.dk")
+DEFAULT_FROM_EMAIL = f"GAHK Intern <{MAIL_SENDER}>"
+DEFAULT_REPLY_TO = os.environ.get("DEFAULT_REPLY_TO", "noreply@gahk.dk")
+# The groups' own addresses, where replies to their mails go. The alumneregning PDF also gives
+# REGNSKAB_EMAIL as the address for questions.
 INDSTILLING_EMAIL = os.environ.get("INDSTILLING_EMAIL", "indstillingen@gahk.dk")
+OELKAELDER_EMAIL = os.environ.get("OELKAELDER_EMAIL", "bierkeller@gahk.dk")
+REGNSKAB_EMAIL = os.environ.get("REGNSKAB_EMAIL", "regnskab@gahk.dk")
 # Ølkælder bank account shown on the member's saldo page (where to transfer money to top up).
 OELKAELDER_BANK_REG = os.environ.get("OELKAELDER_BANK_REG", "9070")
 OELKAELDER_BANK_ACCOUNT = os.environ.get("OELKAELDER_BANK_ACCOUNT", "1642635456")
@@ -627,8 +665,7 @@ OELKAELDER_BANK_ACCOUNT = os.environ.get("OELKAELDER_BANK_ACCOUNT", "1642635456"
 ECONOMIC_APP_SECRET_TOKEN = os.environ.get("ECONOMIC_APP_SECRET_TOKEN", "demo" if DEBUG else "")
 ECONOMIC_AGREEMENT_GRANT_TOKEN = os.environ.get("ECONOMIC_AGREEMENT_GRANT_TOKEN", "demo" if DEBUG else "")
 
-# Sender + bank details for alumneregning mails (regnskab.alumneregning).
-ALUMNEREGNING_FROM_EMAIL = os.environ.get("ALUMNEREGNING_FROM_EMAIL", "regnskab@gahk.dk")
+# Alumneregning mails (regnskab.alumneregning); replies go to REGNSKAB_EMAIL above.
 # Off, alumneregninger are written to the console instead of mailed, whatever EMAIL_BACKEND says: a
 # local .env with real SMTP must not bill real (or seeded @gahk.dk) addresses from a dev machine.
 ALUMNEREGNING_SEND_MAIL = os.environ.get("ALUMNEREGNING_SEND_MAIL", "0" if DEBUG else "1") == "1"
