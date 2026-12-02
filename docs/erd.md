@@ -131,6 +131,14 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident {
         int id PK
         string password
@@ -284,18 +292,6 @@ erDiagram
     cms_SiteSettings {
         int id PK
         string default_background
-    }
-
-    cms_ContentChange {
-        int id PK
-        datetime at
-        int by_id FK
-        string by_name
-        string action
-        string kind
-        string object_id
-        string label
-        json changes
     }
 
     cms_Publication {
@@ -832,6 +828,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {
@@ -876,11 +873,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1043,6 +1042,7 @@ erDiagram
     audit_AuditEntity }o--|| audit_AuditEvent : "event"
     audit_AuditChange }o--|| audit_AuditEntity : "entity"
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
     residents_Resident }o--|o residents_Resident : "sponsor"
     residents_Residency }o--|| residents_Resident : "resident"
     residents_Residency }o--|| core_Room : "room"
@@ -1060,7 +1060,6 @@ erDiagram
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
-    cms_ContentChange }o--|o residents_Resident : "by"
     cms_Publication }o--|o residents_Resident : "triggered_by"
     ak_AkEntry }o--|| residents_Resident : "resident"
     ak_AkEntry }o--|o residents_Resident : "created_by"
@@ -1362,18 +1361,6 @@ erDiagram
         string default_background
     }
 
-    cms_ContentChange {
-        int id PK
-        datetime at
-        int by_id FK
-        string by_name
-        string action
-        string kind
-        string object_id
-        string label
-        json changes
-    }
-
     cms_Publication {
         int id PK
         datetime started_at
@@ -1410,7 +1397,6 @@ erDiagram
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
-    cms_ContentChange }o--|o residents_Resident : "by"
     cms_Publication }o--|o residents_Resident : "triggered_by"
 ```
 
@@ -1510,9 +1496,18 @@ erDiagram
         text error
     }
 
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident { }
 
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
 ```
 
 ## den_hurtige
@@ -1672,11 +1667,13 @@ erDiagram
         string release_source
         datetime premiere_at
         string premiere_blur
+        bool cast_preview
         datetime announced_at
         datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1854,6 +1851,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {

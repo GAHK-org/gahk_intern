@@ -31,6 +31,12 @@
   --radius:12px; --radius-sm:9px;
   --shadow:0 1px 2px rgba(24,40,30,.05), 0 8px 24px -12px rgba(24,40,30,.14);
   --shadow-sm:0 1px 2px rgba(24,40,30,.06);
+  /* GAHKFlix's brand, here because it shows outside its own pages too (the menu's entry, the board's
+     film widget). gahkflix.css's dark tokens build on these. The wordmark's font is never loaded:
+     Bebas Neue where it is installed, else the nearest condensed face each platform ships (Impact on
+     Windows and macOS, Roboto Condensed on Android, Liberation/DejaVu on Linux). */
+  --flix-red:#e50914;
+  --flix-wordmark:"Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", "sans-serif-condensed", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
 }
 
 /* Element defaults. Tailwind's reset strips the browser's own look from links, buttons, form controls,
@@ -140,6 +146,17 @@
   @keyframes spinner-spin { to { rotate:360deg; } }
   @media (prefers-reduced-motion:reduce) { .spinner { animation-duration:2.4s; } }
   .btn[aria-busy="true"] { cursor:progress; opacity:.85; }
+  /* A send on its way (send-once.ts): the pressed button gets the same ring, after its label, so a
+     slow send shows that the press was heard. A round icon button (Den Hurtige's ↑) swaps its icon
+     for the ring. */
+  button[data-sending] { cursor:progress; }
+  button[data-sending]::after { content:""; display:inline-block; vertical-align:-2px; margin-left:7px;
+    width:14px; height:14px; box-sizing:border-box; border:2px solid currentColor; border-top-color:transparent;
+    border-radius:50%; animation:spinner-spin .8s linear infinite; }
+  .btn[data-sending]::after { margin-left:0; }
+  .composer-send[data-sending] { font-size:0; }
+  .composer-send[data-sending]::after { margin:0; width:16px; height:16px; vertical-align:middle; }
+  @media (prefers-reduced-motion:reduce) { button[data-sending]::after { animation-duration:2.4s; } }
   :focus-visible { outline:2px solid var(--green); outline-offset:2px; border-radius:8px; }
 
   .chip { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:650; line-height:1.4;
@@ -200,6 +217,12 @@
   .nav-item.active { background:var(--green-050); color:var(--green-700); font-weight:650; }
   .nav-item.active .ni { color:var(--green); }
   .nav-item.active::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--green); }
+  /* GAHKFlix's entry in its own brand (base.html): the icon of its pages and the red wordmark of their
+     header (gahkflix.css .flix-logo, same font and red), scaled to sit on the menu's line: its line box
+     is the icon's 18px, so the entry is as tall as the others whichever face the device has. The red
+     stays when it is the current page; the green bar beside it still marks that. */
+  .nav-flix-wordmark { font-family:var(--flix-wordmark); font-size:17px; line-height:18px; font-weight:400; letter-spacing:.04em; text-transform:uppercase; color:var(--flix-red); }
+  .nav-item-flix.active { font-weight:400; }
   .side-foot { margin-top:auto; padding:10px 6px 4px; }
   .side-foot .clock { display:flex; align-items:center; gap:7px; background:var(--warn-bg); color:var(--brass-ink); border:1px solid var(--warn-line); border-radius:8px; padding:7px 9px; font-weight:600; font-size:12px; }
   .backdrop { display:none; }
@@ -1757,8 +1780,8 @@
   .board-embed-button .ni { width: 20px; height: 20px; stroke: var(--brass); fill: none; }
   /* GAHKFlix's red G on its black, as on the film's own kicker. */
   .board-embed-button.is-gahkflix b { display: inline-grid; place-items: center; width: 20px; height: 20px;
-    border-radius: 4px; background: #141414; color: #e50914; font-family: "Bebas Neue", Impact,
-    "Arial Narrow Bold", sans-serif; font-size: 17px; font-weight: 400; line-height: 1; }
+    border-radius: 4px; background: #141414; color: var(--flix-red); font-family: var(--flix-wordmark);
+    font-size: 17px; font-weight: 400; line-height: 1; }
 
   /* The pickers (form.html): a search over the albums or the films, newest first. The film's picker
      is GAHKFlix-dark, as everything of GAHKFlix's is. */
@@ -1798,8 +1821,8 @@
   .board-picker.is-gahkflix { background: #141414; color: #e5e5e5; }
   .board-picker.is-gahkflix .board-picker-head h2 { display: flex; align-items: baseline; gap: 10px;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 800; }
-  .board-picker.is-gahkflix .board-picker-head b { font-family: "Bebas Neue", Impact, "Arial Narrow Bold",
-    sans-serif; font-size: 26px; font-weight: 400; color: #e50914; letter-spacing: .02em; }
+  .board-picker.is-gahkflix .board-picker-head b { font-family: var(--flix-wordmark);
+    font-size: 26px; font-weight: 400; color: var(--flix-red); letter-spacing: .02em; }
   .board-picker.is-gahkflix .board-picker-close:hover,
   .board-picker.is-gahkflix .board-choice:hover,
   .board-picker.is-gahkflix .board-choice:focus-visible { background: #2a2a2a; }
@@ -2222,8 +2245,12 @@
    .album-viewer { display:none; width:min(1120px, calc(100vw - 32px)); height:min(760px, calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:0; border-radius:8px; color:var(--ink); background:var(--surface); }
    .album-viewer::backdrop { background:rgb(5 12 9 / .88); }
    .album-viewer[open] { display:grid; grid-template-columns:minmax(0, 1fr) 260px; grid-template-rows:minmax(0, 1fr); overflow:visible; }
-   .album-viewer-stage { min-width:0; min-height:0; display:grid; place-items:center; overflow:hidden; padding:24px; box-sizing:border-box; background:#111; }
+   .album-viewer-stage { min-width:0; min-height:0; display:grid; place-items:center; overflow:hidden; padding:0; border-radius:8px 0 0 8px; background:#111; }
    .album-viewer-stage img, .album-viewer-stage video { display:block; width:100%; height:100%; min-width:0; min-height:0; max-width:100%; max-height:100%; object-fit:contain; transform-origin:center; }
+   /* Zoom (zoom.ts). The cursor is all that tells a desktop reader the picture can be magnified, so it
+      changes before the click. Zoomed in, every touch on the stage is the viewer's: pan, not scroll. */
+   .album-viewer-stage img { cursor:zoom-in; }.album-viewer-zoomed .album-viewer-stage img { cursor:grab; }.album-viewer-zoomed .album-viewer-stage img:active { cursor:grabbing; }
+   .album-viewer-zoomed .album-viewer-stage { touch-action:none; }
    .album-viewer aside { padding:28px 20px; overflow:auto; color:#f6f3ea; background:#26332d; }.album-viewer h2 { margin:0 0 18px; color:#fffdf7; font-family:Georgia, serif; font-size:22px; }.album-viewer dl { margin:0 0 24px; }.album-viewer dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer dd { margin:2px 0 0; color:#fffdf7; }
    .album-viewer-mobile-date, .album-viewer-menu, .album-viewer-menu-button { display:none; }.album-viewer-close, .album-viewer-arrow { position:absolute; display:grid; place-items:center; width:38px; height:38px; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:24px; cursor:pointer; }.album-viewer-close { top:-12px; right:-12px; }.album-viewer-arrow { top:calc(50% - 19px); }.album-viewer-previous { left:-48px; }.album-viewer-next { right:-48px; }
    /* Album tree: breadcrumbs, sub-album cards, the "this album / everything below" switch. */
@@ -2356,7 +2383,7 @@
    .album-viewer dd a, .album-viewer-menu dd a { color:#f3d58f; }
    .album-upload-notes { margin:8px 0 0; padding-left:20px; color:var(--neg); font-size:13px; }.album-upload-notes:empty { display:none; }
    .album-form-error { color:var(--neg); font-size:13px; }
-   @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; padding:58px 16px 16px; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
+   @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; border-radius:0; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
 
   /* THE SHARED PICTURE VIEWER: opslagstavlen and Den Hurtige both open into this one.
      Above everything, including the sticky header -- a viewer that something overlaps is a bug
@@ -2454,8 +2481,13 @@
   .notif-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px;
     padding:10px 14px; border-bottom:1px solid var(--border); font-weight:700; font-size:14px; }
   .notif-panel-head a { font-size:13px; font-weight:600; color:var(--muted); }
-  .notif-panel-foot { display:block; text-align:center; padding:10px; font-size:13px; font-weight:600;
-    border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title { font-size:14px; font-weight:700; color:var(--ink); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title:hover { text-decoration:underline; }
+  /* Sticky at the bottom of the scrolling panel, so the way to the page is always in view. Opaque, or
+     the rows scrolling under it would show through. */
+  .notif-panel-foot { position:sticky; bottom:0; z-index:1; display:block; text-align:center; padding:10px;
+    font-size:13px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-foot:hover { background:var(--surface-2); }
   .notif-empty { padding:14px; font-size:14px; }
 
   /* The avatar's account menu, beside the bell and styled like its panel. */
@@ -2472,11 +2504,22 @@
   .user-menu-panel a:hover, .user-menu-panel button:hover { background:var(--surface-2); }
   .user-menu-panel form { margin:0; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
 
-  .notif-item { display:flex; align-items:flex-start; gap:10px; padding:11px 14px; text-decoration:none;
-    color:var(--ink); border-bottom:1px solid var(--border); border-left:3px solid transparent; }
+  /* A row is the link (icon, text, unseen dot) and, beside it, its own small buttons
+     (notifications/_item.html) — two siblings, since a button cannot sit inside a link. */
+  .notif-item { display:flex; align-items:flex-start; gap:4px; padding:0 8px 0 0; color:var(--ink);
+    border-bottom:1px solid var(--border); border-left:3px solid transparent; }
   .notif-item:last-child { border-bottom:none; }
   .notif-item:hover { background:var(--surface-2); color:var(--ink); }
-  .notif-item > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-link { display:flex; flex:1; min-width:0; align-items:flex-start; gap:10px; padding:11px 6px 11px 14px;
+    text-decoration:none; color:inherit; }
+  .notif-link:hover { color:inherit; }
+  .notif-link > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-actions { display:flex; flex:none; gap:2px; padding-top:7px; }
+  .notif-actions form { margin:0; }
+  .notif-action { display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:8px;
+    background:transparent; color:var(--muted); cursor:pointer; }
+  .notif-action:hover, .notif-action:focus-visible { background:var(--surface); color:var(--ink); }
+  .notif-action svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .notif-text { flex:1; min-width:0; font-size:14px; }
   .notif-title { display:block; font-weight:500; }
   .notif-body { display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2492,6 +2535,11 @@
     color:var(--brass-ink); margin-right:6px; }
   .notif-imp-4 .notif-level { color:var(--neg); }
 
+  .notif-tabs { display:flex; gap:4px; margin:0 0 14px; border-bottom:1px solid var(--border); }
+  .notif-tab { padding:8px 14px; margin-bottom:-1px; border-bottom:2px solid transparent; font-weight:600;
+    font-size:14px; color:var(--muted); text-decoration:none; }
+  .notif-tab:hover { color:var(--ink); }
+  .notif-tab[aria-current="page"] { color:var(--green-700); border-bottom-color:var(--green); }
   .notif-views { display:flex; gap:8px; margin:0 0 14px; }
   .notif-views .chip { text-decoration:none; }
   .notif-section { margin-bottom:16px; }
@@ -2662,7 +2710,7 @@
   .audit-op-involved { background:var(--surface-2); color:var(--muted); border-color:var(--border); }
   .audit-changes { margin-top:6px; border-collapse:collapse; font-size:13px; }
   .audit-changes th, .audit-changes td { padding:4px 12px 4px 0; text-align:left; vertical-align:top; overflow-wrap:break-word; }
-  .audit-changes td { min-width:11ch; }
+  .audit-changes td { min-width:11ch; white-space:pre-line; }
   .audit-changes thead th { font-size:11px; font-weight:650; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
   .audit-changes tbody th { font-weight:600; white-space:nowrap; }
   .audit-before { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--border-strong); }
