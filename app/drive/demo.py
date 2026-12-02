@@ -76,6 +76,7 @@ from django.core.files.base import ContentFile
 from django.urls import reverse
 from django.utils import timezone
 
+from audit import trail
 from core.models import Workgroup
 from notifications.models import Notification
 from residents.models import Residency, Resident, Role
@@ -398,6 +399,7 @@ def seed(residents: list[Resident], now: datetime, _rng: random.Random) -> int:
     if not all(email in {r.email for r in residents} for email in LOGINS):
         return 0
     today = timezone.localdate(now)
+    _in_previous_period(today)
     ensure_structure(today)
     s = _Seeder(residents, now)
     _seed_common(s)
@@ -429,6 +431,40 @@ def seed(residents: list[Resident], now: datetime, _rng: random.Random) -> int:
         url__startswith=reverse("drive:home"), expires_at__lt=now - timedelta(days=30)
     ).delete()
     return File.objects.count()
+
+
+# The logins the residency seed always puts in the same group (seed_demo.fixed_groups).
+_FIXED_GROUPS = {
+    "regnskab@gahk.dk": "Regnskabsgruppen",
+    "ak@gahk.dk": "AK-gruppen",
+    "oel@gahk.dk": "Ølkælderen",
+}
+
+
+def _in_previous_period(today: date) -> None:
+    """The residency seed fills the last three months, which from a period's fourth month on are all
+    in the current period. The logins with a fixed group were in it the period before too, so they
+    keep the late corrections Drive allows there (and the locks below need): their group in that
+    period's last month, when the seed left it empty. Setting the scene, not an action of anyone's."""
+    year, month = list(period_containing(today).previous().months())[-1]
+    with trail.unaudited():
+        for email, group in _FIXED_GROUPS.items():
+            latest = (
+                Residency.objects.filter(resident__email=email, workgroup__name=group)
+                .order_by("-year", "-month")
+                .first()
+            )
+            if latest is not None:
+                Residency.objects.get_or_create(
+                    resident=latest.resident,
+                    year=year,
+                    month=month,
+                    defaults={
+                        "room": latest.room,
+                        "workgroup": latest.workgroup,
+                        "cleaning": latest.cleaning,
+                    },
+                )
 
 
 def _seed_common(s: _Seeder) -> None:
