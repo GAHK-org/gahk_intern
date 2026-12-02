@@ -2443,3 +2443,80 @@ def test_nightly_hash_backfill_stops_at_its_budget(
     hashes = dict(Media.objects.values_list("pk", "sha256"))
     assert [hashes[pk] for pk in ids] == [hashlib.sha256(content).hexdigest() for content in contents]
     assert tasks.backfill_media_hashes.run() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_review_actions_only_act_on_pending_media(
+    client: Client, make_resident: Callable[..., Resident], action: str
+) -> None:
+    """Afvis on APPROVED media used to be a second delete button (NET-33).
+
+    It bins the item (REJECTED + deleted_at) and the 30-day sweep hard-deletes it — so a curator
+    could erase old media from a locked album that "slet" correctly refuses to touch.
+    """
+    curator = make_resident(roles=(Role.FOTO,))
+    album = Album.objects.create(folder="2025", name="Fest", manually_locked_at=timezone.now())
+    media = Media.objects.create(
+        album=album,
+        title="old",
+        original="a",
+        high_definition="b",
+        thumbnail="c",
+        requested_by=curator,
+        status=MediaStatus.APPROVED,
+    )
+    Media.objects.filter(pk=media.pk).update(added_at=timezone.now() - timedelta(days=400))
+    client.force_login(curator)
+    assert client.post(reverse("photo_album:delete", args=[media.pk])).status_code == 403
+
+    assert client.post(reverse(f"photo_album:{action}", args=[media.pk])).status_code == 403
+
+    media.refresh_from_db()
+    assert media.status == MediaStatus.APPROVED
+    assert media.deleted_at is None
+    assert purge_expired(timezone.now() + timedelta(days=31)) == 0
+    assert Media.objects.filter(pk=media.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_review_actions_refuse_binned_media(
+    client: Client, make_resident: Callable[..., Resident], action: str
+) -> None:
+    curator = make_resident(roles=(Role.FOTO,))
+    album = Album.objects.create(folder="2026", name="Fest")
+    media = Media.objects.create(
+        album=album, title="photo", original="a", high_definition="b", thumbnail="c", requested_by=curator
+    )
+    reject(media, curator)
+    client.force_login(curator)
+
+    assert client.post(reverse(f"photo_album:{action}", args=[media.pk])).status_code == 403
+
+    media.refresh_from_db()
+    assert media.status == MediaStatus.REJECTED
+
+
+@pytest.mark.django_db
+def test_pending_media_can_still_be_approved_and_rejected(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    curator = make_resident(roles=(Role.FOTO,))
+    uploader = make_resident(email="beboer@gahk.dk")
+    album = Album.objects.create(folder="2026", name="Fest")
+    first, second = (
+        Media.objects.create(
+            album=album, title=t, original="a", high_definition="b", thumbnail="c", requested_by=uploader
+        )
+        for t in ("one", "two")
+    )
+    client.force_login(curator)
+
+    assert client.post(reverse("photo_album:approve", args=[first.pk])).status_code == 302
+    assert client.post(reverse("photo_album:reject", args=[second.pk])).status_code == 302
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.status == MediaStatus.APPROVED
+    assert second.status == MediaStatus.REJECTED and second.deleted_at is not None

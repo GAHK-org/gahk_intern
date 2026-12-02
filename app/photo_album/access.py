@@ -143,6 +143,17 @@ def can_withdraw(media: Media, request: HttpRequest) -> bool:
     )
 
 
+def can_review(media: Media, request: HttpRequest) -> bool:
+    """Godkend/Afvis: Fotogruppen deciding on an upload that is still waiting for review.
+
+    Only a live PENDING item qualifies. "Afvis" bins the item (REJECTED + deleted_at) and the 30-day
+    sweep then hard-deletes it, so allowing it on APPROVED media was a second delete button, one
+    that ignored both the album lock and the 30-day curator window enforced by can_curate_delete.
+    A pending item is not yet part of the album, so the lock does not apply to reviewing it.
+    """
+    return can_manage_media(request) and media.deleted_at is None and media.status == MediaStatus.PENDING
+
+
 def can_curate_delete(media: Media, request: HttpRequest) -> bool:
     """Fotogruppen removing somebody else's media, within 30 days of it being uploaded."""
     return (

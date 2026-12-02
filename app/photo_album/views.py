@@ -1580,6 +1580,13 @@ def _managed_media(request: HttpRequest, pk: int) -> Media:
     return get_object_or_404(Media, pk=pk)
 
 
+def _reviewable_media(request: HttpRequest, pk: int) -> Media:
+    media = _managed_media(request, pk)
+    if not access.can_review(media, request):
+        raise PermissionDenied
+    return media
+
+
 def _clean_key(path: str) -> str | None:
     """The storage key a request is really asking for, or None if it is not asking honestly.
 
@@ -1717,7 +1724,7 @@ def _album_url(media: Media) -> str:
 @login_required
 @require_POST
 def approve(request: HttpRequest, pk: int) -> HttpResponse:
-    media = _managed_media(request, pk)
+    media = _reviewable_media(request, pk)
     services.approve(media, current_resident(request))
     return redirect(_safe_next(request, _album_url(media)))
 
@@ -1725,7 +1732,7 @@ def approve(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def reject(request: HttpRequest, pk: int) -> HttpResponse:
-    media = _managed_media(request, pk)
+    media = _reviewable_media(request, pk)
     services.reject(media, current_resident(request))
     return redirect(_safe_next(request, _album_url(media)))
 
