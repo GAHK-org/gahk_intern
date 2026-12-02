@@ -83,6 +83,9 @@ def nav_sections(roles: Collection[str], user_pk: int) -> list[NavSection]:
     # manages the board once inside — see reparationer.views.MANAGE_ROLES.
     vaerktoejer: list[NavItem] = [
         (reverse("reparationer:board"), "Reparationer", "wrench"),
+        # For every resident, also those who may open no mailbox: /mail/ says so, and where access
+        # comes from (mailboxes.access).
+        (reverse("mailboxes:index"), "Mail", "mail"),
     ]
     administration: list[NavItem] = []
     if "indstilling" in roles:

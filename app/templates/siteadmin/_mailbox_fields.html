@@ -1,0 +1,8 @@
+{% for field in form %}
+  <div class="mb-3">
+    <label for="{{ field.id_for_label }}" class="font-semibold">{{ field.label }}</label>
+    <div>{{ field }}</div>
+    {% if field.help_text %}<p class="muted text-sm">{{ field.help_text }}</p>{% endif %}
+    {% if field.errors %}<p class="text-neg text-sm mt-1">{{ field.errors|striptags }}</p>{% endif %}
+  </div>
+{% endfor %}

@@ -48,6 +48,7 @@ task dev:down      # stop the app container (Postgres/S3 keep running — `task 
 All are read from the environment (F-013); rotate everything at cutover (scope §5 — legacy secrets are compromised).
 ```
 DJANGO_SECRET_KEY=<64+ random chars>
+# DJANGO_SECRET_KEY_FALLBACKS=<old key>             # after rotating the key: keeps sessions and the stored mailbox passwords readable — see §6a
 DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=intern.gahk.dk
 CSRF_TRUSTED_ORIGINS=https://intern.gahk.dk
@@ -73,6 +74,10 @@ S3_BUCKET=…  S3_LOCATION=fsn1  S3_ACCESS_KEY=…  S3_SECRET_KEY=…   # media 
 AWS_REQUEST_CHECKSUM_CALCULATION=when_required    # ⚠ required with the above — see §4c
 AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
 ECONOMIC_APP_SECRET_TOKEN=…  ECONOMIC_AGREEMENT_GRANT_TOKEN=…   # e-conomic API, alumneregning — unset = every call 401s (no "demo" fallback outside DEBUG)
+WEBMAIL_URL=https://webmail.gahk.dk               # optional (default): group-mailbox webmail, §6a
+MAIL_IMAP_HOST=imap.one.com  MAIL_IMAP_PORT=993   # optional (defaults): the provider; webmail must have the same — §6a
+MAIL_SMTP_HOST=send.one.com  MAIL_SMTP_PORT=465   # optional (defaults): passed on and documented only
+MAIL_EXCLUDED_ADDRESSES=it@gahk.dk                # optional (default, comma-separated): never managed by webmail
 ```
 Store real values in Coolify's secret manager / a vault — not in git.
 
@@ -98,7 +103,9 @@ logged-in residents on a phone get a banner pointing to it until they install or
 
 **Email — one sending mailbox, then verify.** Give the app a one.com mailbox of its own,
 `MAIL_SENDER` (besked@gahk.dk), used for nothing but sending: `SMTP_USER`/`SMTP_PASSWORD` are its
-login, so the app never holds the password of a mailbox that matters. one.com rejects any From
+login, so sending needs no group's password. (intern does hold the passwords of the group mailboxes
+residents open in webmail, encrypted, for that and nothing else — §6a; the addresses in
+`MAIL_EXCLUDED_ADDRESSES`, it@gahk.dk by default, stay out of it.) one.com rejects any From
 address the account is not itself or an alias of (`550 5.7.1 [M9] User [<account>] not authorized to
 send on behalf of <sender>`), and every mail goes out from `MAIL_SENDER`, so it must be the account.
 Each group's mails carry the group's name in front of that address and a Reply-To with the group's
@@ -118,7 +125,8 @@ every mail goes through `core.mail`'s outbox.) In running use, a refused mail fa
 ## 3. CI (GitHub Actions — `.github/workflows/ci.yml`) **[you: create the repo]**
 Fresh repo (do **not** import the legacy history — it contains plaintext secrets, scope §5). Jobs:
 `lint` (ruff + bandit), `test` (pytest against a Postgres service), `security` (pip-audit), `build`
-(the production image; on `main` also pushed to GHCR) and `publish` (moves `:main`, §4a). Add **Dependabot**. mypy is optional (code is currently untyped) — add later with django-stubs.
+(the production image; on `main` also pushed to GHCR), `publish` (moves `:main`, §4a) and `webmail`
+(`ci-webmail.yml`, only when `webmail/`, `app/mailboxes/`, `uv.lock` or that file changed; §6a). Add **Dependabot**. mypy is optional (code is currently untyped) — add later with django-stubs.
 
 ## 4. Hosting (Hetzner) **[you]**
 1. Provision a Hetzner CX/CPX VM (EU/GDPR-aligned, DK-close).
@@ -780,7 +788,13 @@ docker inspect $(docker ps -q --filter name=worker-media-) \
 main process died. Usually it is ffmpeg or the Celery child, and the container lives on; the job
 log names the job, and `journalctl -k | grep -i oom` the process and its memory.
 
-**More services need more memory.** Roundcube and a Dovecot proxy fit as things are. OnlyOffice's
+**Webmail** (§6a) is a Coolify app of its own, so its limit is set in Coolify, not in
+`docker-compose.prod.yml`: **256 MB** (the app's *Resource Limits*: memory `256m`, swap the same, so
+none). Inside it, Apache runs at most six workers (`webmail/apache-gahk.conf`; the stock 150 would
+never fit) and PHP's `memory_limit` is 128 MB (`webmail/Dockerfile`). A few residents in a few group
+mailboxes stay far below it.
+
+**More services need more memory.** Roundcube (above) and a Dovecot proxy fit as things are. OnlyOffice's
 Document Server needs about 2 GB on its own and does not: move to an 8 GB server first, with
 Hetzner's "CPU and RAM only" rescale, which keeps the disk so it can be scaled back.
 
@@ -824,11 +838,64 @@ albums in real use are never at risk. Run it with `docker exec -it` — it needs
   (which every login reads) is unreachable, with the failing check named in the JSON body and the
   reason in the container's log.
 
+## 6a. Webmail: the groups' mailboxes (webmail.gahk.dk) **[you]**
+
+Roundcube for the group mailboxes (indstillingen@, regnskab@, …), which stay at one.com. Residents
+open them from **Mail** on intern (`/mail/`) and never see a password; spec/features/webmail.md.
+
+**The Coolify app** — like the wiki, its own application built from this repository:
+- Build pack **Dockerfile**, **base directory `webmail/`**, Dockerfile `webmail/Dockerfile`.
+- **Watch paths `webmail/**`**, so a push that only changes intern never rebuilds or restarts webmail
+  (and a webmail change never redeploys intern).
+- Domain **`https://webmail.gahk.dk`** and nothing else; DNS in §7.
+- Memory limit **256 MB** (§4g).
+- **One volume** at **`/var/roundcube/db`** (a named volume; *Persistent Storage* in Coolify).
+- Environment: none is required. Optional, with their defaults:
+  ```
+  MAIL_IMAP_HOST=imap.one.com  MAIL_IMAP_PORT=993   # the SAME values as intern's (§2)
+  MAIL_SMTP_HOST=send.one.com  MAIL_SMTP_PORT=465
+  INTERN_URL=https://intern.gahk.dk                 # where it sends people back to
+  WEBMAIL_SESSION_CAP=14400                         # the soft cap on a session, in seconds (4 h)
+  ```
+- Health: the image's `HEALTHCHECK` probes **`/healthz`** (Apache and PHP answer), so Coolify shows
+  it healthy or unhealthy. There is no `/health`: webmail depends on nothing of ours.
+
+**Zero-config secrets.** On its first start webmail makes, in the volume, its token key pair
+(`gahk-token.key`, `gahk-token.pub`) and Roundcube's `des_key` (`webmail/setup/10-gahk-secrets.sh`).
+The private key never leaves the volume. The public key is at
+`https://webmail.gahk.dk/.well-known/gahk-webmail-key`; intern fetches it the first time someone
+opens a mailbox and shows its fingerprint on `/admin/postkasser`. Nothing to copy between the apps.
+
+**The volume** holds Roundcube's SQLite database, the key pair, `des_key` and the used-token table.
+**It is not backed up.** Losing it costs:
+- every open session (everyone opens the mailbox again from intern);
+- each person's webmail settings, signatures and webmail address book (the mail itself, folders
+  and drafts are at one.com and are not affected);
+- the key pair: a new one is made, and intern sends every administrator **one Kritisk notification**
+  that webmail's key changed (expected in this case; otherwise investigate).
+
+**Provider settings must agree.** intern puts its `MAIL_IMAP_HOST` in every login token, and webmail
+refuses a token naming another server ("intern og webmail er sat op med forskellige mailservere").
+Changing provider is the four `MAIL_*` variables in both apps' environments.
+
+**Rotating `DJANGO_SECRET_KEY`** keeps the stored mailbox passwords readable only if the old key is
+in `DJANGO_SECRET_KEY_FALLBACKS`: each password is re-encrypted with the new key the next time it is
+used. Leave the old key there a month, then remove it. Without it, generate new passwords.
+
+**Setting up a mailbox** (Administration → Postkasser): add the address, its sender name and
+embedsgrupper; *Generér ny adgangskode*, copy it (it is shown once), set it at one.com, then
+*Bekræft*. Until then the old password stays in use.
+
+**Trying it locally**: `docker build -t gahk-webmail webmail/` and `webmail/tests/http_test.sh
+gahk-webmail` run it beside a throwaway GreenMail server, as CI's `webmail` job does
+(`.github/workflows/ci-webmail.yml`). Point intern's `WEBMAIL_URL` at a local webmail only with a
+certificate it trusts: intern checks it.
+
 ## 7. DNS (.dk via Punktum dk) **[you]**
-Records: **`intern.gahk.dk` and `wiki.gahk.dk` A → the Coolify VM** (no AAAA: gahk.dk has never had
+Records: **`intern.gahk.dk`, `wiki.gahk.dk` and `webmail.gahk.dk` A → the Coolify VM** (no AAAA: gahk.dk has never had
 one); **`gahk.dk` and `www.gahk.dk` → Hetzner Webhosting** (gahk_web, see its `DEPLOY.md`). **Leave
 MX on one.com** (email untouched). In Coolify this app has only the domain `https://intern.gahk.dk`,
-and the wiki app only `https://wiki.gahk.dk`.
+the wiki app only `https://wiki.gahk.dk`, and the webmail app only `https://webmail.gahk.dk`.
 
 The intranet moved here from gahk.dk/intern/ in November 2026. gahk.dk forwards the old addresses
 (`/intern/<rest>` → `https://intern.gahk.dk/<rest>`, `/wiki/…` → wiki.gahk.dk); here `/intern/…` is a

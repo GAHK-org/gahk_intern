@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Ny postkasse - GAHK Admin{% endblock %}
+{% block content %}
+  <p><a href="{% url 'siteadmin:mailboxes' %}">‹ Postkasser</a></p>
+  <h1>Ny postkasse</h1>
+  <p class="muted mb-4">Postkassen skal findes hos mailudbyderen. Bagefter laver du en adgangskode til den her og sætter den hos udbyderen.</p>
+  <form method="post" class="card">{% csrf_token %}
+    {% include "siteadmin/_mailbox_fields.html" %}
+    <button type="submit">Opret</button>
+  </form>
+{% endblock %}

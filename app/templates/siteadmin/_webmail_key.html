@@ -1,0 +1,15 @@
+<div class="card mb-4">
+  <h2>Webmails nøgle</h2>
+  {% if webmail_key %}
+    <p>Fingeraftryk <code>{{ webmail_fingerprint }}</code>
+      <span class="muted text-sm">— i brug siden {{ webmail_key.first_seen_at|date:"j. F Y H:i" }}, sidst set {{ webmail_key.last_seen_at|date:"j. F Y H:i" }}</span></p>
+    <p class="muted text-sm">
+      Skal være det samme som på <a href="{{ webmail_key_url }}" target="_blank" rel="noopener">{{ webmail_key_url }}</a>.
+      En ny nøgle er kun forventet, når webmails volumen er gået tabt eller udskiftet; ellers giver
+      den en kritisk notifikation til administratorerne.
+    </p>
+  {% else %}
+    <p class="muted">Ikke hentet endnu. Den hentes første gang nogen åbner webmail.</p>
+  {% endif %}
+  <a href="{% url 'siteadmin:mailbox_refresh_key' %}">Hent nøglen nu</a>
+</div>

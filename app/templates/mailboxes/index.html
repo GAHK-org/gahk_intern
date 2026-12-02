@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Mail - GAHK{% endblock %}
+{% block content %}
+  <h1>Mail</h1>
+  <p class="muted mb-4">
+    Gruppernes postkasser, som du kan åbne i webmail. Du skal ikke kende adgangskoden: intern logger
+    dig ind.
+  </p>
+  {% for mailbox in mailboxes %}
+    <div class="card mb-2 flex items-center justify-between gap-2">
+      <div>
+        <strong>{{ mailbox.name }}</strong>
+        <div class="muted text-sm">{{ mailbox.address }}</div>
+      </div>
+      <form method="post" action="{% url 'mailboxes:open' mailbox.pk %}" target="_blank">{% csrf_token %}
+        <button type="submit">Åbn webmail</button>
+      </form>
+    </div>
+  {% empty %}
+    <div class="card">
+      <p><strong>Du har ikke adgang til nogen postkasser.</strong></p>
+      <p class="muted">
+        Adgang følger din embedsgruppe på månedens liste: er din gruppe knyttet til en postkasse, står
+        den her. En administrator kan også give dig adgang til en bestemt postkasse.
+      </p>
+    </div>
+  {% endfor %}
+{% endblock %}
