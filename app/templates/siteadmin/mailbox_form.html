@@ -6,6 +6,6 @@
   <p class="muted mb-4">Postkassen skal findes hos mailudbyderen. Bagefter laver du en adgangskode til den her og sætter den hos udbyderen.</p>
   <form method="post" class="card">{% csrf_token %}
     {% include "siteadmin/_mailbox_fields.html" %}
-    <button type="submit">Opret</button>
+    <button type="submit" class="btn">Opret</button>
   </form>
 {% endblock %}

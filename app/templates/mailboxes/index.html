@@ -13,7 +13,7 @@
         <div class="muted text-sm">{{ mailbox.address }}</div>
       </div>
       <form method="post" action="{% url 'mailboxes:open' mailbox.pk %}" target="_blank">{% csrf_token %}
-        <button type="submit">Åbn webmail</button>
+        <button type="submit" class="btn">Åbn webmail</button>
       </form>
     </div>
   {% empty %}

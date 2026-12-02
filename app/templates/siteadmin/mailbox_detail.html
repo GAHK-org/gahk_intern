@@ -25,7 +25,7 @@
         <p class="muted text-sm">Når du har sat den hos mailudbyderen, så klik Bekræft. intern logger ind med den; virker det, afløser den den gamle.</p>
         <div class="flex gap-1">
           <form method="post" action="{% url 'siteadmin:mailbox_password_confirm' mailbox.pk %}">{% csrf_token %}
-            <button type="submit">Bekræft</button>
+            <button type="submit" class="btn">Bekræft</button>
           </form>
           <form method="post" action="{% url 'siteadmin:mailbox_password_discard' mailbox.pk %}">{% csrf_token %}
             <button type="submit" class="btn btn-secondary">Kassér</button>
@@ -70,7 +70,7 @@
 
     <form method="post" action="{% url 'siteadmin:mailbox_assign' mailbox.pk %}" class="mt-3">{% csrf_token %}
       {% with form=assignment_form %}{% include "siteadmin/_mailbox_fields.html" %}{% endwith %}
-      <button type="submit">Giv adgang</button>
+      <button type="submit" class="btn">Giv adgang</button>
     </form>
   </div>
 
@@ -78,7 +78,7 @@
     <h2>Indstillinger</h2>
     <form method="post">{% csrf_token %}
       {% include "siteadmin/_mailbox_fields.html" %}
-      <button type="submit">Gem</button>
+      <button type="submit" class="btn">Gem</button>
     </form>
   </div>
 
