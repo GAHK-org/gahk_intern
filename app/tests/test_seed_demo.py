@@ -319,6 +319,9 @@ def _check_drive_structure(seeded: _DriveSeed) -> None:
     older = seeded.period("regnskab@gahk.dk", current.previous().previous().start)
     assert File.objects.filter(folder__path__startswith=now_folder.path).count() >= 4
     assert seeded.viewer("regnskab@gahk.dk").level(now_folder) == Level.WRITE
+    # The period before, whatever today's date: they were in the group then too (drive.demo).
+    previous = seeded.period("regnskab@gahk.dk", current.previous().start)
+    assert seeded.viewer("regnskab@gahk.dk").level(previous) == Level.WRITE
     assert seeded.viewer("regnskab@gahk.dk").level(older) == Level.READ
     # The overseers read earlier periods, and see only the name and size of a current one of a group
     # they are not in themselves.
