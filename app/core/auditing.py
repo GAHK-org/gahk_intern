@@ -11,6 +11,7 @@ from .models import (
     PushDeliveryDay,
     PushSubscription,
     Room,
+    SentForm,
     ServiceHeartbeat,
     WorkerJobLog,
     Workgroup,
@@ -72,6 +73,11 @@ trail.exempt(WorkerJobLog, "the worker's own log of each job, shown on the worke
 trail.exempt(PushDeliveryDay, "push delivery counters per day, for the notification statistics")
 trail.exempt(ServiceHeartbeat, "when a worker or beat last said it was alive, rewritten on every beat")
 trail.exempt(DevClock, "a simulated date for local testing, never read in production")
+trail.exempt(
+    SentForm,
+    "a form send's token, kept a day so the same send arriving twice is saved once (core/send_once.py); "
+    "what the send did is its own feature's event",
+)
 
 trail.kind_labels({"core.mail": "Mail"})
 trail.actions(
