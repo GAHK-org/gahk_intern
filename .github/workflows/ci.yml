@@ -9,7 +9,7 @@ on:
 env:
   UV_PYTHON: "3.13"
   # What the architecture jobs compare a pull request with.
-  BASE_SHA: 8c40125dcecedd37d58059d1470adac11dd7c48a  # TEMPORARY: testing the download, remove before merging
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
 jobs:
   lint:
