@@ -35,6 +35,9 @@ type Values = Record<string, string[]>;
 type Draft = { values: Values; base: Values; savedAt: number; files: string[] };
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
+// Set as the user logs out: the forms on the page must not save their drafts again as it goes.
+let loggingOut = false;
+
 const SKIPPED_TYPES = new Set(["hidden", "file", "submit", "button", "reset", "image", "password"]);
 
 function keyFor(user: string, scope: string): string {
@@ -201,8 +204,9 @@ function setUp(form: HTMLFormElement): void {
   if (!user || !scope) return;
   const key = keyFor(user, scope);
   const noun = form.dataset.draftNoun ?? "formularen";
-  // A form the server sent back (a rejected send) holds what was sent, not the record: it keeps
-  // its draft, and is not compared with one.
+  // A form the server sent back (a rejected send) holds what was sent, not the record: it keeps its
+  // draft, and a draft is only ever offered on it (one written after the failed send, say, which a
+  // reload that sends the form again would otherwise hide).
   const bound = form.hasAttribute("data-draft-bound");
   const given = collect(form, true);
   const status = form.querySelector<HTMLElement>("[data-draft-status]");
@@ -221,7 +225,7 @@ function setUp(form: HTMLFormElement): void {
 
   const save = (): void => {
     window.clearTimeout(timer);
-    if (held || leaving) return;
+    if (held || leaving || loggingOut) return;
     const values = collect(form);
     const files = chosenFiles(form);
     if (!bound && same(values, given) && !files.length) {
@@ -278,8 +282,30 @@ function setUp(form: HTMLFormElement): void {
   };
 
   // ---- recover ----
+
+  /** Show a draft without putting it in: the form holds something it would replace. */
+  const offer = (draft: Draft, text: string): void => {
+    held = true;
+    showBanner(`${text}${filesNote(draft.files ?? [])}`, [
+      [
+        "Gendan kladde",
+        () => {
+          held = false;
+          apply(form, draft.values);
+          closeBanner();
+          save();
+        },
+      ],
+      ["Kassér kladde", discard],
+    ]);
+    say("Ændringer gemmes ikke som kladde, før du har valgt Gendan eller Kassér.");
+  };
+
   const draft = read(key);
-  if (draft && !bound) {
+  if (draft && bound) {
+    if (same(draft.values, collect(form))) say(`Kladde gemt i denne browser ${when(draft.savedAt)}.`);
+    else offer(draft, `Du har en nyere kladde fra ${when(draft.savedAt)} end det, der blev sendt. Vil du gendanne den?`);
+  } else if (draft) {
     if (same(draft.values, given)) {
       forget(key); // nothing in it the page does not already show
     } else if (same(draft.base ?? given, given)) {
@@ -291,27 +317,12 @@ function setUp(form: HTMLFormElement): void {
       );
       say(`Kladde gemt i denne browser ${when(draft.savedAt)}.`);
     } else {
-      held = true;
-      showBanner(
+      offer(
+        draft,
         `Du har en kladde fra ${when(draft.savedAt)}, men ${noun} er ændret siden. ` +
-          `Vil du gendanne kladden? Den erstatter det, der står nu.${filesNote(draft.files ?? [])}`,
-        [
-          [
-            "Gendan kladde",
-            () => {
-              held = false;
-              apply(form, draft.values);
-              closeBanner();
-              save();
-            },
-          ],
-          ["Kassér kladde", discard],
-        ],
+          "Vil du gendanne kladden? Den erstatter det, der står nu.",
       );
-      say("Ændringer gemmes ikke som kladde, før du har valgt Gendan eller Kassér.");
     }
-  } else if (draft && bound) {
-    say(`Kladde gemt i denne browser ${when(draft.savedAt)}.`);
   }
 
   // ---- save ----
@@ -364,6 +375,7 @@ document.addEventListener("submit", (event: SubmitEvent) => {
   if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
   const user = form.dataset.draftsForget;
   if (!user) return;
+  loggingOut = true;
   for (const key of storedKeys()) if (key.startsWith(keyFor(user, ""))) forget(key);
 });
 
