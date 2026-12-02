@@ -88,8 +88,14 @@ class ResidentEditForm(forms.ModelForm):
             "move_out_date": LocalDateInput(),
         }
 
-    def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def __init__(self, *args, lock_email: bool = False, **kwargs) -> None:  # noqa: ANN002, ANN003
         super().__init__(*args, **kwargs)
+        if lock_email:
+            # The e-mail is the login name and where a password reset goes, so changing it hands over
+            # the account. A disabled field keeps the stored value whatever the POST says.
+            email = self.fields["email"]
+            email.disabled = True
+            email.help_text = "Kun en administrator kan ændre e-mailen på denne konto."
         # Fylgje picker: any other resident, by name; not required.
         sponsor = self.fields["sponsor"]
         if isinstance(sponsor, forms.ModelChoiceField):

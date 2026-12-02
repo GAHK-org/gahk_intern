@@ -94,3 +94,72 @@ def test_edit_form_prefills_dates_in_iso(make_resident: Callable) -> None:
     html = c.get(reverse("edit_resident", args=[r.id])).content.decode()
     assert 'value="2000-01-01"' in html
     assert 'value="2021-08-01"' in html
+
+
+def _edit_post(email: str) -> dict[str, str]:
+    return {"first_name": "Ny", "last_name": "Navn", "email": email}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("target", ["superuser", "administrator", "administrator_next_month"])
+def test_indstilling_cannot_change_a_privileged_accounts_email(make_resident: Callable, target: str) -> None:
+    """NET-32: the e-mail is the login and the password-reset address. Indstilling setting it on a
+    superuser/administrator account, then asking for a reset, took the account over."""
+    from residents.models import Role, RoleAssignment, next_period
+
+    if target == "superuser":
+        victim = make_resident(email="su@gahk.dk", is_superuser=True, is_staff=True)
+    elif target == "administrator":
+        victim = make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,))
+    else:
+        victim = make_resident(email="admin@gahk.dk")
+        ny, nm = next_period()
+        RoleAssignment.objects.create(resident=victim, role=Role.ADMINISTRATOR, year=ny, month=nm)
+    original = victim.email
+    ind = make_resident(email="ind@gahk.dk", roles=("indstilling",))
+    c = Client()
+    c.force_login(ind)
+    url = reverse("edit_resident", args=[victim.id])
+
+    html = c.get(url).content.decode()
+    assert "Kun en administrator kan ændre e-mailen" in html
+
+    resp = c.post(url, _edit_post("attacker@evil.example"))
+    assert resp.status_code == 302  # the rest of the form still saves
+    victim.refresh_from_db()
+    assert victim.email == original
+    assert victim.first_name == "Ny"
+
+    # and a reset to the attacker's address reaches nobody
+    from django.core import mail
+
+    mail.outbox.clear()
+    Client().post(reverse("password_reset"), {"email": "attacker@evil.example"})
+    assert all("attacker@evil.example" not in m.to for m in mail.outbox)
+
+
+@pytest.mark.django_db
+def test_administrator_can_change_a_privileged_accounts_email(make_resident: Callable) -> None:
+    from residents.models import Role
+
+    victim = make_resident(email="su@gahk.dk", is_superuser=True, is_staff=True)
+    admin = make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,))
+    c = Client()
+    c.force_login(admin)
+    assert c.post(reverse("edit_resident", args=[victim.id]), _edit_post("ny@gahk.dk")).status_code == 302
+    victim.refresh_from_db()
+    assert victim.email == "ny@gahk.dk"
+
+
+@pytest.mark.django_db
+def test_indstilling_can_still_change_another_role_holders_email(make_resident: Callable) -> None:
+    """Only superuser/administrator accounts are locked; an ordinary role holder's typo stays fixable."""
+    other = make_resident(email="regnskab@gahk.dk", roles=("regnskab",))
+    ind = make_resident(email="ind@gahk.dk", roles=("indstilling",))
+    c = Client()
+    c.force_login(ind)
+    url = reverse("edit_resident", args=[other.id])
+    assert "Kun en administrator" not in c.get(url).content.decode()
+    c.post(url, _edit_post("ny@gahk.dk"))
+    other.refresh_from_db()
+    assert other.email == "ny@gahk.dk"
