@@ -31,6 +31,12 @@
   --radius:12px; --radius-sm:9px;
   --shadow:0 1px 2px rgba(24,40,30,.05), 0 8px 24px -12px rgba(24,40,30,.14);
   --shadow-sm:0 1px 2px rgba(24,40,30,.06);
+  /* GAHKFlix's brand, here because it shows outside its own pages too (the menu's entry, the board's
+     film widget). gahkflix.css's dark tokens build on these. The wordmark's font is never loaded:
+     Bebas Neue where it is installed, else the nearest condensed face each platform ships (Impact on
+     Windows and macOS, Roboto Condensed on Android, Liberation/DejaVu on Linux). */
+  --flix-red:#e50914;
+  --flix-wordmark:"Bebas Neue", Impact, Haettenschweiler, "Arial Narrow Bold", "Arial Black", "sans-serif-condensed", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
 }
 
 /* Element defaults. Tailwind's reset strips the browser's own look from links, buttons, form controls,
@@ -168,6 +174,12 @@
   .nav-item.active { background:var(--green-050); color:var(--green-700); font-weight:650; }
   .nav-item.active .ni { color:var(--green); }
   .nav-item.active::before { content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--green); }
+  /* GAHKFlix's entry in its own brand (base.html): the icon of its pages and the red wordmark of their
+     header (gahkflix.css .flix-logo, same font and red), scaled to sit on the menu's line: its line box
+     is the icon's 18px, so the entry is as tall as the others whichever face the device has. The red
+     stays when it is the current page; the green bar beside it still marks that. */
+  .nav-flix-wordmark { font-family:var(--flix-wordmark); font-size:17px; line-height:18px; font-weight:400; letter-spacing:.04em; text-transform:uppercase; color:var(--flix-red); }
+  .nav-item-flix.active { font-weight:400; }
   .side-foot { margin-top:auto; padding:10px 6px 4px; }
   .side-foot .clock { display:flex; align-items:center; gap:7px; background:var(--warn-bg); color:var(--brass-ink); border:1px solid var(--warn-line); border-radius:8px; padding:7px 9px; font-weight:600; font-size:12px; }
   .backdrop { display:none; }
@@ -1725,8 +1737,8 @@
   .board-embed-button .ni { width: 20px; height: 20px; stroke: var(--brass); fill: none; }
   /* GAHKFlix's red G on its black, as on the film's own kicker. */
   .board-embed-button.is-gahkflix b { display: inline-grid; place-items: center; width: 20px; height: 20px;
-    border-radius: 4px; background: #141414; color: #e50914; font-family: "Bebas Neue", Impact,
-    "Arial Narrow Bold", sans-serif; font-size: 17px; font-weight: 400; line-height: 1; }
+    border-radius: 4px; background: #141414; color: var(--flix-red); font-family: var(--flix-wordmark);
+    font-size: 17px; font-weight: 400; line-height: 1; }
 
   /* The pickers (form.html): a search over the albums or the films, newest first. The film's picker
      is GAHKFlix-dark, as everything of GAHKFlix's is. */
@@ -1766,8 +1778,8 @@
   .board-picker.is-gahkflix { background: #141414; color: #e5e5e5; }
   .board-picker.is-gahkflix .board-picker-head h2 { display: flex; align-items: baseline; gap: 10px;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 800; }
-  .board-picker.is-gahkflix .board-picker-head b { font-family: "Bebas Neue", Impact, "Arial Narrow Bold",
-    sans-serif; font-size: 26px; font-weight: 400; color: #e50914; letter-spacing: .02em; }
+  .board-picker.is-gahkflix .board-picker-head b { font-family: var(--flix-wordmark);
+    font-size: 26px; font-weight: 400; color: var(--flix-red); letter-spacing: .02em; }
   .board-picker.is-gahkflix .board-picker-close:hover,
   .board-picker.is-gahkflix .board-choice:hover,
   .board-picker.is-gahkflix .board-choice:focus-visible { background: #2a2a2a; }
@@ -2533,8 +2545,13 @@
   .notif-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px;
     padding:10px 14px; border-bottom:1px solid var(--border); font-weight:700; font-size:14px; }
   .notif-panel-head a { font-size:13px; font-weight:600; color:var(--muted); }
-  .notif-panel-foot { display:block; text-align:center; padding:10px; font-size:13px; font-weight:600;
-    border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title { font-size:14px; font-weight:700; color:var(--ink); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title:hover { text-decoration:underline; }
+  /* Sticky at the bottom of the scrolling panel, so the way to the page is always in view. Opaque, or
+     the rows scrolling under it would show through. */
+  .notif-panel-foot { position:sticky; bottom:0; z-index:1; display:block; text-align:center; padding:10px;
+    font-size:13px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-foot:hover { background:var(--surface-2); }
   .notif-empty { padding:14px; font-size:14px; }
 
   /* The avatar's account menu, beside the bell and styled like its panel. */
@@ -2551,11 +2568,22 @@
   .user-menu-panel a:hover, .user-menu-panel button:hover { background:var(--surface-2); }
   .user-menu-panel form { margin:0; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
 
-  .notif-item { display:flex; align-items:flex-start; gap:10px; padding:11px 14px; text-decoration:none;
-    color:var(--ink); border-bottom:1px solid var(--border); border-left:3px solid transparent; }
+  /* A row is the link (icon, text, unseen dot) and, beside it, its own small buttons
+     (notifications/_item.html) — two siblings, since a button cannot sit inside a link. */
+  .notif-item { display:flex; align-items:flex-start; gap:4px; padding:0 8px 0 0; color:var(--ink);
+    border-bottom:1px solid var(--border); border-left:3px solid transparent; }
   .notif-item:last-child { border-bottom:none; }
   .notif-item:hover { background:var(--surface-2); color:var(--ink); }
-  .notif-item > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-link { display:flex; flex:1; min-width:0; align-items:flex-start; gap:10px; padding:11px 6px 11px 14px;
+    text-decoration:none; color:inherit; }
+  .notif-link:hover { color:inherit; }
+  .notif-link > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-actions { display:flex; flex:none; gap:2px; padding-top:7px; }
+  .notif-actions form { margin:0; }
+  .notif-action { display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:8px;
+    background:transparent; color:var(--muted); cursor:pointer; }
+  .notif-action:hover, .notif-action:focus-visible { background:var(--surface); color:var(--ink); }
+  .notif-action svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .notif-text { flex:1; min-width:0; font-size:14px; }
   .notif-title { display:block; font-weight:500; }
   .notif-body { display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2571,6 +2599,11 @@
     color:var(--brass-ink); margin-right:6px; }
   .notif-imp-4 .notif-level { color:var(--neg); }
 
+  .notif-tabs { display:flex; gap:4px; margin:0 0 14px; border-bottom:1px solid var(--border); }
+  .notif-tab { padding:8px 14px; margin-bottom:-1px; border-bottom:2px solid transparent; font-weight:600;
+    font-size:14px; color:var(--muted); text-decoration:none; }
+  .notif-tab:hover { color:var(--ink); }
+  .notif-tab[aria-current="page"] { color:var(--green-700); border-bottom-color:var(--green); }
   .notif-views { display:flex; gap:8px; margin:0 0 14px; }
   .notif-views .chip { text-decoration:none; }
   .notif-section { margin-bottom:16px; }
@@ -2741,7 +2774,7 @@
   .audit-op-involved { background:var(--surface-2); color:var(--muted); border-color:var(--border); }
   .audit-changes { margin-top:6px; border-collapse:collapse; font-size:13px; }
   .audit-changes th, .audit-changes td { padding:4px 12px 4px 0; text-align:left; vertical-align:top; overflow-wrap:break-word; }
-  .audit-changes td { min-width:11ch; }
+  .audit-changes td { min-width:11ch; white-space:pre-line; }
   .audit-changes thead th { font-size:11px; font-weight:650; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
   .audit-changes tbody th { font-weight:600; white-space:nowrap; }
   .audit-before { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--border-strong); }
