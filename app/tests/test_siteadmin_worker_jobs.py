@@ -43,13 +43,14 @@ from residents.views_admin import (
     _plan,
     _queue,
     _running,
+    _schedules,
     _task_argument_id,
     _task_types,
 )
 
 DERIVATIVES = "photo_album.tasks.build_media_derivatives"
 IMPORT = "photo_album.tasks.process_album_import"
-NOTIFY = "core.tasks.send_admin_dummy_notification"
+NOTIFY = "oelkaelder.tasks.send_monthly_statements"
 LOCAL = ZoneInfo(settings.TIME_ZONE)
 
 
@@ -157,6 +158,43 @@ def test_schedules_are_described_in_words_where_they_have_a_usual_shape() -> Non
     assert _plan(thrice) == "Hver dag kl. 06:30, 12:30 og 18:30"
     assert _plan(interval) == "Hvert 10. minut"
     assert _plan(hourly) == "Hver time"
+
+
+@pytest.mark.django_db
+def test_the_next_run_is_read_in_the_schedules_own_time_zone() -> None:
+    """The database gives last_run_at back in UTC; read there, a crontab put yesterday's 17:00 run
+    at 17:00 UTC (19:00 here) and called every entry late."""
+
+    def entry(name: str, last_run_at: datetime, **fields: str) -> None:
+        crontab = CrontabSchedule.objects.create(timezone=settings.TIME_ZONE, **fields)
+        PeriodicTask.objects.create(name=name, task=NOTIFY, crontab=crontab, last_run_at=last_run_at)
+
+    entry(
+        "remind-rsvp-deadlines", datetime(2026, 10, 20, 17, 0, 0, 53000, tzinfo=LOCAL), minute="0", hour="17"
+    )
+    entry(
+        "apply-ak-monthly-assessment",
+        datetime(2026, 10, 1, 4, 10, 1, tzinfo=LOCAL),
+        minute="10",
+        hour="4",
+        day_of_month="1",
+    )
+    entry("purge-expired-applications", datetime(2026, 10, 19, 3, 20, 2, tzinfo=LOCAL), minute="20", hour="3")
+    every = IntervalSchedule.objects.create(every=10, period=IntervalSchedule.MINUTES)
+    PeriodicTask.objects.create(
+        name="every", task=NOTIFY, interval=every, last_run_at=datetime(2026, 10, 21, 11, 55, tzinfo=LOCAL)
+    )
+
+    stuck, interval, daily, monthly = _schedules([], datetime(2026, 10, 21, 10, 0, tzinfo=UTC))  # 12:00 here
+
+    assert (stuck.title, stuck.next_run_at, stuck.overdue) == (
+        "purge-expired-applications",
+        datetime(2026, 10, 20, 3, 20, tzinfo=LOCAL),
+        True,
+    )
+    assert (interval.next_run_at, interval.overdue) == (datetime(2026, 10, 21, 12, 5, tzinfo=LOCAL), False)
+    assert (daily.next_run_at, daily.overdue) == (datetime(2026, 10, 21, 17, 0, tzinfo=LOCAL), False)
+    assert (monthly.next_run_at, monthly.overdue) == (datetime(2026, 11, 1, 4, 10, tzinfo=LOCAL), False)
 
 
 # ---- against the tables ----
@@ -643,3 +681,43 @@ def test_jobs_whose_worker_died_under_them_are_closed_as_failed() -> None:
     assert _status("ancient")[1] is not None
     assert _status("slow")[0] == "STARTED"
     assert _status("done")[0] == "SUCCESS"
+
+
+@pytest.mark.usefixtures("celery_tables")
+def test_a_running_job_shows_how_far_it_has_got_and_its_log_so_far(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    _admin(client, make_resident)
+    now = timezone.now()
+    _started_row("encoding", DERIVATIVES)
+    record = _record("encoding", now - timedelta(minutes=20), state="STARTED")
+    record.progress, record.progress_step, record.progressed_at = 0.42, "Konverterer", now
+    record.lines = [
+        {
+            "at": now.isoformat(),
+            "level": "INFO",
+            "logger": "photo_album.services",
+            "message": "Encoding a.mov: 40%",
+        }
+    ]
+    record.save()
+
+    listing = client.get(reverse("siteadmin:worker_jobs_live")).content.decode()
+    detail = client.get(reverse("siteadmin:worker_job_detail", args=["encoding"])).content.decode()
+
+    assert 'aria-valuenow="42"' in listing and "Konverterer" in listing
+    assert 'aria-valuenow="42"' in detail and "mindst 10 procentpoint" in detail
+    assert "Encoding a.mov: 40%" in detail
+    assert 'hx-trigger="every 10s' in detail  # refreshes itself while the job runs
+
+
+@pytest.mark.usefixtures("celery_tables")
+def test_a_finished_job_page_does_not_refresh(client: Client, make_resident: Callable[..., Resident]) -> None:
+    _admin(client, make_resident)
+    now = timezone.now()
+    _result("done", now)
+    _record("done", now - timedelta(minutes=5), finished_at=now)
+
+    detail = client.get(reverse("siteadmin:worker_job_detail", args=["done"])).content.decode()
+
+    assert "every 10s" not in detail and "progressbar" not in detail

@@ -34,17 +34,23 @@ urlpatterns = [
     path("v/<int:pk>", views.detail, name="detail"),
     path("v/<int:pk>/afspil", views.play, name="play"),
     path("v/<int:pk>/stream/<str:quality>", views.stream, name="stream"),
+    path("v/<int:pk>/subtitles/<int:track>.vtt", views.subtitles, name="subtitles"),
     path("v/<int:pk>/hent/<str:variant>", views.download, name="download"),
     path("v/<int:pk>/billede/<str:kind>", views.picture, name="picture"),
     path("v/<int:pk>/kandidat/<int:frame>", views.frame_image, name="frame"),
     path("v/<int:pk>/status", views.status, name="status"),
     path("v/<int:pk>/rediger", views.edit, name="edit"),
+    path("v/<int:pk>/unpublish", views.unpublish, name="unpublish"),
     path("v/<int:pk>/billeder", views.choose_picture, name="choose_picture"),
     path("v/<int:pk>/nye-billeder", views.new_frames, name="new_frames"),
     path("v/<int:pk>/udgiv", views.publish, name="publish"),
     path("v/<int:pk>/slet", views.delete, name="delete"),
     path("v/<int:pk>/anmod-om-sletning", views.request_deletion, name="request_deletion"),
     path("v/<int:pk>/gendan", views.restore, name="restore"),
+    path("v/<int:pk>/historik", views.history, name="history"),
+    path(
+        "v/<int:pk>/historik/<int:event>/<str:kind>/<str:side>", views.history_picture, name="history_picture"
+    ),
     path("v/<int:pk>/visning", views.record_view, name="record_view"),
     path("v/<int:pk>/position", views.save_position, name="position"),
 ]

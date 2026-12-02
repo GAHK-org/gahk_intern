@@ -13,26 +13,29 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile, File
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Q, QuerySet, Sum
-from django.db.models.functions import Coalesce, Lower, TruncDate
+from django.db.models import Avg, Count, F, Max, Q, QuerySet, Sum
+from django.db.models.functions import Coalesce, Greatest, Lower, TruncDate
 from django.utils import timezone
 
+from core.job_directories import job_directory
+from core.job_progress import report_progress
 from photo_album.models import validate_tag_name
 from residents.models import Resident
 
-from . import encoding, notify
+from . import dating, encoding, notify
+from .dating import DatePrecision, DateSource, PartialDate, parse_premiere, premiere_value
 from .models import (
     BIN_RETENTION,
     DRAFT_REMINDER_AFTER,
     DRAFT_TTL_DAYS,
     FRAMES_PER_DRAW,
+    MAX_DRAFTS,
     REQUEST_TTL,
     TRENDING_WINDOW,
     VIEW_DEDUPE_WINDOW,
@@ -43,11 +46,13 @@ from .models import (
     Series,
     Tag,
     Video,
+    VideoEvent,
     VideoFile,
     VideoFrame,
     VideoSubtitle,
     ViewEvent,
     Watch,
+    episode_number_clash,
     key_of,
     normalize_name,
     original_key,
@@ -92,7 +97,7 @@ def _file_keys(video_file: VideoFile) -> list[str | None]:
 
 def _delete_keys(keys: Iterable[str | None]) -> None:
     """Delete stored files once the transaction that stopped referring to them has committed."""
-    present = [key for key in keys if key]
+    present = list(dict.fromkeys(key for key in keys if key))
     if not present:
         return
 
@@ -108,6 +113,35 @@ def _delete_keys(keys: Iterable[str | None]) -> None:
             cache.discard(key)
 
     transaction.on_commit(delete)
+
+
+# --- History ------------------------------------------------------------------------------------
+
+
+def record_event(
+    video: Video,
+    kind: str,
+    actor: Resident | None = None,
+    *,
+    changes: dict[str, Any] | None = None,
+    request: ChangeRequest | None = None,
+) -> VideoEvent:
+    """A line in the video's history (VideoEvent)."""
+    return VideoEvent.objects.create(
+        video=video, kind=kind, actor=actor, changes=changes or {}, request=request
+    )
+
+
+def _event_pictures(changes: dict[str, Any]) -> list[str]:
+    """The keys of the pictures a line of history names: each picture's before and after."""
+    keys = []
+    for kind in PICTURE_KINDS:
+        entry = changes.get(kind)
+        for side in ("before", "after"):
+            picture = entry.get(side) if isinstance(entry, dict) else None
+            if isinstance(picture, dict) and picture.get("key"):
+                keys.append(picture["key"])
+    return keys
 
 
 # --- Tags ---------------------------------------------------------------------------------------
@@ -139,12 +173,33 @@ def search_tags(query: str, limit: int = 20) -> list[str]:
 # --- Uploading ----------------------------------------------------------------------------------
 
 
-def pending_upload(resident: Resident) -> VideoFile | None:
-    """The upload of theirs still being processed — while there is one, they cannot start another."""
+def draft_count(resident: Resident) -> int:
+    return Video.objects.drafts().filter(uploaded_by=resident).count()
+
+
+def drafts_left(resident: Resident) -> int:
+    """How many more videos they may upload: a resident has at most MAX_DRAFTS unpublished drafts,
+    those still being processed included. Making a video a draft again may take them past it; it
+    only stops new uploads."""
+    return max(0, MAX_DRAFTS - draft_count(resident))
+
+
+def is_processing(video: Video) -> bool:
+    """Whether a file of the video is waiting for its encode or being encoded."""
+    return video.files.filter(state__in=(FileState.QUEUED, FileState.PROCESSING)).exists()
+
+
+def queue_ahead(video_file: VideoFile) -> int:
+    """How many uploads are processed before this one, which waits its turn: the one being processed
+    and those waiting since before it. Encodes run one at a time (tasks.py); the media worker's
+    other jobs, the photo album's, are not counted."""
+    earlier = Q(created_at__lt=video_file.created_at) | Q(
+        created_at=video_file.created_at, pk__lt=video_file.pk
+    )
     return (
-        VideoFile.objects.filter(uploaded_by=resident, state__in=(FileState.QUEUED, FileState.PROCESSING))
-        .select_related("video")
-        .first()
+        VideoFile.objects.filter(Q(state=FileState.PROCESSING) | (Q(state=FileState.QUEUED) & earlier))
+        .exclude(pk=video_file.pk)
+        .count()
     )
 
 
@@ -159,9 +214,14 @@ def fingerprint_duplicate(fingerprint: str, size: int) -> Video | None:
     return match.video if match else None
 
 
-def _upload_refusal(resident: Resident, fingerprint: str, size: int) -> str | None:
-    if (pending := pending_upload(resident)) is not None:
-        return f"Du har allerede en video, der behandles ({pending.video.title}). Vent, til den er færdig."
+def _upload_refusal(resident: Resident, fingerprint: str, size: int, video: Video | None) -> str | None:
+    if video is None and (count := draft_count(resident)) >= MAX_DRAFTS:
+        return (
+            f"Du har allerede {count} videoer, der ikke er udgivet (højst {MAX_DRAFTS}). "
+            "Udgiv eller slet en af dem, før du uploader flere."
+        )
+    if video is not None and is_processing(video):
+        return f"{video.title} behandles allerede. Vent, til den er færdig, før du uploader en ny version."
     if (duplicate := fingerprint_duplicate(fingerprint, size)) is not None:
         return f"Den video er allerede uploadet til GAHKFlix ({duplicate.title})."
     return None
@@ -184,7 +244,7 @@ def begin_upload(
     fingerprint = fingerprint.lower()
     if not valid_fingerprint(fingerprint):
         raise ValidationError("Ugyldigt fingeraftryk af filen.")
-    if error := _upload_refusal(resident, fingerprint, size):
+    if error := _upload_refusal(resident, fingerprint, size, video):
         raise ValidationError(error)
     video_uuid = str(video.uuid) if video else str(uuid4())
     file_uuid = str(uuid4())
@@ -237,14 +297,17 @@ def commit_upload(ticket: UploadTicket, resident: Resident, stored_size: int | N
     if stored_size != ticket.size:
         raise refuse("Filen kom ikke helt frem. Prøv igen.")
     with transaction.atomic():
-        # Locked, so two tabs committing at once cannot both get past the one-at-a-time rule.
+        # Locked, so two tabs committing at once cannot both get past the limit on drafts.
         Resident.objects.select_for_update().filter(pk=resident.pk).first()
-        if error := _upload_refusal(resident, ticket.fingerprint, ticket.size):
-            raise refuse(error)
+        revised = None
         if ticket.video is not None:
-            video = Video.objects.filter(pk=ticket.video, deleted_at__isnull=True).first()
-            if video is None:
+            revised = Video.objects.filter(pk=ticket.video, deleted_at__isnull=True).first()
+            if revised is None:
                 raise refuse("Videoen findes ikke længere.")
+        if error := _upload_refusal(resident, ticket.fingerprint, ticket.size, revised):
+            raise refuse(error)
+        if revised is not None:
+            video = revised
             # Earlier failed versions are only clutter once a new one is on its way.
             for failed in video.files.filter(state=FileState.FAILED).exclude(pk=video.file_id or 0):
                 _delete_keys(_file_keys(failed))
@@ -265,6 +328,12 @@ def commit_upload(ticket: UploadTicket, resident: Resident, stored_size: int | N
         )
         video_file.original.name = ticket.key
         video_file.save()
+        record_event(
+            video,
+            VideoEvent.Kind.NEW_VERSION if ticket.video is not None else VideoEvent.Kind.UPLOADED,
+            resident,
+            changes={"file": ticket.name, "size": ticket.size},
+        )
         from .tasks import process_video_file
 
         transaction.on_commit(lambda: process_video_file.delay(video_file.pk))
@@ -277,6 +346,7 @@ def commit_upload(ticket: UploadTicket, resident: Resident, stored_size: int | N
 
 def _heartbeat(video_file: VideoFile) -> encoding.Throttle:
     def write(fraction: float) -> None:
+        report_progress(fraction, "Behandler filmen")  # for the worker-jobs page and its watchdog
         VideoFile.objects.filter(pk=video_file.pk).update(progress=round(fraction * 100), heartbeat_at=_now())
 
     return encoding.Throttle(write)
@@ -313,14 +383,22 @@ def _fail(video_file: VideoFile, reason: str, *, delete_original: bool = False) 
     if delete_original:
         get_video_storage().delete(key_of(video_file.original))
     logger.warning("Video file %s (%s) failed: %s", video_file.pk, video_file.original_name, reason)
-    notify.processing_failed(video_file.video, reason)
+    record_failure(video_file, reason)
     return False
+
+
+def record_failure(video_file: VideoFile, reason: str) -> None:
+    """Tell the uploader an upload could not be processed, and put it in the video's history."""
+    record_event(
+        video_file.video, VideoEvent.Kind.FAILED, changes={"file": video_file.original_name, "error": reason}
+    )
+    notify.processing_failed(video_file.video, reason)
 
 
 def _store_frames(video: Video, frames: list[tuple[float, Path]]) -> list[VideoFrame]:
     """Replace the video's candidate frames with a new batch. Pictures already cut from the old
     ones are files of their own, so they stay."""
-    batch = (video.frames.aggregate(latest=Max("batch"))["latest"] or 0) + 1
+    batch = frame_batch(video) + 1
     stored = []
     for at, path in frames:
         frame = VideoFrame(video=video, at_seconds=at, batch=batch)
@@ -366,7 +444,7 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
     """
     video = video_file.video
     beat = _heartbeat(video_file)
-    with TemporaryDirectory(prefix="gahkflix-") as directory:
+    with job_directory("gahkflix") as directory:
         work = Path(directory)
         source = work / f"source{Path(video_file.original_name).suffix.lower() or '.video'}"
         sha256 = _download(key_of(video_file.original), source, video_file.size, lambda f: beat(f * 0.1))
@@ -432,21 +510,20 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
         video_file.duration = info.duration
         video_file.width, video_file.height = info.width, info.height
         video_file.recorded_at = info.recorded_at
+        _guess_date(video_file, info)
         video_file.save(
             update_fields=[
                 "state", "progress", "error", "completed_at", "duration", "width", "height",
-                "recorded_at", "hd", "full_hd", "hd_size", "full_hd_size",
+                "recorded_at", "date_guess", "date_guess_source", "hd", "full_hd", "hd_size",
+                "full_hd_size",
             ]
         )  # fmt: skip
         video = Video.objects.select_for_update().get(pk=video.pk)
         previous = video.file
         video.file = video_file
-        update = ["file"]
-        if not video.recorded_on_manual:
-            moment = video_file.recorded_at or video_file.file_modified_at
-            video.recorded_on = timezone.localdate(moment) if moment else video.recorded_on
-            update.append("recorded_on")
-        video.save(update_fields=update)
+        video.save(update_fields=["file"])
+        changes: dict[str, Any] = {"file": video_file.original_name, "replaced": previous is not None}
+        record_event(video, VideoEvent.Kind.PROCESSED, changes=changes)
         if previous is not None and previous.pk != video_file.pk:
             _delete_keys(_file_keys(previous))
             previous.delete()
@@ -455,12 +532,25 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
     return True
 
 
+def _guess_date(video_file: VideoFile, info: encoding.Probe) -> None:
+    """Guess the film's release date from the file (dating.guess). It is only offered on the edit
+    page: the release date itself is filled in by hand."""
+    found = dating.guess(
+        name=video_file.original_name,
+        recorded_at=info.recorded_at,
+        tags=info.date_tags,
+        modified_at=video_file.file_modified_at,
+    )
+    video_file.date_guess = found.date.iso() if found else ""
+    video_file.date_guess_source = found.source if found else ""
+
+
 def redraw_frames(video: Video, rng: random.Random | None = None) -> int:
     """Ten new candidate frames, cut from the HD rendition (smaller to fetch than the original)."""
     video_file = video.file
     if video_file is None or not video_file.hd:
         return 0
-    with TemporaryDirectory(prefix="gahkflix-frames-") as directory:
+    with job_directory("gahkflix-frames") as directory:
         work = Path(directory)
         source = work / "hd.mp4"
         _download(key_of(video_file.hd), source, 1, lambda f: None)
@@ -474,8 +564,13 @@ def redraw_frames(video: Video, rng: random.Random | None = None) -> int:
         return len(_store_frames(video, frames))
 
 
+def frame_batch(video: Video) -> int:
+    """The number of the newest batch of frames; 0 before the first."""
+    return video.frames.aggregate(latest=Max("batch"))["latest"] or 0
+
+
 def current_frames(video: Video) -> list[VideoFrame]:
-    latest = video.frames.aggregate(latest=Max("batch"))["latest"]
+    latest = frame_batch(video)
     return list(video.frames.filter(batch=latest)) if latest else []
 
 
@@ -500,7 +595,7 @@ def picture_at(video: Video, at: float, kind: str) -> bytes:
     if not 0 <= at <= duration:
         raise ValidationError("Tidspunktet ligger uden for videoen.")
     key = key_of(video_file.full_hd) or key_of(video_file.hd)
-    with TemporaryDirectory(prefix="gahkflix-frame-") as directory, loopback_url(key) as source:
+    with job_directory("gahkflix-frame") as directory, loopback_url(key) as source:
         target = Path(directory) / "frame.jpg"
         # The very last instant has no frame to cut; the one just before it does.
         if not encoding.extract_frame(source, min(at, max(duration - 0.1, 0)), target):
@@ -528,6 +623,90 @@ def store_picture(video: Video, kind: str, data: bytes) -> str:
     return get_video_storage().save(picture_path(video, f"{kind}.jpg"), ContentFile(data))
 
 
+@dataclass(frozen=True)
+class PastPicture:
+    """A thumbnail or banner the video has had, as a line of its history names it."""
+
+    kind: str
+    key: str
+    frame: int | None
+    # The picture this one is a copy of, when it was brought back; else its own key.
+    origin: str
+    event: VideoEvent
+    side: str  # "before" or "after"
+
+    @property
+    def ref(self) -> str:
+        """What a form sends to bring it back: the line of history and the side of it."""
+        return f"{self.event.pk}-{self.side}"
+
+
+def pictures_named(event: VideoEvent, kind: str) -> list[PastPicture]:
+    """The thumbnails (or banners) a line of history names: the one after the change, then before."""
+    entry = event.changes.get(kind)
+    found = []
+    for side in ("after", "before"):
+        picture = entry.get(side) if isinstance(entry, dict) else None
+        if isinstance(picture, dict) and picture.get("key"):
+            key = picture["key"]
+            found.append(
+                PastPicture(kind, key, picture.get("frame"), picture.get("from") or key, event, side)
+            )
+    return found
+
+
+def _all_named(video: Video, kind: str) -> list[PastPicture]:
+    return [
+        picture
+        for event in video.events.filter(kind=VideoEvent.Kind.EDITED)
+        for picture in pictures_named(event, kind)
+    ]
+
+
+def _in_use(video: Video, kind: str, named: list[PastPicture]) -> set[str]:
+    current = key_of(getattr(video, kind))
+    return {current} | {picture.origin for picture in named if picture.key == current}
+
+
+def pictures_in_use(video: Video, kind: str) -> set[str]:
+    """The thumbnail (or banner) the video has now, as the origins a PastPicture may have: its own
+    key and, when it was brought back, that of the picture it is a copy of."""
+    return _in_use(video, kind, _all_named(video, kind))
+
+
+def past_pictures(video: Video, kind: str) -> list[PastPicture]:
+    """The thumbnails (or banners) the video has had other than the one it has now, the latest
+    first, each once: a picture brought back is the same picture as the one it is a copy of."""
+    named = _all_named(video, kind)
+    seen = _in_use(video, kind, named)
+    found = []
+    for picture in named:
+        if picture.origin not in seen:
+            seen.add(picture.origin)
+            found.append(picture)
+    return found
+
+
+def past_picture(video: Video, kind: str, ref: str) -> PastPicture:
+    """The earlier picture a form names (PastPicture.ref). Raises ValidationError."""
+    event_id, _, side = ref.partition("-")
+    event = video.events.filter(
+        kind=VideoEvent.Kind.EDITED, pk=int(event_id) if event_id.isdecimal() else 0
+    ).first()
+    for picture in pictures_named(event, kind) if event else []:
+        if picture.side == side and picture.key != key_of(getattr(video, kind)):
+            return picture
+    raise ValidationError("Det billede findes ikke længere.")
+
+
+def copy_of(picture: PastPicture) -> bytes:
+    """An earlier picture's bytes, to store again under a key of its own (store_picture): a
+    picture proposed for approval is deleted if the proposal is turned down."""
+    with get_video_storage().open(picture.key, "rb") as stored:
+        data: bytes = stored.read()
+    return data
+
+
 @dataclass
 class Outcome:
     """What an edit did: applied straight away, became (part of) a proposal, or changed nothing."""
@@ -542,11 +721,23 @@ class Outcome:
 
 
 def set_picture(
-    video: Video, kind: str, key: str, frame: VideoFrame | None, resident: Resident, *, needs_approval: bool
+    video: Video,
+    kind: str,
+    key: str,
+    frame: VideoFrame | None,
+    resident: Resident,
+    *,
+    needs_approval: bool,
+    origin: str = "",
 ) -> Outcome:
+    """Make a stored picture the thumbnail or the banner. `origin` is the earlier picture it is a
+    copy of, when one is brought back (PastPicture.origin)."""
     if kind not in PICTURE_KINDS:
         raise ValueError(kind)
-    change = {kind: {"key": key, "frame": frame.pk if frame else None}}
+    picture: dict[str, Any] = {"key": key, "frame": frame.pk if frame else None}
+    if origin:
+        picture["from"] = origin
+    change = {kind: picture}
     try:
         if needs_approval:
             return Outcome(proposal=propose(video, change, resident))
@@ -564,7 +755,20 @@ def set_picture(
 # A video's editable details as one plain, JSON-ready dict. The edit form produces one, a proposal
 # stores the part of one that differs, and applying either goes through `apply_changes`.
 
-DETAIL_FIELDS = ("title", "description", "recorded_on", "series", "season", "episode", "cast", "tags")
+DETAIL_FIELDS = (
+    "title",
+    "description",
+    "released_on",
+    "premiere_at",
+    "premiere_blur",
+    "cast_preview",
+    "series",
+    "season",
+    "episode",
+    "part",
+    "cast",
+    "tags",
+)
 
 
 def cast_list(video: Video) -> list[dict[str, Any]]:
@@ -578,10 +782,14 @@ def snapshot(video: Video) -> dict[str, Any]:
     return {
         "title": video.title,
         "description": video.description,
-        "recorded_on": video.recorded_on.isoformat() if video.recorded_on else None,
+        "released_on": release.iso() if (release := video.release) else None,
+        "premiere_at": premiere_value(video.premiere_at),
+        "premiere_blur": video.premiere_blur,
+        "cast_preview": video.cast_preview,
         "series": video.series_id,
         "season": video.season,
         "episode": video.episode,
+        "part": video.part,
         "cast": cast_list(video),
         "tags": sorted(video.tags.values_list("name", flat=True), key=str.lower),
     }
@@ -638,47 +846,119 @@ def _replace_cast(video: Video, cast: list[dict[str, Any]]) -> set[int]:
     return seen - before
 
 
-def apply_changes(video: Video, changes: dict[str, Any], resident: Resident) -> list[str]:
-    """Write `changes` to the video, as an edit or an approved proposal. Returns notes on anything
-    that could not be applied as asked. Call inside a transaction."""
+def apply_changes(
+    video: Video, changes: dict[str, Any], resident: Resident, *, request: ChangeRequest | None = None
+) -> list[str]:
+    """Write `changes` to the video, as an edit or as the proposal `request` once it is approved,
+    and add what changed to the video's history. Returns notes on anything that could not be
+    applied as asked. Call inside a transaction.
+
+    A picture replaced is kept, not deleted: the history names it, so it can be brought back.
+    """
+    details_before = snapshot(video) if any(key in DETAIL_FIELDS for key in changes) else {}
+    was_out = video.is_released
+    pictures_before = {
+        kind: {"key": key_of(getattr(video, kind)), "frame": getattr(video, f"{kind}_frame_id")}
+        for kind in PICTURE_KINDS
+        if kind in changes
+    }
     notes: list[str] = []
     fields: list[str] = []
-    for name in ("title", "description", "season", "episode"):
+    number_before = (video.season, video.episode, video.part)
+    for name in ("title", "description", "season", "episode", "part", "premiere_blur", "cast_preview"):
         if name in changes:
             setattr(video, name, changes[name])
             fields.append(name)
-    if "recorded_on" in changes:
-        value = changes["recorded_on"]
-        video.recorded_on = date.fromisoformat(value) if value else None
-        video.recorded_on_manual = bool(value)
-        fields += ["recorded_on", "recorded_on_manual"]
+    if video.part is not None and video.episode is None:
+        # A part proposed for the episode it had, which has since lost its number: no part without one.
+        video.part = None
+        fields.append("part")
+        notes.append("Videoen har ikke længere et afsnitsnummer, så delen er ikke sat.")
+    if "released_on" in changes:
+        release = PartialDate.parse(changes["released_on"])
+        video.released_on = release.start if release else None
+        video.release_precision = release.precision if release else DatePrecision.DAY
+        video.release_source = DateSource.MANUAL if release else ""
+        fields += ["released_on", "release_precision", "release_source"]
+    if "premiere_at" in changes:
+        video.premiere_at = parse_premiere(changes["premiere_at"])
+        fields.append("premiere_at")
+        if was_out and video.is_upcoming:
+            # Out, and now a premiere later (only within TAKE_BACK_WINDOW, forms.py): told again then.
+            video.announced_at = None
+            fields.append("announced_at")
+            transaction.on_commit(lambda: notify.withdraw_announcement(video))
+        _line_up(video)
+    # An upcoming premiere taken away, or moved to before the publishing: out now, so told now rather
+    # than at the next announce_premieres.
+    out_now = "premiere_at" in changes and not was_out and video.is_released and video.announced_at is None
     if "series" in changes:
         series = Series.objects.filter(pk=changes["series"]).first() if changes["series"] else None
         if changes["series"] and series is None:
             notes.append("Serien findes ikke længere, så videoen er ikke lagt i den.")
         video.series = series
         fields.append("series")
-    replaced: list[str] = []
-    for kind in PICTURE_KINDS:
-        if kind in changes:
-            replaced.append(getattr(video, kind).name)
-            getattr(video, kind).name = changes[kind]["key"]
-            frame_id = changes[kind].get("frame")
-            setattr(
-                video,
-                f"{kind}_frame",
-                VideoFrame.objects.filter(pk=frame_id, video=video).first() if frame_id else None,
-            )
-            fields += [kind, f"{kind}_frame"]
+    if NUMBER_FIELDS & changes.keys():
+        fields += _keep_number_free(video, number_before, notes, moved="series" in changes)
+    for kind in pictures_before:
+        getattr(video, kind).name = changes[kind]["key"]
+        frame_id = changes[kind].get("frame")
+        setattr(
+            video,
+            f"{kind}_frame",
+            VideoFrame.objects.filter(pk=frame_id, video=video).first() if frame_id else None,
+        )
+        fields += [kind, f"{kind}_frame"]
     if fields:
         video.save(update_fields=fields)
-    _delete_keys(replaced)
     if "tags" in changes:
         video.tags.set([tag_named(name) for name in changes["tags"]])
     if "cast" in changes:
         added = _replace_cast(video, changes["cast"])
-        transaction.on_commit(lambda: notify.credited(video, added, resident))
+        if not out_now:  # else _announce tells the whole cast
+            transaction.on_commit(lambda: notify.credited(video, added, resident))
+    if out_now:
+        _announce(video)
+    # As it came out, which is not always as asked: a series deleted meanwhile, a name resolved.
+    details_after = snapshot(video) if details_before else {}
+    history = {
+        key: {"before": details_before[key], "after": details_after[key]}
+        for key in DETAIL_FIELDS
+        if key in changes and _comparable(key, details_before[key]) != _comparable(key, details_after[key])
+    }
+    history.update(
+        {kind: {"before": before, "after": changes[kind]} for kind, before in pictures_before.items()}
+    )
+    if history:
+        record_event(video, VideoEvent.Kind.EDITED, resident, changes=history, request=request)
     return notes
+
+
+NUMBER_FIELDS = {"series", "season", "episode", "part"}
+
+
+def _keep_number_free(
+    video: Video, number_before: tuple[int | None, ...], notes: list[str], *, moved: bool
+) -> list[str]:
+    """The form refuses a number another video holds (models.episode_number_clash), but a proposal
+    waits for its votes, and the number may be taken meanwhile. Then the video keeps the number it
+    had, or none where it has moved series and that number is taken in the new one. Returns the
+    fields it set."""
+    if video.series is None or video.episode is None:
+        return []
+    clash = episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    if clash is None:
+        return []
+    asked = video.episode_label
+    video.season, video.episode, video.part = number_before
+    if (
+        moved
+        and video.episode is not None
+        and episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    ):
+        video.episode = video.part = None
+    notes.append(f"{asked} findes allerede i {video.series} ({clash.title}), så nummeret er ikke ændret.")
+    return ["season", "episode", "part"]
 
 
 def edit_video(
@@ -722,13 +1002,16 @@ def _apply_series(series: Series, changes: dict[str, Any]) -> list[str]:
 # --- Publishing ---------------------------------------------------------------------------------
 
 
-def missing_for_publishing(video: Video) -> list[str]:
-    """Why the draft cannot be published yet, in the order the uploader should fix it."""
+def missing_for_publishing(video: Video, *, details: bool = True) -> list[str]:
+    """Why the draft cannot be published yet, in the order the uploader should fix it. Without
+    `details`, only what the details form sent along with "Udgiv" cannot fix (views.publish)."""
     missing = []
     if video.file is None:
         missing.append("Videoen er ikke færdigbehandlet.")
-    if not video.title.strip():
+    if details and not video.title.strip():
         missing.append("Videoen skal have en titel.")
+    if details and video.released_on is None:
+        missing.append("Udfyld udgivelsesdatoen – mindst året.")
     if not video.thumbnail:
         missing.append("Vælg en miniature.")
     if not video.banner:
@@ -736,18 +1019,101 @@ def missing_for_publishing(video: Video) -> list[str]:
     return missing
 
 
-def publish(video: Video) -> None:
+def publish(video: Video, resident: Resident) -> None:
+    """Publish a draft. It is out at once, unless it is a premiere still to come: then it is listed as
+    upcoming, and announced at its premiere (announce_released)."""
     if missing := missing_for_publishing(video):
         raise ValidationError(missing)
     video.published_at = _now()
     video.save(update_fields=["published_at"])
+    record_event(video, VideoEvent.Kind.PUBLISHED, resident)
+    if video.is_released:
+        _announce(video)
+    else:
+        _line_up(video)
+
+
+def _announce(video: Video) -> None:
+    """Tell everybody it is out, and its cast that they are in it — once (Video.announced_at)."""
+    video.announced_at = _now()
+    video.save(update_fields=["announced_at"])
     credited = list(video.cast.exclude(resident=None).values_list("resident_id", flat=True))
 
-    def announce() -> None:
+    def tell() -> None:
         notify.published(video)
         notify.credited(video, credited, video.uploaded_by)
 
-    transaction.on_commit(announce)
+    transaction.on_commit(tell)
+
+
+def unpublish(video: Video, resident: Resident) -> None:
+    """Make a video a draft again: an upcoming premiere, or one out for less than TAKE_BACK_WINDOW.
+    What everybody was told about it is withdrawn, and its days as a draft count from now."""
+    if not video.can_be_taken_back:
+        raise ValidationError(
+            "Videoen har været ude i mere end et døgn og kan ikke gøres til en kladde igen."
+        )
+    video.published_at = None
+    video.announced_at = None
+    video.draft_since = _now()
+    video.draft_warned_at = None
+    video.save(update_fields=["published_at", "announced_at", "draft_since", "draft_warned_at"])
+    record_event(video, VideoEvent.Kind.UNPUBLISHED, resident)
+    transaction.on_commit(lambda: notify.withdraw_announcement(video))
+
+
+# How far ahead a premiere's announcement is lined up on the minute (_line_up). More than the
+# quarter hour between two announce_premieres, so a sweep running a little late misses none.
+PREMIERE_LOOKAHEAD = timedelta(minutes=20)
+
+
+def _line_up(video: Video, now: datetime | None = None) -> bool:
+    """An upcoming premiere within PREMIERE_LOOKAHEAD gets a job at its minute that announces it.
+
+    Only that close: a job waiting days for its minute would sit taken but unacknowledged on the
+    broker, where a worker restart can lose it and the nightly sweep of delivered messages deletes
+    it. Further ahead, announce_premieres lines it up when its time comes near. A job that finds the
+    premiere moved, or already announced, does nothing (announce_released)."""
+    moment = now or _now()
+    premiere = video.premiere_at
+    if not video.is_upcoming or premiere is None or premiere - moment > PREMIERE_LOOKAHEAD:
+        return False
+    from .tasks import announce_released as job
+
+    transaction.on_commit(lambda: job.apply_async(eta=premiere))
+    return True
+
+
+def announce_premieres(now: datetime | None = None) -> tuple[int, int]:
+    """Every quarter hour: announce what has come out unannounced (a job lost, a premiere moved
+    earlier or taken away), and line up the premieres of the next PREMIERE_LOOKAHEAD to be announced
+    on their minute. Returns (announced, lined up)."""
+    moment = now or _now()
+    announced = announce_released(moment)
+    soon = Video.objects.upcoming(moment).filter(premiere_at__lte=moment + PREMIERE_LOOKAHEAD)
+    return announced, sum(_line_up(video, moment) for video in soon)
+
+
+def announce_released(now: datetime | None = None) -> int:
+    """Announce the published videos that have come out unannounced — premieres whose minute has
+    come, and any whose premiere was moved earlier or taken away. Returns how many. Run at a
+    premiere's minute (_line_up), and by the quarter-hourly announce_premieres."""
+    now = now or _now()
+    count = 0
+    for pk in Video.objects.released(now).filter(announced_at__isnull=True).values_list("pk", flat=True):
+        with transaction.atomic():
+            video = (
+                Video.objects.select_for_update()
+                .filter(pk=pk, announced_at__isnull=True, deleted_at__isnull=True)
+                .first()
+            )
+            if video is None or (video.premiere_at is not None and video.premiere_at > now):
+                continue  # announced, binned or moved later meanwhile
+            if video.comes_out_at_premiere:
+                record_event(video, VideoEvent.Kind.PREMIERED, None)
+            _announce(video)
+            count += 1
+    return count
 
 
 # --- Requests -----------------------------------------------------------------------------------
@@ -855,7 +1221,7 @@ def _carry_out(change: ChangeRequest) -> list[str]:
     if change.video is not None:
         if change.video.is_binned:
             return ["Videoen er slettet, så ændringen er ikke gennemført."]
-        return apply_changes(change.video, change.changes, change.requested_by)
+        return apply_changes(change.video, change.changes, change.requested_by, request=change)
     assert change.series is not None  # noqa: S101  # nosec B101 — the check constraint
     return _apply_series(change.series, change.changes)
 
@@ -888,16 +1254,18 @@ def bin_video(video: Video, resident: Resident, *, closing: ChangeRequest | None
     video.deleted_at = _now()
     video.deleted_by = resident
     video.save(update_fields=["deleted_at", "deleted_by"])
+    record_event(video, VideoEvent.Kind.BINNED, resident, request=closing)
     for change in video.change_requests.filter(state=ChangeRequest.State.OPEN).exclude(
         pk=closing.pk if closing else 0
     ):
         _close(change, ChangeRequest.State.WITHDRAWN, "Videoen blev slettet.")
 
 
-def restore(video: Video) -> None:
+def restore(video: Video, resident: Resident) -> None:
     video.deleted_at = None
     video.deleted_by = None
     video.save(update_fields=["deleted_at", "deleted_by"])
+    record_event(video, VideoEvent.Kind.RESTORED, resident)
 
 
 def delete_permanently(video: Video) -> None:
@@ -908,6 +1276,8 @@ def delete_permanently(video: Video) -> None:
     keys += [frame.image.name for frame in video.frames.all()]
     for change in video.change_requests.filter(state=ChangeRequest.State.OPEN):
         keys += _pending_pictures(change.changes)
+    for changes in video.events.filter(kind=VideoEvent.Kind.EDITED).values_list("changes", flat=True):
+        keys += _event_pictures(changes)
     with transaction.atomic():
         Video.objects.filter(pk=video.pk).update(file=None, thumbnail_frame=None, banner_frame=None)
         video.delete()
@@ -918,11 +1288,18 @@ def _start_of(day: date) -> datetime:
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
+def _drafts_since_before(moment: datetime) -> QuerySet[Video]:
+    """Drafts that became one before `moment`: uploaded, or last made a draft again (Video.draft_since)."""
+    return Video.objects.drafts().filter(
+        Q(draft_since__lt=moment) | Q(draft_since__isnull=True, created_at__lt=moment)
+    )
+
+
 def expired_drafts(today: date | None = None) -> QuerySet[Video]:
-    """Drafts whose deletion date (Video.draft_deleted_on) has come: uploaded DRAFT_TTL_DAYS or more
-    calendar days ago."""
+    """Drafts whose deletion date (Video.draft_deleted_on) has come: drafts for DRAFT_TTL_DAYS or more
+    calendar days."""
     today = today or timezone.localdate()
-    return Video.objects.drafts().filter(created_at__lt=_start_of(today - timedelta(days=DRAFT_TTL_DAYS - 1)))
+    return _drafts_since_before(_start_of(today - timedelta(days=DRAFT_TTL_DAYS - 1)))
 
 
 def purge(now: datetime | None = None) -> tuple[int, int]:
@@ -952,10 +1329,9 @@ def drafts_to_remind(now: datetime | None = None) -> list[Video]:
     """Unpublished drafts more than a week old, the one to be deleted first first."""
     moment = now or _now()
     return list(
-        Video.objects.drafts()
-        .filter(created_at__lt=moment - DRAFT_REMINDER_AFTER)
+        _drafts_since_before(moment - DRAFT_REMINDER_AFTER)
         .select_related("uploaded_by")
-        .order_by("created_at", "pk")
+        .order_by(Coalesce("draft_since", "created_at"), "pk")
     )
 
 
@@ -985,6 +1361,24 @@ def warn_expiring_drafts(now: datetime | None = None) -> int:
     return count
 
 
+def warn_unpublished_premieres(now: datetime | None = None) -> int:
+    """Daily: each uploader with a draft whose premiere is still ahead is told it is not published —
+    unpublished, it will have no premiere. Returns how many uploaders were told."""
+    moment = now or _now()
+    waiting = (
+        Video.objects.drafts()
+        .filter(premiere_at__gt=moment)
+        .select_related("uploaded_by")
+        .order_by("premiere_at", "pk")
+    )
+    by_uploader: dict[int, list[Video]] = defaultdict(list)
+    for video in waiting:
+        by_uploader[video.uploaded_by_id].append(video)
+    for own in by_uploader.values():
+        notify.premieres_unpublished(own, now=moment)
+    return len(by_uploader)
+
+
 # --- Files nothing refers to --------------------------------------------------------------------
 
 # How old a file must be before the sweep may take it. An upload's token is good for a day, and a
@@ -999,7 +1393,8 @@ ORPHAN_SANITY_MINIMUM = 20
 
 
 def referenced_keys() -> set[str]:
-    """Every stored file a GAHKFlix row refers to, including pictures proposed in open requests."""
+    """Every stored file a GAHKFlix row refers to, including pictures proposed in open requests
+    and the earlier pictures a video's history names."""
     keys: set[str] = set()
     for fields in (
         VideoFile.objects.values_list("original", "full_hd", "hd"),
@@ -1011,6 +1406,8 @@ def referenced_keys() -> set[str]:
             keys.update(key for key in row if key)
     for change in ChangeRequest.objects.filter(state=ChangeRequest.State.OPEN):
         keys.update(_pending_pictures(change.changes))
+    for changes in VideoEvent.objects.filter(kind=VideoEvent.Kind.EDITED).values_list("changes", flat=True):
+        keys.update(_event_pictures(changes))
     return keys
 
 
@@ -1073,28 +1470,75 @@ def _watch(video: Video, resident: Resident) -> Watch:
         return Watch.objects.get(video=video, resident=resident)
 
 
-def record_view(video: Video, resident: Resident, now: datetime | None = None) -> bool:
-    """Count a view (the player asks once a few seconds have actually played). One statement, so
-    two tabs reporting at once cannot both count."""
+def open_viewing(video: Video, resident: Resident, now: datetime | None = None) -> ViewEvent:
+    """The player has opened the video for the resident: go on with their viewing of it if they
+    left it short of the end less than VIEW_DEDUPE_WINDOW ago, else begin a new one."""
     moment = now or _now()
+    viewing = (
+        ViewEvent.objects.filter(
+            video=video, resident=resident, finished=False, active_at__gte=moment - VIEW_DEDUPE_WINDOW
+        )
+        .order_by("-active_at", "-pk")
+        .first()
+    )
+    if viewing is None:
+        return ViewEvent.objects.create(video=video, resident=resident, opened_at=moment, active_at=moment)
+    ViewEvent.objects.filter(pk=viewing.pk).update(active_at=moment)
+    return viewing
+
+
+def record_view(
+    video: Video, resident: Resident, now: datetime | None = None, *, viewing: ViewEvent | None = None
+) -> bool:
+    """Count a view (the player asks once a few seconds have actually played). One statement, so
+    two tabs reporting at once cannot both count. `viewing` is the player's (open_viewing): one
+    that has counted already is not counted again."""
+    moment = now or _now()
+    if viewing is not None and viewing.viewed_at is not None:
+        return False
     watch = _watch(video, resident)
     counted = (
         Watch.objects.filter(pk=watch.pk)
         .filter(Q(last_viewed_at__isnull=True) | Q(last_viewed_at__lt=moment - VIEW_DEDUPE_WINDOW))
         .update(views=F("views") + 1, last_viewed_at=moment)
     )
-    if counted:
-        ViewEvent.objects.create(video=video, resident=resident, viewed_at=moment)
+    if counted and viewing is not None:
+        ViewEvent.objects.filter(pk=viewing.pk).update(viewed_at=moment, active_at=moment)
+    elif counted:
+        ViewEvent.objects.create(
+            video=video, resident=resident, opened_at=moment, viewed_at=moment, active_at=moment
+        )
     return bool(counted)
 
 
-def save_position(video: Video, resident: Resident, position: float, now: datetime | None = None) -> Watch:
+# Seconds of play one report may add to a viewing whose film has no known length.
+MAX_REPORTED = 4 * 60 * 60.0
+
+
+def save_position(
+    video: Video,
+    resident: Resident,
+    position: float,
+    now: datetime | None = None,
+    *,
+    viewing: ViewEvent | None = None,
+    watched: float = 0.0,
+) -> Watch:
+    """Where the resident is in the video; and, for the player's `viewing`, the seconds of it that
+    have played since its last report (`watched`) and whether it has now reached the end."""
     watch = _watch(video, resident)
     duration = video.duration or 0
     watch.position = max(0.0, min(position, duration or position))
     watch.finished = bool(duration) and (duration - watch.position <= max(5.0, duration * FINISHED_MARGIN))
     watch.position_at = now or _now()
     watch.save(update_fields=["position", "finished", "position_at"])
+    if viewing is not None:
+        # One report adds no more than the whole film, whatever a player says.
+        played = max(0.0, min(watched, duration or MAX_REPORTED))
+        changes: dict[str, Any] = {"watched": F("watched") + played, "active_at": watch.position_at}
+        if watch.finished:
+            changes["finished"] = True
+        ViewEvent.objects.filter(pk=viewing.pk).update(**changes)
     return watch
 
 
@@ -1119,7 +1563,7 @@ def progress_by_video(resident: Resident, videos: Iterable[Video]) -> dict[int, 
 def continue_watching(resident: Resident, limit: int = 12) -> list[Video]:
     watches = (
         Watch.objects.filter(resident=resident, finished=False, position__gte=RESUME_FROM)
-        .filter(video__in=Video.objects.published())
+        .filter(video__in=Video.objects.released())
         .select_related("video__file", "video__series")
         .order_by("-position_at")[:limit]
     )
@@ -1130,12 +1574,12 @@ def trending(limit: int = 10, now: datetime | None = None) -> list[Video]:
     """The most unique viewers over the last week."""
     since = (now or _now()) - TRENDING_WINDOW
     rows = list(
-        ViewEvent.objects.filter(viewed_at__gte=since, video__in=Video.objects.published())
+        ViewEvent.objects.filter(viewed_at__gte=since, video__in=Video.objects.released())
         .values("video")
         .annotate(viewers=Count("resident", distinct=True), latest=Max("viewed_at"))
         .order_by("-viewers", "-latest")[:limit]
     )
-    videos = published().in_bulk([row["video"] for row in rows])
+    videos = released().in_bulk([row["video"] for row in rows])
     out = []
     for row in rows:
         video = videos[row["video"]]
@@ -1150,14 +1594,41 @@ class ViewStats:
     viewers: int
     views_last_week: int
     days: list[tuple[date, int]]
+    # How often the player was opened on it, a view or not.
+    opened: int = 0
+    # The views whose playing time was measured — every one since the player has reported it — of
+    # them those that reached the end, and the seconds an average one played.
+    measured: int = 0
+    finished: int = 0
+    average_watched: float | None = None
+    duration: float | None = None
 
     @property
     def peak(self) -> int:
         return max((n for _day, n in self.days), default=0)
 
+    @property
+    def finished_share(self) -> int | None:
+        """The share of the measured views that reached the end, in per cent."""
+        return round(100 * self.finished / self.measured) if self.measured else None
+
+    @property
+    def average_share(self) -> int | None:
+        """How much of the film an average view played, in per cent."""
+        if self.average_watched is None or not self.duration:
+            return None
+        return round(100 * min(self.average_watched / self.duration, 1))
+
 
 def view_stats(video: Video, days: int = 30, now: datetime | None = None) -> ViewStats:
     totals = video.watches.filter(views__gt=0).aggregate(views=Coalesce(Sum("views"), 0), viewers=Count("pk"))
+    measured = Q(viewed_at__isnull=False, watched__gt=0)
+    viewings = video.view_events.aggregate(
+        opened=Count("pk"),
+        measured=Count("pk", filter=measured),
+        finished=Count("pk", filter=measured & Q(finished=True)),
+        average_watched=Avg("watched", filter=measured),
+    )
     today = timezone.localdate(now or _now())
     first = today - timedelta(days=days - 1)
     per_day = dict(
@@ -1176,6 +1647,8 @@ def view_stats(video: Video, days: int = 30, now: datetime | None = None) -> Vie
         viewers=totals["viewers"],
         views_last_week=sum(n for day, n in series if day > today - timedelta(days=7)),
         days=series,
+        duration=video.duration,
+        **viewings,
     )
 
 
@@ -1214,12 +1687,29 @@ def view_counts(videos: Iterable[Video]) -> dict[int, tuple[int, int]]:
 
 
 def published() -> QuerySet[Video]:
+    """Out, or an upcoming premiere: what the lists that show premieres draw from."""
     return Video.objects.published().select_related("file", "series")
 
 
+def released() -> QuerySet[Video]:
+    """What may be opened: everything but an upcoming premiere."""
+    return Video.objects.released().select_related("file", "series")
+
+
+def upcoming() -> list[Video]:
+    """The premieres still to come, the soonest first."""
+    return list(Video.objects.upcoming().select_related("file", "series").order_by("premiere_at", "pk"))
+
+
+def newest_first() -> list[Any]:
+    """Newest on GAHKFlix first: by when it came out there, its premiere or its publishing."""
+    return [Greatest("published_at", Coalesce("premiere_at", "published_at")).desc(), "-pk"]
+
+
 def search(query: str) -> QuerySet[Video]:
-    """Every word must turn up somewhere: title, description, a tag, a credit or the series."""
-    videos = published()
+    """Every word must turn up somewhere: title, description, a tag, a credit or the series. Upcoming
+    premieres are left out: their description, tags and cast are not out yet."""
+    videos = released()
     for word in query.split()[:8]:
         videos = videos.filter(
             Q(title__icontains=word)
@@ -1234,15 +1724,38 @@ def search(query: str) -> QuerySet[Video]:
     return videos.distinct()
 
 
+def episode_counts(series_list: Iterable[Series]) -> dict[int, int]:
+    """How many episodes each series has out or coming, as its card says: an episode in parts is one
+    episode, and a trailer is none. Videos without a number count one each."""
+    numbers: dict[int, set[tuple[int | None, int | None, int]]] = defaultdict(set)
+    rows = (
+        published().filter(series__in=list(series_list)).values_list("series_id", "season", "episode", "pk")
+    )
+    for series_id, season, episode, pk in rows:
+        if episode != 0:
+            numbers[series_id].add((season, episode, pk) if episode is None else (season, episode, 0))
+    return {series_id: len(keys) for series_id, keys in numbers.items()}
+
+
 def series_with_episodes() -> QuerySet[Series]:
+    """Series with a published episode, an upcoming premiere included."""
     return Series.objects.filter(videos__in=Video.objects.published()).distinct()
 
 
 def episodes(series: Series) -> list[tuple[int | None, list[Video]]]:
-    """The published episodes, season by season, in order."""
+    """The published episodes, upcoming premieres included, season by season, in order: by number,
+    the trailer (0) first, an episode in one piece before its parts and the parts I to X ("0", "0.I",
+    "0.II", "1", "1.I", "2" …); those without a number last, oldest first. Autoplay goes on in this
+    order (next_episode)."""
     ordered = sorted(
         published().filter(series=series),
-        key=lambda v: (v.season or 0, v.episode or 10**6, v.display_date, v.pk),
+        key=lambda v: (
+            v.season or 0,
+            10**6 if v.episode is None else v.episode,
+            v.part or 0,
+            v.display_date,
+            v.pk,
+        ),
     )
     seasons: dict[int | None, list[Video]] = defaultdict(list)
     for video in ordered:
@@ -1251,11 +1764,13 @@ def episodes(series: Series) -> list[tuple[int | None, list[Video]]]:
 
 
 def series_cover(series: Series) -> Video | None:
-    """The episode whose pictures stand for the whole series: the first one."""
-    for _season, videos in episodes(series):
-        if videos:
-            return videos[0]
-    return None
+    """The episode whose pictures stand for the whole series: the first one out, else the first
+    upcoming premiere (whose thumbnail is shown as it is before its premiere, and no banner)."""
+    flat = [video for _season, videos in episodes(series) for video in videos]
+    # A trailer comes first in its season, but the series starts with its first episode: a trailer
+    # stands for it only where there is nothing else.
+    flat.sort(key=lambda video: video.is_trailer)
+    return next((video for video in flat if video.is_released), flat[0] if flat else None)
 
 
 def covers(series_list: Iterable[Series]) -> dict[int, Video]:
@@ -1269,11 +1784,39 @@ def covers(series_list: Iterable[Series]) -> dict[int, Video]:
 def next_episode(video: Video) -> Video | None:
     if video.series is None:
         return None
-    flat = [episode for _season, videos in episodes(video.series) for episode in videos]
+    flat = [
+        episode for _season, videos in episodes(video.series) for episode in videos if episode.is_released
+    ]
     ids = [episode.pk for episode in flat]
     if video.pk in ids and ids.index(video.pk) + 1 < len(flat):
         return flat[ids.index(video.pk) + 1]
     return None
+
+
+def up_next(video: Video, resident: Resident) -> Video | None:
+    """What autoplay starts after this video: the next episode, else a film the resident hasn't finished."""
+    if (episode := next_episode(video)) is not None:
+        return episode
+    finished = set(Watch.objects.filter(resident=resident, finished=True).values_list("video_id", flat=True))
+    newest = released().filter(series=None).order_by(*newest_first())[:50]
+    for candidate in [*similar(video), *trending(20), *newest]:
+        if (
+            candidate.series_id is None
+            and candidate.pk != video.pk
+            and candidate.file_id
+            and candidate.pk not in finished
+        ):
+            return candidate
+    # Everything seen: start over with the film watched longest ago.
+    rewatch = (
+        Watch.objects.filter(resident=resident, finished=True, video__in=released().filter(series=None))
+        .exclude(video=video)
+        .exclude(video__file=None)
+        .select_related("video__file")
+        .order_by(F("position_at").asc(nulls_first=True), "pk")
+        .first()
+    )
+    return rewatch.video if rewatch else None
 
 
 def similar(video: Video, limit: int = 12) -> list[Video]:
@@ -1284,7 +1827,7 @@ def similar(video: Video, limit: int = 12) -> list[Video]:
     if not (tags or residents or names):
         return []
     scores: dict[int, int] = defaultdict(int)
-    others = published().exclude(pk=video.pk)
+    others = released().exclude(pk=video.pk)
     if video.series_id:
         others = others.exclude(series_id=video.series_id)
     for pk in others.filter(tags__in=tags).values_list("pk", flat=True):
@@ -1294,40 +1837,43 @@ def similar(video: Video, limit: int = 12) -> list[Video]:
     ).values_list("pk", flat=True):
         scores[pk] += 1
     ranked = sorted(scores, key=lambda pk: -scores[pk])[:limit]
-    found = published().in_bulk(ranked)
+    found = released().in_bulk(ranked)
     return [found[pk] for pk in ranked if pk in found]
 
 
 def sort_date_ordering() -> list[Any]:
-    return [Coalesce("recorded_on", TruncDate("created_at")).desc(), "-pk"]
+    return [Coalesce("released_on", TruncDate("created_at")).desc(), "-pk"]
 
 
-def timeline() -> list[tuple[int, list[tuple[int, list[Video]]]]]:
-    """Every published video by year and month of its date, newest first."""
-    years: dict[int, dict[int, list[Video]]] = defaultdict(lambda: defaultdict(list))
+def timeline() -> list[tuple[int, list[tuple[int | None, list[Video]]]]]:
+    """Every published video by year and month of its date, newest first, upcoming premieres
+    included. A video dated only to its year comes after that year's months (month None)."""
+    years: dict[int, dict[int | None, list[Video]]] = defaultdict(lambda: defaultdict(list))
     for video in published().order_by(*sort_date_ordering()):
-        day = video.display_date
-        years[day.year][day.month].append(video)
-    return [(year, list(months.items())) for year, months in years.items()]
+        years[video.display_date.year][video.display_month].append(video)
+    return [
+        (year, sorted(months.items(), key=lambda item: 0 if item[0] is None else -item[0]))
+        for year, months in years.items()
+    ]
 
 
 def credits_of(resident: Resident) -> QuerySet[Video]:
-    return published().filter(cast__resident=resident).distinct()
+    return released().filter(cast__resident=resident).distinct()
 
 
 def credits_named(name: str) -> QuerySet[Video]:
-    return published().filter(cast__resident=None, cast__name__iexact=normalize_name(name.strip())).distinct()
+    return released().filter(cast__resident=None, cast__name__iexact=normalize_name(name.strip())).distinct()
 
 
 def tag_rows(limit: int = 4, minimum: int = 2) -> list[tuple[Tag, list[Video]]]:
     """The most used tags, each with its videos — the home page's genre rows."""
     tags = (
-        Tag.objects.filter(videos__in=Video.objects.published())
+        Tag.objects.filter(videos__in=Video.objects.released())
         .annotate(n=Count("videos", distinct=True))
         .filter(n__gte=minimum)
         .order_by("-n", Lower("name"))[:limit]
     )
-    return [(tag, list(published().filter(tags=tag).order_by("-published_at")[:20])) for tag in tags]
+    return [(tag, list(released().filter(tags=tag).order_by(*newest_first())[:20])) for tag in tags]
 
 
 def hero(candidates: list[Video], today: date | None = None) -> Video | None:

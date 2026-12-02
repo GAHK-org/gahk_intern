@@ -28,15 +28,22 @@ can put on a page.
 """
 
 import re
+import secrets
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import unquote
 
 import nh3
 from django.conf import settings
 from django.utils.safestring import SafeString, mark_safe
 from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
+from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 
+from . import embeds as embed_syntax
 from .links import shorten, title_for
+from .mentions import MENTION_RE, is_group, profile_url
 
 # The "default" preset — NOT "commonmark" or "gfm-like", both of which set html=True to be
 # spec-compliant. `default` gives tables and strikethrough, which the værelsesrunde results post
@@ -83,13 +90,16 @@ ALLOWED_TAGS = {
     "tr",
     "th",
     "td",
+    "span",  # only as a group @mention — see _mention
 }
 
 # No "*" bucket at all, unlike cms/sanitize.py: that means no style, no class, no id, and no event
 # handlers. `style` and `class` are the CSS-injection and break-the-layout surface, and `.prose-gahk`
 # already styles everything a post can contain.
 ALLOWED_ATTRS = {
-    "a": {"href", "title"},
+    # `data-mention` only ever as "resident" or "group" — see _filter_attribute.
+    "a": {"href", "title", "data-mention"},
+    "span": {"data-mention"},
     "img": {"src", "alt", "title"},
     "th": {"colspan", "rowspan", "scope"},
     "td": {"colspan", "rowspan"},
@@ -156,9 +166,161 @@ def _shorten_autolinks(state: object) -> None:
 _MD.core.ruler.push("shorten_autolinks", _shorten_autolinks)
 
 
-def _local_images_only(tag: str, attr: str, value: str) -> str | None:
-    """nh3 attribute filter: drop an image source that is not one of ours."""
+def _mention(state: StateInline, silent: bool) -> bool:
+    """markdown-it inline rule: `@[Navn](42)` becomes a link to resident 42's profile, and
+    `@[Gruppe](g55)` a highlighted span.
+
+    Runs before `link`, which would otherwise read the same token as `@` plus a link to "42".
+    """
+    if state.src[state.pos] != "@" or state.linkLevel > 0:
+        return False
+    match = MENTION_RE.match(state.src, state.pos, state.posMax)
+    if match is None:
+        return False
+    if not silent:
+        if is_group(match):  # an embedsgruppe has no page of its own to link to
+            state.push("html_inline", "", 0).content = '<span data-mention="group">'
+            state.push("text", "", 0).content = f"@{match.group(1)}"
+            state.push("html_inline", "", 0).content = "</span>"
+        else:
+            link = state.push("link_open", "a", 1)
+            link.attrs = {"href": profile_url(int(match.group(3))), "data-mention": "resident"}
+            link.markup = "mention"
+            state.push("text", "", 0).content = f"@{match.group(1)}"
+            state.push("link_close", "a", -1)
+    state.pos = match.end()
+    return True
+
+
+_MD.inline.ruler.before("link", "mention", _mention)
+
+
+def _embed_of(token: Token) -> embed_syntax.Embed | None:
+    if token.type != "image":
+        return None
+    source = token.attrGet("src")
+    return embed_syntax.parse(source) if isinstance(source, str) else None
+
+
+def _name_of(token: Token, kind: str, *, plain: bool) -> Token:
+    """The text an embed leaves where no widget is drawn: the name it was embedded under, with the
+    kind's icon in plain text (a notification: "📷 Julefrokost 2026")."""
+    name = token.content or kind
+    text = Token("text", "", 0)
+    text.content = f"{embed_syntax.KINDS[kind]} {name}" if plain else name
+    return text
+
+
+def _is_blank(children: list[Token]) -> bool:
+    return all(child.type in ("softbreak", "hardbreak") or not child.content.strip() for child in children)
+
+
+def _trimmed(children: list[Token]) -> list[Token]:
+    """Without the line breaks and spaces an embed taken out of its line leaves at either end."""
+    while children and _is_blank(children[:1]):
+        children = children[1:]
+    while children and _is_blank(children[-1:]):
+        children = children[:-1]
+    if children and children[0].type == "text":
+        children = [children[0].copy(content=children[0].content.lstrip()), *children[1:]]
+    if children and children[-1].type == "text":
+        children = [*children[:-1], children[-1].copy(content=children[-1].content.rstrip())]
+    return children
+
+
+def _paragraph(tokens: list[Token], children: list[Token]) -> list[Token]:
+    """`tokens` (paragraph_open, inline, paragraph_close) holding only `children`, or nothing when
+    they are blank: the text on one side of a widget."""
+    children = _trimmed(children)
+    if _is_blank(children):
+        return []
+    opening, inline, closing = tokens
+    return [opening.copy(), inline.copy(children=children), closing.copy()]
+
+
+def _embeds(state: StateCore) -> None:
+    """markdown-it core rule: put each feature's widget where the body embeds it (core.embeds).
+
+    The widgets come from whoever renders, in `env["embeds"]` (reference → HTML), because they are
+    drawn for a reader, from rows this module never sees. Each one the reader gets is drawn where it
+    stands, as a block of its own: its paragraph is split there (a widget inside a <p> is not HTML),
+    the text before it above the widget and the text after it below. The widget is put behind a
+    marker that render_markdown swaps for it once nh3 is done: nh3 would strip the widget's markup,
+    which is the renderer's own and not the author's. The marker carries a nonce drawn per render,
+    so text an author writes can never be taken for one.
+
+    Every other embed, or every one when there are no widgets (plain text, a page that draws none),
+    leaves its name as text. `env["place"] = False` leaves out the ones that have widgets instead:
+    the feed shows those under its excerpt. Only embeds in a paragraph are widgets; in a heading or a
+    table cell there is no room for one. `env["found"]` collects them in order (embed_references).
+    """
+    env = state.env
+    widgets: Mapping[str, str] | None = env.get("embeds")
+    place = env.get("place", True)
+    plain = env.get("plain", False)
+    found: list[str] = env.setdefault("found", [])
+    placed: list[tuple[str, str]] = env.setdefault("placed", [])
+    tokens = state.tokens
+    out: list[Token] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        paragraph = (
+            token.type == "paragraph_open"
+            and index + 2 < len(tokens)
+            and tokens[index + 1].type == "inline"
+            and tokens[index + 2].type == "paragraph_close"
+        )
+        inline = tokens[index + 1] if paragraph else token if token.type == "inline" else None
+        if inline is None or not any(_embed_of(child) for child in inline.children or ()):
+            out.append(token)
+            index += 1
+            continue
+        # The paragraph's text cut where each widget stands: runs[n] is the text before between[n],
+        # the reference of a widget drawn there, and the last run the text after the last widget.
+        runs: list[list[Token]] = [[]]
+        between: list[str] = []
+        for child in inline.children or ():
+            embed = _embed_of(child)
+            if embed is None:
+                runs[-1].append(child)
+                continue
+            reference = str(child.attrGet("src"))  # as written: core.embeds keys widgets by it
+            if paragraph:
+                found.append(reference)
+                if not plain and widgets is not None and reference in widgets:
+                    if place:
+                        between.append(reference)
+                        runs.append([])
+                    continue
+            runs[-1].append(_name_of(child, embed.kind, plain=plain))
+        if not paragraph:
+            inline.children = _trimmed(runs[0])
+            out.append(token)
+            index += 1
+            continue
+        out.extend(_paragraph(tokens[index : index + 3], runs[0]))
+        for reference, run in zip(between, runs[1:], strict=True):
+            marker = f"gahk-embed-{env.get('nonce', '')}-{len(placed)}"
+            placed.append((marker, reference))
+            block = Token("html_block", "", 0)
+            block.content = f"{marker}\n"
+            block.block = True
+            out.append(block)
+            out.extend(_paragraph(tokens[index : index + 3], run))
+        index += 3
+    state.tokens = out
+
+
+_MD.core.ruler.push("embeds", _embeds)
+
+
+def _filter_attribute(tag: str, attr: str, value: str) -> str | None:
+    """nh3 attribute filter: drop an image source that is not one of ours, and any mention marker
+    but the two _mention writes."""
     if tag == "img" and attr == "src" and not value.startswith(_LOCAL_IMAGE_PREFIXES):
+        return None
+    if attr == "data-mention" and value not in ("resident", "group"):
         return None
     return value
 
@@ -176,11 +338,17 @@ def _clean(html: str) -> str:
         # nofollow as well as noopener/noreferrer: these links are resident-authored, so the board
         # should not pass the kollegium's search-engine standing to whatever anyone links to.
         link_rel="noopener noreferrer nofollow",
-        attribute_filter=_local_images_only,
+        attribute_filter=_filter_attribute,
     )
 
 
-def render_markdown(source: str | None, *, with_images: bool = True) -> SafeString:
+def render_markdown(
+    source: str | None,
+    *,
+    with_images: bool = True,
+    embeds: Mapping[str, str] | None = None,
+    place_embeds: bool = True,
+) -> SafeString:
     """Render `source` to sanitized HTML, safe to output unescaped.
 
     The only function in the project that marks resident-authored content safe. Nothing else may —
@@ -192,6 +360,11 @@ def render_markdown(source: str | None, *, with_images: bool = True) -> SafeStri
     without them and shows one thumbnail instead. Stripping after the sanitiser is safe for the same
     reason `_SRCLESS_IMG` is — by then nh3 has normalised the markup, so this never sees author
     input, only tags nh3 itself emitted.
+
+    `embeds` are the widgets for what the body embeds (core.embeds), by reference: HTML the caller
+    drew from its own templates, never author input, which is why it is put in after nh3 rather than
+    through it. Each takes the place of its embed (see _embeds); an embed without one shows its name.
+    `place_embeds=False` leaves out the embeds that have widgets, for a feed that shows them apart.
     """
     if not source:
         return mark_safe("")  # nosec — a literal empty string
@@ -200,9 +373,14 @@ def render_markdown(source: str | None, *, with_images: bool = True) -> SafeStri
     # has just come out of `_clean` — nh3 with the allowlist above — on top of markdown-it running
     # with html=False. This is the single chokepoint every resident-authored body passes through, and
     # concentrating the risk in one reviewed line (and nowhere else) is the design.
-    cleaned = _SRCLESS_IMG.sub("", _clean(_demote_h1(_MD.render(source))))
+    env: dict[str, Any] = {"embeds": embeds, "place": place_embeds, "nonce": secrets.token_hex(8)}
+    cleaned = _SRCLESS_IMG.sub("", _clean(_demote_h1(_MD.render(source, env))))
     if not with_images:
         cleaned = _ANY_IMG.sub("", cleaned)
+    # The widgets go in last, into the markers _embeds left: after nh3, and after the image strip
+    # above, both of which are for the author's markup and would take the widgets' own apart.
+    for marker, reference in env.get("placed", []):
+        cleaned = cleaned.replace(marker, (embeds or {})[reference])
     return mark_safe(cleaned)  # noqa: S308  # nosec
 
 
@@ -214,7 +392,14 @@ def plain_text(source: str | None) -> str:
     """
     if not source:
         return ""
-    return nh3.clean(_MD.render(source), tags=set()).strip()
+    return nh3.clean(_MD.render(source, {"plain": True}), tags=set()).strip()
+
+
+def embed_references(source: str | None) -> list[str]:
+    """What `source` embeds where a widget can go (core.embeds), in order: `album:12`, `gahkflix:7`."""
+    env: dict[str, Any] = {}
+    _MD.parse(source or "", env)
+    return list(env.get("found", []))
 
 
 def _image_srcs(source: str) -> list[str]:
@@ -240,7 +425,7 @@ def image_sources(source: str) -> list[str]:
     """The images `source` will actually render, in document order.
 
     Filtered to our own origins, because that is what survives the sanitiser (see
-    `_local_images_only`) — so a caller counting these counts what a reader will see, not what the
+    `_filter_attribute`) — so a caller counting these counts what a reader will see, not what the
     author typed. Used by opslagstavlen to decide whether a post has enough pictures to be worth
     collapsing in the feed.
     """

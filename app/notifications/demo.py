@@ -5,7 +5,9 @@ something to show on a fresh checkout, in the states worth seeing:
 
   * unseen at every importance, Kritisk included (the coloured edge and the level word);
   * a grouped row naming two people, and one counting several ("3 personer reagerede");
-  * seen ones, which the list shows and the badge does not count;
+  * seen ones, which the page lists, and the dropdown and badge do not;
+  * a seen Kritisk one, which stays in the dropdown until it is marked done;
+  * two marked done, one of them Kritisk, for the page's "Færdige" tab (most recently done first);
   * one long expired, shown nowhere, so `purge_expired_notifications` has something to purge.
 
 Rows are written directly rather than through services.notify: that would apply preferences and
@@ -38,6 +40,9 @@ class _Row:
     url: str
     age: timedelta
     seen: bool = False
+    done: bool = False
+    # How long after the notification it was marked done.
+    done_after: timedelta = timedelta(minutes=20)
     expired: bool = False
     group_key: str = ""
     actors: tuple[Resident, ...] = ()
@@ -58,10 +63,10 @@ def _links(now: datetime) -> tuple[str, str, str, str, str, str]:
     event_title = events[0].title if events else "Fællesspisning"
     other_title = events[1].title if len(events) > 1 else "Brætspilsaften"
     notice = Notice.objects.order_by("-created_at").first()
-    notice_url = f"/intern/opslagstavle/{notice.pk}" if notice else "/intern/opslagstavle/"
+    notice_url = reverse("opslagstavle:detail", args=[notice.pk]) if notice else reverse("opslagstavle:board")
     post = QuickPost.objects.order_by("-created_at").first()
     if post is None:
-        return event_url, event_title, other_title, notice_url, "/intern/den-hurtige/", ""
+        return event_url, event_title, other_title, notice_url, reverse("den_hurtige:feed"), ""
     channel = channels.lookup(post.channel) or channels.DEFAULT
     return (
         event_url,
@@ -88,8 +93,18 @@ def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
                 Importance.KRITISK,
                 "Vandet lukkes torsdag kl. 9-12",
                 "VVS'eren skifter stigrør i opgang B. Fyld en kande inden.",
-                "/intern/",
+                reverse("dashboard"),
                 timedelta(minutes=25),
+            ),
+            # Read but not done: the one kind of read notification the dropdown keeps.
+            _Row(
+                categories.SYSTEM,
+                Importance.KRITISK,
+                "Elevatoren er ude af drift",
+                "Montøren kommer mandag. Brug trappen indtil da.",
+                reverse("dashboard"),
+                timedelta(hours=20),
+                seen=True,
             ),
             _Row(
                 categories.EVENTS_CHANGES,
@@ -136,13 +151,27 @@ def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
                 notice_url,
                 timedelta(days=3),
                 seen=True,
+                done=True,
+            ),
+            # Kritisk and done: gone from the dropdown too, and listed in Færdige before the row
+            # above, though it is older, because it was done more recently.
+            _Row(
+                categories.SYSTEM,
+                Importance.KRITISK,
+                "Varmen var lukket tirsdag",
+                "Fjernvarmen er tilbage. Luft ud i radiatorerne, hvis de ikke bliver varme.",
+                reverse("dashboard"),
+                timedelta(days=6),
+                seen=True,
+                done=True,
+                done_after=timedelta(days=5),
             ),
             _Row(
                 categories.REPAIRS,
                 Importance.NORMAL,
                 "Ny reparation meldt ind",
                 "Dryppende vandhane i køkken 2.",
-                "/intern/reparationer/",
+                reverse("reparationer:board"),
                 timedelta(days=50),
                 seen=True,
                 expired=True,
@@ -165,6 +194,7 @@ def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
                     # Long expired: past purge_expired's month too, so the purge finds it.
                     expires_at=now - timedelta(days=40) if spec.expired else now + timedelta(days=7),
                     seen_at=at + timedelta(minutes=10) if spec.seen else None,
+                    done_at=at + spec.done_after if spec.done else None,
                 )
             )
     Notification.objects.bulk_create(rows)

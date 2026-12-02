@@ -6,6 +6,15 @@ stays a separate **PHP + MariaDB** app on the same box. No SPA/API — one monol
 
 > Items marked **[you]** need your accounts/credentials (GitHub, Hetzner, Punktum dk) — I can't do them from here.
 
+**Three hosts.** This app is the intranet at the **root of `intern.gahk.dk`** (it used to be
+`gahk.dk/intern/`; here `/intern/…` and `/nyintern/…` are 404s like any unknown path). The public
+site **gahk.dk** is a separate app, `gahk_web`, on Hetzner Webhosting — its own runbook is
+gahk_web's `DEPLOY.md`. This app still holds the website's content and pushes it there; gahk.dk forwards its old intranet paths to intern.gahk.dk with a 308, query
+kept: `gahk.dk/intern/x` goes straight to `intern.gahk.dk/x` (prefix dropped; a GET there gets a page
+that forwards browsers the same way and shows the old installed app how to reinstall), and
+`/admin/…`, `/media/…`, … keep their path. MediaWiki has its own host, **wiki.gahk.dk** (§6), and
+gahk.dk forwards `/wiki/…` there. DNS: §7.
+
 ## 1. Local
 Prereqs: [`uv`](https://docs.astral.sh/uv/) (Python deps) + [`go-task`](https://taskfile.dev) + Node + Docker.
 ```
@@ -40,16 +49,22 @@ All are read from the environment (F-013); rotate everything at cutover (scope �
 ```
 DJANGO_SECRET_KEY=<64+ random chars>
 DJANGO_DEBUG=0
-DJANGO_ALLOWED_HOSTS=www.gahk.dk,gahk.dk
+DJANGO_ALLOWED_HOSTS=intern.gahk.dk
+CSRF_TRUSTED_ORIGINS=https://intern.gahk.dk
+SITE_URL=https://intern.gahk.dk                    # absolute links in mail and push payloads (default when DJANGO_DEBUG=0)
+PUBLIC_SITE_URL=https://gahk.dk                    # the public site, for "Til GAHK-forsiden" (default)
+GAHK_WEB_URL=https://gahk.dk                       # where the sync API is (default when DJANGO_DEBUG=0)
+GAHK_WEB_KEY=<64 random chars>                     # = [sync] key in gahk.dk's config.ini — see §4f
+# EDITOR_HINT_COOKIE_DOMAIN=.gahk.dk                # default; the "gahk_editor" hint cookie for gahk.dk's "Rediger siden"
 DATABASE_URL=postgres://gahk:<pw>@postgres:5432/gahk
-VISIT_COUNTER_HMAC_KEY=<random>
 SMTP_HOST=send.one.com  SMTP_USER=…  SMTP_PASSWORD=…  SMTP_PORT=587
-EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-DEFAULT_FROM_EMAIL=autosvar@gahk.dk               # ⚠ must be an alias of SMTP_USER — see below
-OELKAELDER_FROM_EMAIL=bierkeller@gahk.dk          # ⚠ second sender, same requirement
-TURNSTILE_SITE_KEY=…  TURNSTILE_SECRET_KEY=…      # Cloudflare Turnstile [you]
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend   # what core.mail's queue delivers through — see below
+MAIL_RATE_LIMIT=10                                # optional: bulk (alumneregninger, ølkælder) mails per 5 minutes; other mail is never held; one.com blocks at ~25
+MAIL_SENDER=besked@gahk.dk                        # optional (default); ⚠ must be SMTP_USER itself — see below
+DEFAULT_REPLY_TO=noreply@gahk.dk                  # optional (default): replies to mail of no group
 WIFI_PASSWORD=…  GOOGLE_CALENDAR_USER=…  GOOGLE_CALENDAR_PASSWORD=…
-INDSTILLING_EMAIL=indstillingen@gahk.dk           # recipient only, not a sender
+INDSTILLING_EMAIL=indstillingen@gahk.dk           # optional (defaults): the groups' addresses, which replies go to
+OELKAELDER_EMAIL=bierkeller@gahk.dk  REGNSKAB_EMAIL=regnskab@gahk.dk
 POSTGRES_PASSWORD=<pw>                            # for the compose postgres service
 OELKAELDER_KIOSK_IPS=<the till's server-observed source IP>   # confirm from access logs, NOT ipconfig
 VAPID_PUBLIC_KEY=…  VAPID_PRIVATE_KEY=…           # Web Push for Den Hurtige — see below
@@ -57,6 +72,7 @@ VAPID_ADMIN_EMAIL=autosvar@gahk.dk                # real address: push services 
 S3_BUCKET=…  S3_LOCATION=fsn1  S3_ACCESS_KEY=…  S3_SECRET_KEY=…   # media object storage — see §4c
 AWS_REQUEST_CHECKSUM_CALCULATION=when_required    # ⚠ required with the above — see §4c
 AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+ECONOMIC_APP_SECRET_TOKEN=…  ECONOMIC_AGREEMENT_GRANT_TOKEN=…   # e-conomic API, alumneregning — unset = every call 401s (no "demo" fallback outside DEBUG)
 ```
 Store real values in Coolify's secret manager / a vault — not in git.
 
@@ -69,21 +85,35 @@ would have to press the button again — settle on one pair before residents sta
 Push also requires HTTPS, which Traefik already terminates; on iOS the site must be added to the
 home screen before notifications are available at all.
 
-**Email — verify the senders, don't assume.** one.com authenticates as `SMTP_USER` and rejects any
-From address that account is not itself or an alias of:
-`550 5.7.1 [M9] User [it@gahk.dk] not authorized to send on behalf of <autosvar@gahk.dk>`. Both
-`DEFAULT_FROM_EMAIL` and `OELKAELDER_FROM_EMAIL` must therefore be added as aliases on the
-`SMTP_USER` mailbox in the one.com control panel (or pointed at `SMTP_USER` itself). Test each from
-inside the running container — this is the only way to confirm, since MX stays on one.com (§7) and
-the app relays through their smarthost, so existing SPF/DKIM for gahk.dk covers it with no new DNS:
+Push is bound to the **origin**. Subscriptions made while the intranet lived at gahk.dk/intern/ keep
+receiving (payload links are absolute, on `SITE_URL`, so a tap opens intern.gahk.dk), until gahk.dk's
+self-unregistering `/sw.js` removes the old worker. Residents then re-enable push on
+intern.gahk.dk, and install the home-screen app again from intern.gahk.dk — an app installed from
+gahk.dk is a different app (a new origin is a new app). The new one is called "GAHK Intern". Its
+manifest id is `/` (https://intern.gahk.dk/, one app for the whole site) and must never change once
+installed, since a new id splits installed apps; its start_url, `/den-hurtige/`, may. `/install`
+(public) has the steps per platform, the old app on gahk.dk shows a notice linking there, and
+logged-in residents on a phone get a banner pointing to it until they install or close it
+(spec/features/gahk-intern-app.md).
+
+**Email — one sending mailbox, then verify.** Give the app a one.com mailbox of its own,
+`MAIL_SENDER` (besked@gahk.dk), used for nothing but sending: `SMTP_USER`/`SMTP_PASSWORD` are its
+login, so the app never holds the password of a mailbox that matters. one.com rejects any From
+address the account is not itself or an alias of (`550 5.7.1 [M9] User [<account>] not authorized to
+send on behalf of <sender>`), and every mail goes out from `MAIL_SENDER`, so it must be the account.
+Each group's mails carry the group's name in front of that address and a Reply-To with the group's
+own address, so the group addresses need no alias. Give besked@ an auto-reply in one.com ("Denne
+adresse bliver ikke læst …") for whoever writes to it directly. Test from inside the running
+container — this is the only way to confirm, since MX stays on one.com (§7) and the app relays
+through their smarthost, so existing SPF/DKIM for gahk.dk covers it with no new DNS:
 ```
-python manage.py sendtestemail you@example.com                       # exercises DEFAULT_FROM_EMAIL
-DEFAULT_FROM_EMAIL=$OELKAELDER_FROM_EMAIL python manage.py sendtestemail you@example.com
+python manage.py check_mail_server you@example.com
 ```
-Exit 0 = delivered. A failure here is otherwise near-invisible in the UI: the mails are best-effort
-so the app keeps working, and only the server log records the rejection. The one exception is
-password reset — Django's built-in view does not suppress errors, so a bad `DEFAULT_FROM_EMAIL`
-turns "glemt kodeord" into a 500 for the resident.
+`check_mail_server` sends straight through the real backend, past the app's mail queue, and fails with
+the server's answer; no error = the server accepted it. (`sendtestemail` would only queue the mail:
+every mail goes through `core.mail`'s outbox.) In running use, a refused mail fails the
+`core.tasks.deliver_mail` job on the worker-jobs page and is listed on Administration → Mails
+(`/admin/mails`), where it can be sent again once the cause is fixed.
 
 ## 3. CI (GitHub Actions — `.github/workflows/ci.yml`) **[you: create the repo]**
 Fresh repo (do **not** import the legacy history — it contains plaintext secrets, scope §5). Jobs:
@@ -100,10 +130,10 @@ Fresh repo (do **not** import the legacy history — it contains plaintext secre
    The **`photo-album-cache` volume** (`/app/cache`, `PHOTO_ALBUM_CACHE_DIR`) holds local copies of
    photo-album thumbnails and HD images, at most ~5 GB (`PHOTO_ALBUM_CACHE_THUMBNAIL_MB`,
    `PHOTO_ALBUM_CACHE_HD_MB`). It also holds, under `attachments/`, the photos on live Den Hurtige
-   messages and recent opslag (`MEDIA_CACHE_DIR`, defaulting to the same directory;
-   `MEDIA_CACHE_ATTACHMENTS_MB`, default 2 GB), and under `gahkflix/` GAHKFlix's thumbnails,
-   banners and candidate frames (`GAHKFLIX_CACHE_MB`, default 1 GB). It is only a cache: losing it
-   costs a cold start, nothing else.
+   messages and recent opslag and every avatar's profile thumbnail (`MEDIA_CACHE_DIR`, defaulting to
+   the same directory; `MEDIA_CACHE_ATTACHMENTS_MB`, default 2 GB), and under `gahkflix/`
+   GAHKFlix's thumbnails, banners and candidate frames (`GAHKFLIX_CACHE_MB`, default 1 GB). It is
+   only a cache: losing it costs a cold start, nothing else.
 4. `web` runs `migrate` on start then uvicorn; Coolify/Traefik terminates TLS and proxies HTTP and WebSocket traffic to :8000.
 5. `Scaleway` is the fallback if you prefer a first-party managed Postgres.
 
@@ -135,7 +165,7 @@ arrive** (Traefik v3's default `readTimeout`). Measured on 2026-10-19: a body dr
 got a 502 after 61 s. That is what stopped the Dropbox album "Bornholm med GAHK - April 06" (3.2 GB)
 twelve times while every album under 540 MB went through. The import script, the import page and
 the album upload (for files of 8 MB or more) now send straight to the bucket in parts
-(`photo_album/direct_upload.py`), as Arkiv does — which in the browser needs the bucket's CORS rule
+(`photo_album/direct_upload.py`), as GAHKFlix does — which in the browser needs the bucket's CORS rule
 (§4c). Every other form still meets the minute. Raising it is a Coolify setting (the proxy's
 configuration, e.g. `--entrypoints.https.transport.respondingTimeouts.readTimeout=3600s`), not
 something this repository controls.
@@ -157,7 +187,7 @@ the next page load as before. A shared layer is also what would make those live.
 Traefik proxies the WebSocket upgrade with no configuration; a proxy that refused it would leave
 Den Hurtige on its old 5-second poll and every other page as it was before.
 
-### 4a. Deploys: CI builds the image, the server pulls it
+### 4a. Deploys: CI builds the image, then asks Coolify to deploy it
 
 Coolify does not build anything. The flow is:
 
@@ -165,10 +195,11 @@ Coolify does not build anything. The flow is:
    `ghcr.io/gahk-org/gahk_intern:sha-<commit>`; once lint, typecheck, migrations, test and build have
    passed, `publish` points **`:main`** at it — a retag, so production runs the tested bytes.
    `security` does not gate it: a fresh advisory should not freeze deploys, least of all the fix.
-2. On the server, `gahk-autodeploy.timer` runs `deploy/autodeploy/gahk-autodeploy.sh` every three
-   minutes. It pulls `:main`; when the image differs from the last one it deployed, it calls the
-   **local** Coolify API to redeploy the app, and Coolify's `docker compose up` recreates `web`,
-   `worker`, `worker-media` and `beat` on the new image (the migration gate in `docker-compose.prod.yml` still applies).
+2. `publish` then calls Coolify's deploy webhook. Coolify checks out that commit of `main` for
+   `docker-compose.prod.yml`, and its `docker compose up` recreates `web`, `worker`, `worker-media`
+   and `beat` on the new image (the migration gate in `docker-compose.prod.yml` still applies). So
+   compose-file changes and the image they go with always deploy together. When two merges race,
+   only the run for `main`'s tip moves `:main` and deploys.
 3. Coolify pulls the image before it stops the running containers, so a redeploy from Coolify by
    hand also runs the newest published image, and an unreachable GHCR fails the deploy with the old
    version still up. That takes **Coolify 4.3.19 or later**: earlier versions stop first and then
@@ -177,42 +208,30 @@ Coolify does not build anything. The flow is:
    that fails to start (a broken migration, a crash on boot) still takes the site down: Coolify has
    no rolling updates for Docker Compose apps.
 
-**Why pull, not a webhook from CI:** a webhook means a Coolify token in GitHub's secrets, i.e. a
-credential for the server held by GitHub. This way GitHub holds nothing for the server; the Coolify
-token never leaves it, and the only thing the server trusts GitHub for is the image.
-
-**The cost:** up to ~3 minutes between a green `main` and the deploy starting.
+**GitHub holds a Coolify token** for this, as a repository secret. It has only the **deploy**
+permission, so the most it can do is redeploy what `main` already says, and pull requests from
+forks never see it.
 
 #### Setting it up **[you]**
 
-1. **GHCR access.** After the first `publish`, the package appears under the org's Packages. Either
-   make it public (Package settings → Change visibility; the repo is public already), or keep it
-   private and, on the server as root, `docker login ghcr.io` with a classic token holding only
-   `read:packages`.
-2. **Coolify**, 4.3.19 or later (step 3 above). In the app's settings, turn **Auto Deploy off** — a push to `main` would otherwise
-   deploy straight away, before CI has published the image. Enable the API (Settings → Advanced) and
-   create a token with only the **deploy** permission. Note the app's UUID (last segment of its URL).
-3. **The timer**, on the server as root:
-   ```sh
-   install -m 755 deploy/autodeploy/gahk-autodeploy.sh /usr/local/bin/gahk-autodeploy
-   install -m 644 deploy/autodeploy/gahk-autodeploy.{service,timer} /etc/systemd/system/
-   install -m 600 deploy/autodeploy/gahk-autodeploy.env.example /etc/gahk-autodeploy.env
-   $EDITOR /etc/gahk-autodeploy.env          # COOLIFY_TOKEN, COOLIFY_APP_UUID
-   systemctl daemon-reload && systemctl enable --now gahk-autodeploy.timer
-   ```
-   The first run deploys once (it has no record of a previous image). Watch it with
-   `journalctl -u gahk-autodeploy -f`; `systemctl list-timers gahk-autodeploy` shows the next run.
-   The timer runs the installed copy, so re-run the first `install` line whenever the script
-   changes.
+1. **GHCR access.** The package is public (Package settings → Change visibility; the repo is public
+   already), so the server pulls without logging in.
+2. **Coolify**, 4.3.19 or later (step 3 above).
+   - In the app's settings, turn **Auto Deploy off**: a push to `main` would otherwise deploy
+     straight away, with the image from before CI has published the new one.
+   - Settings → Advanced: enable **API Access**. Keys & Tokens → API tokens: create a token with
+     only the **deploy** permission.
+   - Copy the app's **Deploy Webhook** URL from its Webhooks tab.
+3. **GitHub**, repo Settings → Secrets and variables → Actions: add `COOLIFY_TOKEN` (the token) and
+   `COOLIFY_WEBHOOK` (the URL). Without them the `publish` job fails at its deploy step, so a
+   missing deploy shows up as a red run.
 
 **Rolling back:** set `IMAGE_TAG=sha-<good commit>` in the app's Coolify environment and redeploy.
-While it is set, new `:main` images still trigger deploys, but they redeploy the pinned one; remove
+While it is set, merges to `main` still trigger deploys, but they redeploy the pinned one; remove
 the variable (and redeploy) once a fix is on `main`. Reverting on `main` also works, it just waits
 for CI.
 
-**A deploy that fails is not retried** by the timer — it records the image once Coolify has accepted
-the request, so a broken migration is not re-run every three minutes. Fix forward, or redeploy from
-Coolify by hand.
+**A deploy that fails is not retried.** Fix forward, or redeploy from Coolify by hand.
 
 ### 4b. Scheduled tasks (Celery Beat → worker)
 
@@ -235,16 +254,20 @@ idempotent, so a retry or an overlapping run is harmless.
 
 | Celery task | Schedule | Why |
 | --- | --- | --- |
+| `cms.tasks.sync_gahk_web` | Every 2 min | Compares gahk.dk's content revision with intern's and publishes again on a mismatch, then pulls gahk.dk's outbox (optagelse applications, visit counts) and acknowledges it. See §4f. |
+| `cms.tasks.rebuild_gahk_web` | Daily 00:05 | gahk.dk renders its pages again, so "kommende begivenheder" drops yesterday's. |
+| `cms.tasks.nudge_gahk_web_update` | Every 15 min, from :01 | Asks the webhost to update its code from GitHub's production release. Its **only** update trigger — there is no cron job on the webhost. |
 | `admissions.tasks.purge_expired_applications` | Daily 03:20 | Enforces the one-year application retention policy. |
 | `opslagstavle.tasks.purge_orphaned_images` | Daily 03:40 | Removes unused compose-toolbar image uploads. |
 | `reparationer.tasks.archive_finished_repairs` | Daily 03:50 | Archives completed repairs after 30 days. |
 | `events.tasks.purge_expired_events` | Daily 04:00 | Enforces event retention. |
 | `ak.tasks.apply_monthly_assessment` | Day 1, 04:10 | Books the AK deduction for the month that just ended, from that month's final alumneliste. A month is charged once it is over, not as it starts: the list in effect on the 1st is still the one copied forward, so charging then kept a −2 on residents removed later in the month. |
+| `photo_album.tasks.purge_orphaned_import_archives` | Daily 04:15 | Deletes import ZIPs under `photo-album-imports/` that no import refers to, two days after they were stored: an upload straight to the bucket that was finished but never submitted. The bucket's lifecycle rule only aborts *unfinished* multipart uploads. |
 | `photo_album.tasks.purge_expired_downloads` | Daily 04:20 | Removes album ZIPs and their rows seven days after they were built. |
 | `photo_album.tasks.purge_expired_media` | Daily 04:30 | Removes expired pending and binned photo-album media. **04:30, not 04:10** — it collided with the AK assessment on the 1st of every month. |
-| `core.tasks.purge_worker_job_logs` | Daily 04:40 | Deletes the stored per-job logs (`core.WorkerJobLog`, shown on `/admin/worker-jobs`) of successful jobs after 30 days. Logs of other jobs (failed, revoked, unfinished) are kept, except that per task and state only the newest 1000 are safe: older ones beyond them go once 60 days old. |
+| `core.tasks.purge_worker_job_logs` | Daily 04:40 | Deletes the stored per-job logs (`core.WorkerJobLog`, shown on `/admin/worker-jobs`) of successful jobs after 35 days. Logs of other jobs (failed, revoked, unfinished) are kept, except that per task and state only the newest 1000 are safe: older ones beyond them go once 60 days old. |
 | `core.tasks.close_lost_jobs` | Hourly, :35 | Marks as failed the jobs Celery still has as running past their hard time limit (plus ten minutes): a worker killed outright records nothing, so its job stayed "Kører" on `/admin/worker-jobs` for good and, with Celery leaving `date_done` empty on a running job, was never purged either. |
-| `core.tasks.purge_worker_job_results` | Daily 04:45 | Deletes successful jobs from the result backend (`celery_taskmeta`) after 30 days. Replaces Celery's own `celery.backend_cleanup` (off: `CELERY_RESULT_EXPIRES = None`), which deleted failed jobs after a day too. Other jobs (failed, revoked, unfinished) are kept, except that per task name and status only the newest 1000 are safe: older ones beyond them go once 60 days old. |
+| `core.tasks.purge_worker_job_results` | Daily 04:45 | Deletes successful jobs from the result backend (`celery_taskmeta`) after 35 days — longer than any month, so the monthly summary on the 1st still counts the whole month. Replaces Celery's own `celery.backend_cleanup` (off: `CELERY_RESULT_EXPIRES = None`), which deleted failed jobs after a day too. Other jobs (failed, revoked, unfinished) are kept, except that per task name and status only the newest 1000 are safe: older ones beyond them go once 60 days old. |
 | `core.tasks.purge_delivered_broker_messages` | Daily 04:50 | Deletes acknowledged rows from `kombu_message`. The SQLAlchemy transport never removes a message it has delivered — it only flips `visible` — so without this the broker table is pure accumulation. Runs last, so one night's sweeps stay visible while they are still running. |
 | `photo_album.tasks.process_pending_media` | Daily 02:00 | Recovery sweep for derivative builds whose queued task was lost. |
 | `photo_album.tasks.backfill_media_hashes` | Daily 02:40 | Hashes originals stored before SHA-256 hashing existed, for at most 20 minutes a night, so duplicate detection knows them too, then records the size of originals stored before sizes were (one HEAD request each) in what is left of those 20 minutes. Replaces the manual `backfill_photo_album_hashes` deploy step; once every row is done it finds nothing to do. |
@@ -252,13 +275,14 @@ idempotent, so a retry or an overlapping run is harmless.
 | `photo_album.tasks.measure_photo_album_storage` | Daily 05:00 | Lists the bucket's photo-album prefixes into a `StorageReport` for the admin dashboard (Administration → Fotoalbum): bytes by kind, by album, older versions, and files no item points at. A few minutes for the whole archive; the dashboard's "Mål igen" runs it at once. Keeps a year of reports. |
 | `photo_album.tasks.fail_stalled_downloads` | Every 15 min, from :05 | Closes out ZIP builds no worker came back to. A worker killed outright runs no handler, so its row stays `BUILDING` — never collected, and the album page keeps reloading itself every five seconds waiting for it. A running build records its progress at least every 30 seconds, so "stalled" means no progress for 15 minutes, however long the build has run; a job still `QUEUED` after 12 hours counts too. |
 | `photo_album.tasks.fail_stalled_imports` | Every 15 min, from :10 | The same for ZIP imports, which otherwise kept the import page and the Dropbox script waiting on "building" for good. Also deletes the uploaded ZIP the dead job left in the bucket. |
+| `photo_album.tasks.fail_stalled_merges` | Every 15 min, from :07 | The same for album merges, which the album page is waiting on. A merge is one transaction, so a dead one has changed nothing. |
 | `gahkflix.tasks.recover_stalled` | Every 15 min, from :13 | Sends a GAHKFlix encode again when its worker stopped reporting (no heartbeat for 15 minutes) or its queued message was lost; after three attempts the upload is marked failed and the uploader told. |
 | `gahkflix.tasks.housekeeping` | Daily 04:25 | Deletes GAHKFlix videos 30 days after they were binned and drafts not published 90 days after their upload, with all their files, and lets change requests nobody decided within 30 days expire. Then deletes stored files under `gahkflix/` that no row refers to once they are two days old — an upload whose tab closed before it was saved, or whatever a crashed worker left. **It refuses, and deletes nothing, when more than half of what is stored would go**: that means the database does not belong to the bucket. |
 | `gahkflix.tasks.weekly_draft_reminders` | Mondays 10:05 | Reminds each uploader of their drafts more than a week old, and sends the administrators and Fotogruppen an overview of all of them. In the day, unlike the sweeps: people read these. |
 | `gahkflix.tasks.warn_expiring_drafts` | Daily 10:15 | The day before an unpublished draft is deleted, warns its uploader and the administrators — once. |
 | `events.tasks.remind_rsvp_deadlines` | Daily 17:00 | Sends due RSVP reminders. |
 | `oelkaelder.tasks.send_monthly_statements` | Day 1, 06:10 | Mails every active ølkælder account its previous calendar month, like the AK charge above. **Sends real mail to residents** — the only task here that does. |
-| `core.tasks.send_admin_dummy_notification` | Daily 08:00 and 16:00 | **Temporary, and deliberately still here.** Mails every administrator and superuser twice a day to prove Beat and the worker are alive in production. Delete this entry and `core.tasks.send_admin_dummy_notification` once that is confirmed — nothing else depends on it. |
+| `core.tasks.send_admin_monthly_summary` | Day 1, 09:05 | Mails everyone with Django-admin access (superusers and accepted administrators) a summary: how many jobs ran and failed in the month that just ended, failures by type, and who holds superuser, administrator and the other roles now, with the Django-admin grants decided during the month. Replaced the twice-daily test mail that proved Beat and the worker were alive; core migration 0016 deletes that mail's stored Beat row. |
 
 **Delete the matching Coolify Scheduled Tasks in the same deploy, not afterwards.** Coolify runs
 them *inside the already-running `web` container*, so nothing here can see them or turn them off,
@@ -315,7 +339,7 @@ Uploads live in an S3-compatible bucket rather than the `media` volume. **`S3_BU
 switch** — there is no second flag and no half-enabled state.
 
 **`MEDIA_URL` stays `/media/`, permanently.** It is a prefix of content stored in the *database*:
-`cms.Page.background_image` is a CharField holding the URL string outright, the CMS toolbar writes
+`cms.Page.background_image` is a CharField holding the URL string outright, the Hjemmeside editor writes
 `<img src="/media/…">` into page bodies, and opslag bodies embed the same in Markdown. Repointing it
 at the bucket host makes those images vanish (the sanitiser drops a src it does not recognise) and
 makes the next edit of an existing opslag release its images for `purge_notices` to delete a day
@@ -338,9 +362,8 @@ docker exec <web> python manage.py check                      # core.E007-E009 s
 docker exec <web> sh -c 'find /app/media -type f | wc -l'     # baseline count
 docker exec <web> python manage.py audit_media --limit 5      # baseline, and note "Present"
 ```
-Then, logged **out**: a public CMS page still shows its images, and `/media/profile_pictures/<real>`
-redirects to the login page. Logged **in**: that same URL returns the image. A missing front-page
-image here is the auth gate's prefix list, not storage.
+Then, logged **out**: `/media/profile_pictures/<real>` redirects to the login page. Logged **in**:
+that same URL returns the image, and so does an image from the Hjemmeside library.
 
 **Stage 2 — migrate, app still serving from disk.** Inject the bucket for the single command:
 ```
@@ -403,15 +426,15 @@ broken on the live site today, independently of any of this, and are a separate 
 
 #### The bucket needs a CORS rule for uploads from the browser
 
-Arkiv and GAHKFlix send files **straight from the browser to Hetzner** (`arkiv/uploads.py`,
-`gahkflix/uploads.py`) — a 2 GB video cannot go through the app server. So does the photo album,
+GAHKFlix sends files **straight from the browser to Hetzner** (`gahkflix/uploads.py`) — a 2 GB
+video cannot go through the app server. So does the photo album,
 for a ZIP on the import page and for any photo or video of 8 MB or more
 (`photo_album/direct_upload.py`): the proxy cuts an upload that takes more than a minute (§4). They
-share the bucket, so the one rule below covers all three. Those requests are cross-origin, from
-`https://gahk.dk` to `https://<bucket>.<loc>.your-objectstorage.com`, so the bucket has to say the
+share the bucket, so the one rule below covers both. Those requests are cross-origin, from
+`https://intern.gahk.dk` to `https://<bucket>.<loc>.your-objectstorage.com`, so the bucket has to say the
 origin is allowed or the browser refuses to send them. Without the rule the photo album falls back
 to posting the file through the app as before, which works for anything that goes in within the
-minute; Arkiv and GAHKFlix have no such fallback.
+minute; GAHKFlix has no such fallback.
 
 **Nothing in dev or CI can catch a missing rule**, because the local path never leaves the app: the
 symptom is uploads failing in production only, with a CORS error in the browser console and nothing
@@ -422,7 +445,7 @@ docker exec <web> python manage.py shell -c "
 from django.core.files.storage import storages
 s = storages['default']; c = s.connection.meta.client
 c.put_bucket_cors(Bucket=s.bucket_name, CORSConfiguration={'CORSRules': [
-  {'AllowedOrigins': ['https://gahk.dk', 'https://www.gahk.dk'],
+  {'AllowedOrigins': ['https://intern.gahk.dk'],
    'AllowedMethods': ['POST', 'PUT', 'DELETE'],
    'AllowedHeaders': ['*'],
    'ExposeHeaders': ['ETag'],
@@ -431,28 +454,24 @@ c.put_bucket_cors(Bucket=s.bucket_name, CORSConfiguration={'CORSRules': [
 print(c.get_bucket_cors(Bucket=s.bucket_name)['CORSRules'])"
 ```
 
-`POST` for Arkiv's presigned policy and for the photo album's multipart uploads, which Uppy
+`POST` for GAHKFlix's presigned policy and for the photo album's multipart uploads, which Uppy
 (`@uppy/aws-s3`) starts and completes itself; `PUT` for their parts; `DELETE` to abort one that
 failed or was cancelled. The server signs each of those requests for the one key it chose
 (`photo_album/direct_upload.py`). `ETag` must be exposed: Uppy reads each part's ETag to complete
-the upload. Only those origins. **Reading needs no
+the upload. Only that origin: gahk.dk does not run this app. **Reading needs no
 CORS** — a download is a top-level navigation to a redirect, not a `fetch`. Widening
 `AllowedMethods` to `GET` or `AllowedOrigins` to `*` would let any page on the internet script
 requests against the bucket with a stolen presigned URL; there is no reason to.
 
-#### `arkiv-zip/` needs a lifecycle rule
+#### The bucket's lifecycle rules
 
-"Hent valgte" builds the zip **into the bucket** and then redirects to it, like every other download
-in Arkiv. So the prefix fills up with archives that are, by construction, disposable: every one can
-be rebuilt from the rows, and `selection_key` names each after the selection it holds, so a rebuilt
-one lands under the same key.
-
-Nothing deletes them, so they need a rule — and **the bucket is versioned, which changes what a
-rule means.** On a versioned bucket `Expiration` does not delete anything: it writes a delete marker
-and the object becomes a *noncurrent version*, which lives until a `NoncurrentVersionExpiration`
-rule covering that prefix removes it. An expiry rule on its own therefore frees nothing and is worth
-exactly the storage it does not reclaim. That was the state `media/` had been in since the bucket
-was created.
+A photo album ZIP download is built **into the bucket** (`photo-album-zips/`) and then redirected
+to. Those archives are disposable by construction, and a worker outage can leave one behind, so the
+prefix needs a rule — and **the bucket is versioned, which changes what a rule means.** On a
+versioned bucket `Expiration` does not delete anything: it writes a delete marker and the object
+becomes a *noncurrent version*, which lives until a `NoncurrentVersionExpiration` rule covering that
+prefix removes it. An expiry rule on its own therefore frees nothing and is worth exactly the
+storage it does not reclaim. That was the state `media/` had been in since the bucket was created.
 
 The whole rule set is declared in `core/management/commands/sync_bucket_lifecycle.py` and applied by
 running it. **Do not hand-edit the configuration in a console.**
@@ -465,34 +484,34 @@ docker exec <web> python manage.py sync_bucket_lifecycle
 Idempotent, and it **merges**: any rule whose ID the command does not declare is carried through
 untouched, because `put_bucket_lifecycle_configuration` replaces the *entire* configuration and the
 naive call silently drops every rule it does not mention. That trap is why this is a command rather
-than a snippet somebody pastes into a shell.
+than a snippet somebody pastes into a shell. The one exception is `RETIRED`: IDs the command used to
+declare, which it removes, because otherwise a rule taken out of the file would stay on the bucket
+for ever as if somebody had added it by hand.
 
 | ID | Prefix | What it does |
 | --- | --- | --- |
 | `abort-incomplete-uploads` | (all) | aborts stalled multipart uploads after 7 days — including an import archive the Dropbox script stopped sending halfway |
-| `expire-noncurrent-arkiv` | `arkiv/` | purged originals actually go, 30 days later |
-| `expire-noncurrent-arkiv-thumb` | `arkiv-thumb/` | derived, so 1 day |
-| `expire-noncurrent-arkiv-preview` | `arkiv-preview/` | derived, so 1 day |
-| `expire-built-zips` | `arkiv-zip/` | marks built zips at 7 days, purges the version a day later |
-| `expire-built-zip-markers` | `arkiv-zip/` | clears the delete markers that leaves |
+| `expire-photo-album-zips` | `photo-album-zips/` | marks built zips at 7 days, purges the version a day later |
+| `expire-photo-album-zip-markers` | `photo-album-zips/` | clears the delete markers that leaves |
 | `expire-noncurrent-versions` | `media/` | 30 days |
+| `expire-media-markers` | `media/` | clears the delete markers once their versions are gone |
+| `expire-noncurrent-photo-album` | `photo-album/` | deleted photos and videos actually go, 30 days later |
+| `expire-noncurrent-photo-album-imports` | `photo-album-imports/` | an import ZIP is already in its album when it is deleted, so 1 day |
+| `expire-noncurrent-gahkflix` | `gahkflix/` | deleted and purged films actually go, 30 days later |
+| `expire-photo-album-markers`, `expire-photo-album-imports-markers`, `expire-gahkflix-markers` | the same | clears the delete markers |
+| `retire-arkiv`, `retire-arkiv-thumb`, `retire-arkiv-preview`, `retire-arkiv-zip` | `arkiv/`, `arkiv-thumb/`, `arkiv-preview/`, `arkiv-zip/` | temporary: empties what Arkiv left, see below |
+| `retire-arkiv-markers`, `retire-arkiv-thumb-markers`, … | the same | clears the delete markers that leaves |
 | `expire-noncurrent-backups` | `data/` | makes Coolify's own deletions free the bytes, after 7 days |
 | `expire-backup-markers` | `data/` | clears those delete markers |
 
-Prefixes are matched literally, so `arkiv/` does not cover `arkiv-thumb/`; a bare `arkiv` prefix
-would cover all four and overlap, and providers differ on how overlapping rules resolve. One rule
-per prefix, spelled out. `Days` and `ExpiredObjectDeleteMarker` cannot share one `Expiration` block
+Prefixes are matched literally, so `photo-album/` does not cover `photo-album-zips/`; a bare prefix
+would overlap other rules, and providers differ on how overlapping rules resolve. One rule per
+prefix, spelled out. `Days` and `ExpiredObjectDeleteMarker` cannot share one `Expiration` block
 — S3 rejects it — which is why the marker cleanups are separate rules on the same prefix.
 
 **Nothing expires a backup on a clock**, deliberately. Coolify decides which dumps to keep, per
 resource, in its own UI; a rule here would be a second authority deleting backups on a different
 schedule, and if the two disagreed the bucket would win silently.
-
-**`NoncurrentDays: 30` on `arkiv/` is the retention behind "Slet permanent".** The button destroys
-the row and calls `delete_object`; versioning turns that into a delete marker, so the bytes are
-recoverable by version id for another month and are billed for that long. That is a deliberate net
-against an operator mistake, not an accident — but it does mean "permanent" means "within a month",
-and if the kollegium ever needs a real erase-on-request, this number is where it lives.
 
 Seven days for a built zip is arbitrary and safe: the cost of being wrong is one rebuild. The
 `AbortIncompleteMultipartUpload` half matters more than it looks — a worker killed mid-upload leaves
@@ -500,48 +519,43 @@ a part-uploaded archive, and this is what stops those being billed indefinitely.
 *corrupt* object: a multipart upload only becomes visible when it completes, which is what makes the
 "already built?" check trustworthy.)
 
-**`audit_media` and `unreferenced_keys` do not see `arkiv-zip/`**, and must not learn to: the former
-is scoped to `media/`, and the latter asks only about `arkiv/` hashes. A sweep that decided a built
-zip was an orphan would be right, and deleting it would still be pointless churn against a rule that
-already does the job.
-
 **Backups live under `data/coolify/`, not `backups/`** (§4d), and the rule they need is only the
 noncurrent half: Coolify decides which dumps to keep, and versioning is what stops its deletions
 actually freeing anything.
 
-#### What the batch-download caps are for now
+#### Removing Arkiv
 
-`arkiv/views.py` caps a selection at `MAX_SELECTED_BYTES` (500 MB) and `MAX_SELECTED_FILES` (200).
-Since the zip became an object these bound **the build** — reading the members out of the bucket and
-writing the archive back, all inside `fsn1` — plus the temporary file it is assembled in. The
-recipient's connection is no longer involved at all: they are redirected, and Hetzner serves them.
+Arkiv was removed with nothing migrated. The migration that removes it (`core.0020_drop_arkiv_tables`)
+drops its tables and **cannot be undone**: afterwards the folder tree and file names are gone, and the
+objects under `arkiv/` are bare sha256 keys that nothing can match to a file. So, in this order:
 
-That is a real change in what the numbers mean. They used to be at the mercy of a resident's hotel
-wifi, which is unmeasurable; they are now bounded by our own internal bandwidth, which is
-measurable. So raising them is a reasonable conversation — measure a large build first. There is no
-request timeout to raise with them since uvicorn replaced Daphne and its `-t 60`.
-
-**But understand what that now costs, because it is not what it used to cost.** Under gunicorn a
-long request tied up one of three worker *processes* and the other two carried on. uvicorn is a
-single process: a long request holds a thread in it, and every other request in the building is
-sharing that one interpreter. Raising the caps without raising the process count is therefore a
-worse trade than it was, not a comparable one — see §4 on scaling.
+1. Before deploying, confirm nobody still needs anything in Arkiv. It is open to every resident.
+2. Take a Postgres backup by hand in Coolify (*Backup Now* on the gahk database) and check it
+   finished. That backup is the only way back.
+3. Deploy, then run `sync_bucket_lifecycle` (above). It removes Arkiv's old rules
+   (`expire-noncurrent-arkiv*`, `expire-built-zips`, `expire-built-zip-markers`) and adds the
+   `retire-arkiv*` rules, which turn every Arkiv object into a noncurrent version within a day and
+   delete it 30 days after that. Until then, restoring the backup from step 2 still finds its files
+   (by removing the delete markers).
+4. A month and a few days later, when the four prefixes are empty, move the `retire-arkiv*` IDs to
+   `RETIRED` in the command, delete their rules, and run it again.
 
 #### `/media/` is no longer public
 
 It used to be, as the legacy `/public/` images were — so anyone who guessed
 `/media/profile_pictures/IMG_1234.jpg` (a real name: no date, no random suffix) could read a
-resident's photograph. Now only `core.media.PUBLIC_PREFIXES` — just `cms/` — is anonymous.
+resident's photograph. Now only `core.media.PUBLIC_PREFIXES` — the ølkælder till's product photos
+(`oel/`, `public/image/intern/oel/`), which the till shows without a session — is anonymous.
 
-`cms/` is the exception because `cms.CmsImage` uploads are embedded in `Page.body`, `NewsItem.body`
-and `Event.description`, which the logged-out front page renders; `body_media` rewrites only the
-*legacy* `/public/…` paths to `/static/legacy/`, so it never moves these off `/media/`. Every other
-prefix was checked individually and is reachable only from `/intern/` — including `oel/` and
-`public/`, which look public and are not (ølkælder lives under `/intern/oelkaelder/`, and
-`relocate_media` copies only ølkælder and værelsestjek legacy images into `media/public/`).
+The website's images (`cms/`, the Hjemmeside library) used to be anonymous too, while this app
+rendered gahk.dk. They are not any more: gahk.dk serves its own copies at `/images/` (§4f), and only
+logged-in editors load them from here. An old `/media/cms/<name>` link (gahk.dk forwards `/media/`
+here) still works for a picture gahk.dk publishes: an anonymous request goes 301 to
+`https://gahk.dk/images/<sha16>/<name>`; any other `cms/` file needs a login. Every other prefix was
+checked individually and is reachable only from the intranet.
 
-**If a front-page image ever goes missing, this list is the first thing to check.** The gate is a
-blanket `login_required` per prefix, not per-object: any logged-in resident can fetch any non-`cms/`
+**If an image on the till ever goes missing, this list is the first thing to check.** The gate is a
+blanket `login_required` per prefix, not per-object: any logged-in resident can fetch any
 file, so a *private* begivenhed's poster is protected from the public but not from other residents.
 Closing that would mean resolving each path back to its owning row and applying
 `events.access.visible_to`; deliberately not done.
@@ -657,7 +671,7 @@ Two endpoints, both in `app/core/health.py`:
 - **`/healthz`** — liveness only; `web`'s Docker healthcheck in `docker-compose.prod.yml` uses it,
   and Coolify shows that status. It checks nothing beyond the process answering, because Traefik
   drops an unhealthy container from routing: a dead worker must not take the site down with it.
-- **`/health`** — for an external uptime monitor (point it at `https://gahk.dk/health` and alert on
+- **`/health`** — for an external uptime monitor (point it at `https://intern.gahk.dk/health` and alert on
   anything but 200). It returns 503 if the database or the S3 bucket is unreachable, or if any of
   `default`, `media` and `beat` has not sent a heartbeat for 2 minutes. The JSON body names the
   failing check; the reason is in `web`'s log. Renaming a worker's `-n` in the compose file means
@@ -678,6 +692,98 @@ whole app as **Running (unknown)**. An unhealthy worker or beat keeps running an
 reroutes, so this is a status to look at, not a fix; alerting stays with the uptime monitor on
 `/health`.
 
+### 4f. gahk.dk (gahk_web)
+
+gahk.dk is static pages on Hetzner Webhosting, rendered by `gahk_web` (its own repo and runbook).
+**This app holds all of the website's content** — pages, menu, news, front-page events, the image
+library — and is edited under Hjemmeside (`cms`). gahk.dk holds nothing durable: it caches the last
+snapshot and its images, and keeps optagelse applications and visit counts in an outbox until intern
+pulls them. Every exchange is started by intern (`cms/tasks.py`), over HTTPS to gahk.dk's `/api/*`,
+signed with `GAHK_WEB_KEY`. gahk.dk has no access to intern's database or to the bucket.
+
+**Settings.** `GAHK_WEB_URL` (prod default `https://gahk.dk`; dev default `http://127.0.0.1:8810`,
+gahk_web's devserver) and `GAHK_WEB_KEY` — the same value as `[sync] key` in the webhost's
+`~/gahk_web/config.ini`. Generate it once (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
+and set it on both sides. **An empty key switches syncing off**: every gahk.dk task logs one line
+and does nothing, and editing still works — gahk.dk then simply keeps showing what it last got.
+
+**What runs when.** Every content save publishes after its commit. `sync_gahk_web` (every 2 minutes,
+§4b) republishes when gahk.dk reports another revision, so a publish that failed while gahk.dk was
+down heals by itself, and pulls the outbox. `rebuild_gahk_web` at 00:05; `nudge_gahk_web_update`
+every 15 minutes. All on the default queue. Results: Publication rows (each publish: reason,
+revision, pages written, images uploaded, error) and the GahkWebSync row (last status check,
+gahk.dk's code version and revision, last outbox pull, rejected applications, last error, last
+update result) — the Hjemmeside overview shows both, and so does `/admin/worker-jobs`.
+
+**Force a republish:** "Udgiv igen nu" in the Hjemmeside overview (/hjemmeside/), or
+`docker exec <worker> python manage.py shell -c "from cms.tasks import publish_gahk_web; print(publish_gahk_web(reason='manual'))"`.
+A manual publish is never skipped as "already current".
+
+**When gahk.dk shows stale content**, in this order:
+1. The latest Publication rows: a `failed` one carries gahk.dk's answer. `401 bad signature` means
+   the keys differ or a clock is more than five minutes off; a connection error means the webhost
+   is down (gahk.dk keeps serving the old pages meanwhile).
+2. GahkWebSync's `last_error` and `status_checked_at`: if the check is old, beat or the default
+   worker is not running (`/health`).
+3. `GAHK_WEB_KEY` set at all? With it empty nothing is ever sent.
+4. On gahk.dk, `https://gahk.dk/api/health` shows the revision it serves; compare with the newest OK
+   Publication.
+
+**Legacy images.** The old site's content images (77 files, in git under
+`app/static/legacy/image/upload/` until the cutover's cleanup) were moved into the image library (S3)
+once, at the move to intern.gahk.dk, with their old path in `CmsImage.legacy_path`, and the content was pointed at the
+copies. Every snapshot sends gahk.dk the map from each old address (`/static/legacy/image/…`;
+gahk.dk also answers `/public/image/…`) to the library copy, so links from other websites and old
+mails keep working. An old image nothing uses shows as "Ikke i brug" in the library and may be
+deleted; gahk.dk then drops it, and the redirect from its old address, at the next publish.
+`static/legacy/image/elements/` and `image/intern/` stay in the repository: the intranet itself uses
+them.
+
+**Applications** pulled from the outbox are validated with the old form rules, stored once (by
+gahk.dk's id), answered with the usual auto-reply, and then acknowledged so gahk.dk deletes them. One
+that fails the rules is dropped with a log line and counted on GahkWebSync. Spam protection
+(Turnstile, honeypot) is gahk.dk's; its keys live in its config.ini.
+
+### 4g. Memory
+
+The box has 4 GB and 2 vCPUs, and at rest about 3 GB of that is in use: Coolify ~0.6 GB, the two
+databases ~0.4 GB, `web` ~0.3 GB, the workers ~0.3–0.5 GB each. On 2026-11-15 a worker went past
+that, there was no swap and no limit, and the kernel's out-of-memory handling stalled the whole
+box: Postgres went into recovery, the site returned 500s, and only a reboot brought it back.
+
+Three layers keep a runaway job from taking anything else down with it:
+
+1. **Limits on the app's containers** (`docker-compose.prod.yml`, applied by every deploy).
+   `mem_limit` per service, so a job that runs away is killed inside its own container. Swap is
+   off for them (`memswap_limit`). The workers go first if the box still runs short
+   (`oom_score_adj`), and their Celery child is replaced once a job has left it large
+   (`--max-memory-per-child`). `worker-media` also has `cpus: 1.5` and a low `cpu_shares`, so an
+   encode never has the whole CPU while the site wants some.
+2. **The server's own settings**, from `server/setup.sh`: 2 GB of swap for everything that is not
+   limited, `vm.swappiness = 10`, and earlyoom, which stops a worker or ffmpeg before the box
+   stalls and never a database, the proxy or Docker. Run it once on a server, and again after
+   changing it: `ssh root@<server> 'bash -s' < server/setup.sh`. Safe to repeat. A new server
+   gets it from `server/cloud-init.yml`, pasted into Hetzner's "Cloud config" when creating it.
+3. **MariaDB** (MediaWiki), which is a Coolify-managed resource, so its configuration lives in
+   Coolify: paste `server/mariadb.cnf` into the resource's custom MariaDB configuration and
+   restart it. Keep the two the same.
+
+**After a deploy that changes the limits**, check that Coolify passed them on (the values are in
+bytes; 0 means no limit):
+
+```
+docker inspect $(docker ps -q --filter name=worker-media-) \
+  --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.CpuShares}} {{.HostConfig.OomScoreAdj}}'
+```
+
+**When a job is killed at its limit**, `docker inspect` shows `OOMKilled` only if the container's
+main process died. Usually it is ffmpeg or the Celery child, and the container lives on; the job
+log names the job, and `journalctl -k | grep -i oom` the process and its memory.
+
+**More services need more memory.** Roundcube and a Dovecot proxy fit as things are. OnlyOffice's
+Document Server needs about 2 GB on its own and does not: move to an 8 GB server first, with
+Hetzner's "CPU and RAM only" rescale, which keeps the disk so it can be scaled back.
+
 ## 5. Data migration to prod
 ```
 mysqldump the live gahk_dk  →  load into the MariaDB staging container
@@ -689,7 +795,7 @@ Encoding: connection charset is utf8mb3 — check per-table charsets, watch lati
 **Carve out the `wiki*`-prefixed tables** — they belong to MediaWiki (MariaDB), not the Postgres ETL.
 
 To start a photo-album import over (a botched Dropbox folder, say), `python manage.py
-delete_photo_album --album <id>` or `--folder <yyyy|Andet>` deletes the tree, its media and its
+delete_photo_album --album <id>` or `--folder <yyyy|'Uden årstal'>` deletes the tree, its media and its
 stored files, locks or not. It asks for a typed confirmation code and refuses anything from
 2026-10-01 on (`PHOTO_ALBUM_DELETE_PROTECTED_FROM` moves that date, never into the future), so
 albums in real use are never at risk. Run it with `docker exec -it` — it needs a terminal.
@@ -699,16 +805,36 @@ albums in real use are never at risk. Run it with `docker exec -it` — it needs
   Split the `wiki*` tables into their **own MariaDB database** on the new box.
 - **Upgrade to the current LTS (1.43, supported to Dec 2027)**. MediaWiki upgrades span at most two LTS
   releases at a time, so if the current install is old this is **multi-step**; then stay on the LTS track.
-- Serve behind the same proxy at `wiki.gahk.dk` or `/wiki`. Confirm open Q: is wiki login standalone or
-  SSO'd to the members area? (Separate `wiki`-prefixed user tables imply standalone; verify LocalSettings.)
+- Served at the **root of `wiki.gahk.dk`** (`wiki-deploy/`): pages at `/wiki/<title>`, the scripts
+  at `/index.php`, `/load.php`, uploads at `/images/…`. The image's Apache does the short-URL rewrite
+  (`wiki-deploy/apache-wiki.conf`), so in Coolify the wiki app gets the domain `https://wiki.gahk.dk`
+  and nothing else: **no `stripprefix` middleware, no path route**. Set `MW_SERVER=https://wiki.gahk.dk`
+  in its environment.
+- gahk.dk/wiki/… redirects there (gahk_web: `/wiki/index.php?title=X` → `/index.php?title=X`, `/wiki/X`
+  → `/wiki/X`). The intranet's sidebar links to `WIKI_URL` (default `https://wiki.gahk.dk/`), an
+  external link that opens in a new tab, outside the installed GAHK Intern app's scope.
+- Login is standalone (GahkAuthLogin reads the residents table directly); its cookies are host-only
+  on wiki.gahk.dk and `Secure`, so neither gahk.dk nor intern.gahk.dk ever sees them.
+- The wiki image only works at wiki.gahk.dk (`$wgScriptPath` is `""`).
+- Health checks, the same pair as the intranet's (§4e), in `wiki-deploy/health.php`, neither of
+  which loads MediaWiki (the wiki is private, so its pages answer a probe with the login redirect):
+  **`/healthz`** is liveness only, Apache and PHP answering, and the image's Docker `HEALTHCHECK`
+  probes it, so Coolify shows the wiki as healthy or unhealthy rather than *unknown*.
+  **`/health`** is for the uptime monitor: 503 if MediaWiki's MariaDB or the intranet's PostgreSQL
+  (which every login reads) is unreachable, with the failing check named in the JSON body and the
+  reason in the container's log.
 
-## 7. DNS cutover (.dk via Punktum dk) **[you]**
-1. A **day ahead**, lower the A-record TTL (e.g. 300s).
-2. Repoint the **A record** to the Hetzner IP. **Leave MX on one.com** (email untouched).
-3. Serve **301 redirects** for any changed URLs to protect SEO. The rewrite **preserves** the public URLs
-   (`/`, `/faciliteter`, `/faciliteter/vaerelse`, `/kollegielivet/historie`, `/optagelse`, `/pylon`→ n/a, `/wiki`).
-4. **Rollback** = repoint the A record back. Registrar transfer is optional/separate (MitID + auth code).
-5. Confirm **who the registrant of record is** early — often the slowest item.
+## 7. DNS (.dk via Punktum dk) **[you]**
+Records: **`intern.gahk.dk` and `wiki.gahk.dk` A → the Coolify VM** (no AAAA: gahk.dk has never had
+one); **`gahk.dk` and `www.gahk.dk` → Hetzner Webhosting** (gahk_web, see its `DEPLOY.md`). **Leave
+MX on one.com** (email untouched). In Coolify this app has only the domain `https://intern.gahk.dk`,
+and the wiki app only `https://wiki.gahk.dk`.
+
+The intranet moved here from gahk.dk/intern/ in November 2026. gahk.dk forwards the old addresses
+(`/intern/<rest>` → `https://intern.gahk.dk/<rest>`, `/wiki/…` → wiki.gahk.dk); here `/intern/…` is a
+404. The session cookie is host-only and renamed (`__Host-intern_sessionid`), so an old `.gahk.dk`
+`sessionid` is never read. Home-screen apps and push had to be set up again on intern.gahk.dk: the
+old app shows how, `https://intern.gahk.dk/install` has the steps, and phones get a banner.
 
 ## 8. Cutover checklist
 - [ ] Fresh GitHub repo, CI green, Dependabot on.
@@ -717,16 +843,12 @@ albums in real use are never at risk. Run it with `docker exec -it` — it needs
 - [ ] **Media on the bucket (§4c):** bucket in `fsn1` with a dot-free name; `S3_BUCKET` left UNSET
       for the first deploy; stages 1-3 followed in order; the re-run of `migrate_media_to_s3`
       reporting `0 uploaded, N already present and identical` (the checksum proof).
-- [ ] **Before residents can upload to Arkiv:** the bucket CORS rule set (§4c) and one real upload
-      tried from a browser — a missing rule fails in production only, and silently in the Django log.
 - [ ] **Before opening GAHKFlix's rollout gate** (`gahkflix/access.py`): one real upload from a
       phone, through to playback — it uses the same CORS rule, and its encode runs on `worker-media`.
 - [ ] **Before emptying the `media` volume:** bucket versioning `Enabled` **and** the lifecycle rules
       in place (§4d), backups green, and one copy off Hetzner. Until then the volume is the rollback.
-- [ ] After the bucket is live, confirm images still render on a **public CMS page** while logged
-      OUT — that is the live, ETL-populated content, the only prefix the gate leaves anonymous, and
-      the one that actually has something to lose. Then log in and check opslagstavlen and
-      begivenheder. All of these fail silently: the page returns 200 either way.
+- [ ] After the bucket is live, log in and check that images show in the Hjemmeside library,
+      opslagstavlen and begivenheder. All of these fail silently: the page returns 200 either way.
 - [ ] `task etl` + `etl_verify` + `relocate_media` run against a fresh dump; counts sane.
 - [ ] `createsuperuser`; assign initial roles via `/admin/roles`.
 - [ ] `sendtestemail` green for **both** sender addresses (§2); one real "glemt kodeord" round-trip.
@@ -736,13 +858,15 @@ albums in real use are never at risk. Run it with `docker exec -it` — it needs
       the bucket, and one restore rehearsed end-to-end with row counts checked.
 - [ ] Interim hardening done on the *old* box until DNS flips (scope §8: lock KCFinder, gate mass-mailers,
       delete `phpinfo.php`, pull & archive access logs).
-- [ ] MediaWiki migrated + upgraded to 1.43, reachable behind the proxy.
+- [ ] MediaWiki migrated + upgraded to 1.43; switched to `https://wiki.gahk.dk` with this version (§6, §7).
 - [ ] Staging smoke-tested; behavioural diff vs the live PHP site on key pages.
-- [ ] Lower A TTL → repoint A → verify → keep MX on one.com.
-- [ ] 301s live for any changed URLs.
+- [ ] `intern.gahk.dk` live in Coolify and bucket CORS updated; gahk.dk on Hetzner Webhosting with
+      `GAHK_WEB_KEY` set here (§4f, §7); `https://gahk.dk/intern/` → `https://intern.gahk.dk/`;
+      MX kept on one.com.
+- [ ] Uptime monitors on `https://intern.gahk.dk/health` and `https://wiki.gahk.dk/health`; till,
+      kitchen and Dropbox-script URLs updated.
 
 ## 9. Notes
 - Python: **dev is 3.14, prod image pins 3.13** (Django 5.2's supported range; psycopg wheels).
 - Static: WhiteNoise `CompressedManifestStaticFilesStorage` in prod (hashed/cached); `collectstatic` runs at image build.
-- Fonts (Julius Sans One / Ubuntu) currently load from Google Fonts — self-host for a fully CSP-clean/offline prod.
 - The `gahk_dk` DB account is shared by App A, App B, and MediaWiki — rotating its password touches all three.

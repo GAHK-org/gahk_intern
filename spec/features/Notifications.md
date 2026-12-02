@@ -11,7 +11,7 @@ that was swiped away was gone.
 Now there is one `notifications` app that owns all of it:
 
 - **In-app notifications** — a row per recipient, listed in a dropdown in the top bar and on a
-  notifications page, with seen/unseen state.
+  notifications page, with seen/unseen and done state.
 - **Push notifications** — one subscription per device, used for every category.
 - **Personal settings** — per category: in-app, push and vibration.
 
@@ -29,12 +29,13 @@ Features decide **who** is told and **with what wording**; they call
 | Den Hurtige | `chat.replies` — replies to your message | Normal | yes |
 | Den Hurtige | `chat.likes` — reactions to your message | Lav | yes |
 | Opslagstavlen | `posts.new` | Normal | yes |
-| Opslagstavlen | `posts.replies` — comments on your post | Normal | yes |
-| Opslagstavlen | `posts.likes` — reactions to your post | Lav | yes |
+| Opslagstavlen | `posts.replies` — comments on your post, replies to your comment | Normal | yes |
+| Opslagstavlen | `posts.likes` — reactions to your post or comment | Lav | yes |
 | Begivenheder | `events.new` | Normal | yes |
 | Begivenheder | `events.changes` — moved or cancelled, for events you said ja to | Høj | yes |
 | Begivenheder | `events.personal` — RSVP deadline reminders, moved up from the venteliste | Høj | yes |
-| Begivenheder | `events.comments` — comments on events you host | Normal | yes |
+| Begivenheder | `events.comments` — comments on events you host, replies to your comment | Normal | yes |
+| Begivenheder | `events.likes` — reactions to your comment | Lav | yes |
 | Reparationer | `repairs` — new and handed-over tasks for your group | Normal | yes |
 | Køkkenvagter | `kitchen` — shifts for sale and unmanned shifts (see kitchen-duty.md) | Normal | yes |
 | GAHKFlix | `gahkflix.new` — a video is published | Normal | yes |
@@ -82,8 +83,9 @@ resident has to act on. Their push and vibration can be turned off. `gahkflix.ne
 Four levels: **Lav**, **Normal**, **Høj**, **Kritisk**. Each category has a default; a call may raise
 it. "Someone reacted to your message" is the typical Lav.
 
-- In the dropdown and on the page, the most important come first and are marked: Høj and Kritisk get
-  a coloured left border and a level label, Kritisk also a tinted background.
+- In the dropdown and on the page, the unseen come first, then the most important. Høj and Kritisk
+  get a coloured left border and a level label, Kritisk also a tinted background.
+- A read Kritisk notification stays in the dropdown until it is marked done.
 - **Kritisk overrides every preference** — in-app (where the category has an in-app row), push and
   vibration — so a resident gets it even with the category turned off. The push uses `requireInteraction`, so it stays on screen until
   dismissed.
@@ -107,12 +109,16 @@ they would get a 403 on opening. Acting on your own content never notifies you.
     the post as plain text, not Markdown.
   - Comments and reactions → grouped to the post's author only. There is no "underret alle": a
     noticeboard has no single shared audience the way a chat room does.
+  - A reply to a comment → also grouped `posts.replies` to that comment's author (per thread); a
+    reaction to a comment → grouped `posts.likes` to that comment's author (per comment).
 - **Begivenheder**
   - New → `events.new` to the event's audience (the invite list for invite-only events), except the
     organiser.
   - Moved or renamed → `events.changes` to those who said ja, except the organiser. Cancelled → the
     same, titled "Aflyst: …".
-  - Comments → grouped `events.comments` to each host (organiser and co-organisers).
+  - Comments → grouped `events.comments` to each host (organiser and co-organisers). A reply also
+    tells the comment's author (`events.comments`, per thread), if they can still see the event.
+  - A reaction to a comment → grouped `events.likes` to the comment's author.
   - RSVP deadline reminders and promotion from the venteliste → `events.personal`.
 - **Reparationer** → `repairs` to current holders of the responsible role (Viceværterne for a new
   report or one sent back, Reppergruppen for one handed over), plus administrators and superusers.
@@ -126,38 +132,69 @@ they would get a 403 on opening. Acting on your own content never notifies you.
   Fotogruppen, except the one asking. Unpublished drafts more than a week old: every Monday each
   uploader gets one `gahkflix.uploads` about theirs and the administrators one `gahkflix.drafts`
   overview; the day before a draft is deleted, its uploader (Høj) and the administrators (Høj) are
-  warned once. While GAHKFlix is behind its rollout gate, its group is hidden
+  warned once. If GAHKFlix is put behind its rollout gate again, its group is hidden
   on the settings page for residents outside it, and none of them are notified.
+- **@mentions** (`mentions`, Høj) → a resident named with `@` in a post, comment, Den Hurtige message
+  or reply, event description or comment, repair or repair note, if they are on this month's alumneliste and can open the thing.
+  Naming an embedsgruppe tells everyone in it this month. A resident named directly is told that and
+  not that their group was named, and a mention replaces the new-post, new-event, reply or room
+  notification they would otherwise also have got. Editing a notice or an event only notifies
+  residents the edit newly reaches. See
+  [mentions.md](mentions.md).
 
 ## In-app notifications
 
 ### The dropdown
 
 A button with an unseen-count badge in the top bar opens a dropdown (loaded with htmx on click) with
-the **10** most important, then most recent, active in-app notifications, and a link to the page.
+the **10** first active in-app notifications still to deal with — unseen first, then most important,
+then most recent. Its heading and a "Se alle" link both lead to the page; "Se alle" stays at the
+bottom of the panel while the list scrolls.
 
-### The notifications page — `/intern/notifikationer/`
+- A read notification leaves the dropdown, unless it is Kritisk.
+- A done notification leaves the dropdown, Kritisk too.
 
-Lists all active in-app notifications, in two views:
+### The notifications page — `/notifikationer/`
+
+Lists all active in-app notifications, in two tabs:
+
+- **Aktuelle** (default) — everything not marked done, read or not;
+- **Færdige** (`?tab=done`) — what was marked done, most recently done first.
+
+Either tab has two views:
 
 - `?visning=kronologisk` (default) — one list;
 - `?visning=kategori` — one section per group, in the group order above. A row whose category has
   since been retired is listed under Generelt rather than erroring.
 
-Both are ordered **importance first, then most recently updated**. `updated_at`, not `created_at`: a
-grouped notification that gains another like is news again, so it moves back up and becomes unseen.
+Aktuelle is ordered **unseen first, then importance, then most recently updated**. `updated_at`, not
+`created_at`: a grouped notification that gains another like is news again, so it moves back up and
+becomes unseen.
 
-### Seen / unseen
+### Seen / unseen, done
 
-A notification is marked seen when it is clicked — in the app or as a push.
+A notification is marked seen (read) when it is clicked — in the app or as a push — or with its
+read button.
 
 - Unseen items have a dot and a highlighted background.
-- Clicking an item goes through `/intern/notifikationer/<pk>/`, which marks it seen and redirects
+- Clicking an item goes through `/notifikationer/<pk>/`, which marks it seen and redirects
   to its target.
 - A push names its fan-out (`batch`), not a row, because one payload is shared by every recipient.
-  Tapping it goes through `/intern/notifikationer/aabn/<batch>/`, which finds the tapping resident's
+  Tapping it goes through `/notifikationer/aabn/<batch>/`, which finds the tapping resident's
   own row in that batch, marks it seen and redirects — this works for push-only rows too.
-- "Markér alle som set" on the page marks everything seen.
+- A push's links (target, open-link, icon) are absolute, on the intranet's own host
+  (intern.gahk.dk). A service worker resolves a relative link against its own origin, and workers
+  installed while the intranet lived at gahk.dk/intern/ still hold subscriptions.
+- Rows stored before that move pointed at `/intern/…`; a migration dropped the prefix, which
+  intern.gahk.dk does not serve (an `/intern/…` path there is a 404).
+- Each notification, in the dropdown and on the page, has its own small buttons: **Markér som
+  læst** (only while unseen) and **Markér som færdig**. On the Færdige tab it has **Flyt tilbage
+  til aktuelle** instead. There is no "mark all".
+- Done implies seen: marking an unread notification done marks it read too. Moving it back
+  leaves it read, so only a Kritisk one returns to the dropdown.
+- A grouped notification that gains another actor is news again: unseen, and out of Færdige.
+- The buttons work in place (htmx): the dropdown or the page's list is re-read, and the reader
+  keeps their place.
 - Redirect targets must be paths on this site (`services.is_site_path`, Django's
   `url_has_allowed_host_and_scheme`), so a stored or broadcast link can never become an open
   redirect.
@@ -177,7 +214,7 @@ three people on it reads "3 personer reagerede på din besked".
 
 Grouped: replies and reactions on Den Hurtige and Opslagstavlen, and comments on events.
 
-## Settings page — `/intern/notifikationer/indstillinger`
+## Settings page — `/notifikationer/indstillinger`
 
 Personal settings for each resident. **They apply to the resident, not the device**: what you get
 told is chosen once, and every device you have subscribed follows it.
@@ -211,7 +248,7 @@ The resident is prompted to subscribe in three places:
 
 The widget asks the server for the device's state, because the browser can only say that *some*
 subscription exists: *subscribed for you*, *subscribed for another resident* (a shared browser —
-subscribing takes it over), or *not subscribed*. Endpoint: `POST /intern/notifikationer/enhed`
+subscribing takes it over), or *not subscribed*. Endpoint: `POST /notifikationer/enhed`
 (subscribe / unsubscribe / status). Unsubscribing is scoped to the resident, so one person cannot
 remove another's phone by replaying its endpoint.
 
@@ -243,16 +280,16 @@ Administrators only.
 
 ## Routes
 
-`/intern/notifikationer/` (page), `seneste` (dropdown), `set` (mark all seen, POST),
-`indstillinger` (settings), `enhed` (device subscription, POST), `<pk>/` (open an item),
-`aabn/<uuid>/` (open a push). Namespaced `notifications:`. Admin: `siteadmin:notifications` and
+`/notifikationer/` (page), `seneste` (dropdown), `indstillinger` (settings), `enhed` (device
+subscription, POST), `<pk>/` (open an item), `<pk>/seen`, `<pk>/done` and `<pk>/not-done` (an
+item's buttons, POST), `aabn/<uuid>/` (open a push). Namespaced `notifications:`. Admin: `siteadmin:notifications` and
 `siteadmin:notification_device_cancel`. The sidebar has a **Notifikationer** entry.
 
 ## Data model
 
 - `Notification` — recipient, category, importance, title, body, url, `batch` (uuid shared by one
   fan-out), `group_key`, `actors` (JSON, for grouped titles), `in_app`, `pushed`, `created_at`,
-  `updated_at`, `expires_at`, `seen_at`. A row is written for a recipient who gets it in-app or by
+  `updated_at`, `expires_at`, `seen_at`, `done_at`. A row is written for a recipient who gets it in-app or by
   push; one who would get neither gets no row.
 - `NotificationPreference` — resident × category: `in_app`, `push`, `vibrate`. Exists only when
   different from all-on.
@@ -285,3 +322,6 @@ is silent — sent from a single background thread, however many recipients ther
 - **Reactions notify on create only.** Changing your emoji, or removing it, is not news to anyone.
 - **Silent instead of "no vibration".** The web platform has no vibration-only switch.
 - **System and Generelt are always in-app.** See Categories.
+- **Read leaves the dropdown, done leaves it for good.** The dropdown is for what is still to deal
+  with. Kritisk stays after reading, so it cannot slip away by a misclick; done is the explicit
+  "dealt with" that removes even that, and it keeps the notification findable on its own tab.

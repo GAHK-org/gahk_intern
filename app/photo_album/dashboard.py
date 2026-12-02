@@ -24,6 +24,7 @@ from django.db.models.functions import ExtractYear
 from django.utils import timezone
 
 from .models import (
+    NO_YEAR_FOLDER,
     PURGE_AFTER,
     STORAGE_MEDIA_VARIANTS,
     Album,
@@ -90,7 +91,7 @@ TIERS = (
     Tier(
         "added",
         "Ingen dato",
-        "Intet at gå ud fra: vises ved uploadtidspunktet, hvor det passer med albummets år (eller i Andet).",
+        f"Intet at gå ud fra: vises ved uploadtidspunktet, hvor det passer med albummets år (eller i {NO_YEAR_FOLDER}).",
     ),
 )
 TIER_KEYS = tuple(tier.key for tier in TIERS)
@@ -463,14 +464,14 @@ MEDIA_LISTS = {
         MediaList(
             "venter-versioner",
             "Venter på HD-version og miniature",
-            "Videoer konverteres i baggrunden, én ad gangen; et billede tager et øjeblik.",
+            "Videoer konverteres i baggrunden, én ad gangen; et billede tager et øjeblik. Et forsøg, der"
+            " fejlede, prøves igen i nat, eller nu med Prøv igen nu.",
             lambda: live_media().filter(derivative_state=DerivativeState.PENDING).order_by("added_at", "pk"),
         ),
         MediaList(
             "fejlede-versioner",
             "Kunne ikke få HD-version og miniature",
-            "Konverteringen er opgivet efter tre forsøg; jobbet viser hvorfor. manage.py"
-            " retry_failed_photo_album_media giver dem tre nye.",
+            "Konverteringen er opgivet efter tre forsøg; jobbet viser hvorfor. Prøv igen nu giver dem tre nye.",
             lambda: live_media().filter(derivative_state=DerivativeState.FAILED).order_by("-added_at", "pk"),
             alert=True,
         ),
@@ -677,11 +678,15 @@ ORPHAN_AFTER = timedelta(days=1)
 ORPHAN_KEYS_KEPT = 50
 
 
-def _referenced_keys() -> set[str]:
-    """Every file a media row points at, the binned ones' too."""
-    keys: set[str] = set()
-    for row in Media.objects.values_list("original", "high_definition", "thumbnail", "sidecar").iterator():
-        keys.update(name for name in row if name)
+def _referenced_keys() -> dict[str, str]:
+    """Every file a media row points at, the binned ones' too, and the album (its id) it is in now.
+
+    Not always the album in the key: an item merged into another album keeps its key (merge.py).
+    """
+    keys: dict[str, str] = {}
+    rows = Media.objects.values_list("album_id", "original", "high_definition", "thumbnail", "sidecar")
+    for album_id, *names in rows.iterator():
+        keys.update((name, str(album_id)) for name in names if name)
     return keys
 
 
@@ -698,7 +703,7 @@ def measure_storage() -> StorageReport:
         entry = totals.setdefault(category, {"objects": 0, "bytes": 0})
         entry["objects"] += 1
         entry["bytes"] += stored.size
-        if not stored.current or (album := _album_of(stored.key)) is None:
+        if not stored.current or (album := referenced.get(stored.key) or _album_of(stored.key)) is None:
             continue
         by_album[album] = by_album.get(album, 0) + stored.size
         if stored.key not in referenced and stored.modified < settled_before:

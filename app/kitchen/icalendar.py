@@ -1,9 +1,13 @@
-"""Kitchen shifts as VEVENTs for the resident's personal calendar feed (events.views.calendar_feed).
+"""Kitchen shifts as VEVENTs for the resident's personal calendar subscription (calendars.feed).
 
-Reuses events.icalendar's escaping and UTC formatting so both kinds of entry obey the same rules.
+Uses core.icalendar's escaping and UTC formatting so every kind of entry obeys the same rules.
 """
 
-from events.icalendar import ICAL_DOMAIN, _escape, _utc
+from django.conf import settings
+from django.urls import reverse
+
+from core.icalendar import escape, utc
+from events.models import ICAL_UID_DOMAIN
 
 from .models import KitchenAssignment
 
@@ -16,19 +20,19 @@ def vevent(assignment: KitchenAssignment) -> list[str]:
         summary += f" ({assignment.spots} pladser)"
     lines = [
         "BEGIN:VEVENT",
-        f"UID:koekkenvagt-{shift.pk}@{ICAL_DOMAIN}",
-        f"DTSTAMP:{_utc(stamp)}",
-        f"DTSTART:{_utc(shift.starts_at)}",
-        f"DTEND:{_utc(shift.ends_at)}",
-        f"SUMMARY:{_escape(summary)}",
-        f"URL:https://{ICAL_DOMAIN}/intern/koekkenvagter/vagt/{shift.pk}",
-        f"LAST-MODIFIED:{_utc(stamp)}",
+        f"UID:koekkenvagt-{shift.pk}@{ICAL_UID_DOMAIN}",
+        f"DTSTAMP:{utc(stamp)}",
+        f"DTSTART:{utc(shift.starts_at)}",
+        f"DTEND:{utc(shift.ends_at)}",
+        f"SUMMARY:{escape(summary)}",
+        f"URL:{settings.SITE_URL.rstrip('/')}{reverse('kitchen:shift', args=[shift.pk])}",
+        f"LAST-MODIFIED:{utc(stamp)}",
         "LOCATION:Køkkenet",
     ]
     if shift.is_disabled:
         lines += ["STATUS:CANCELLED", "TRANSP:TRANSPARENT"]
         if shift.disabled_reason:
-            lines.append(f"DESCRIPTION:{_escape('Aflyst: ' + shift.disabled_reason)}")
+            lines.append(f"DESCRIPTION:{escape('Aflyst: ' + shift.disabled_reason)}")
     else:
         lines += ["STATUS:CONFIRMED", "TRANSP:OPAQUE"]
     lines.append("END:VEVENT")

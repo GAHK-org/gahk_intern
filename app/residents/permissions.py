@@ -27,9 +27,9 @@ from .models import Resident, Role, active_period
 #
 # HttpResponseBase rather than HttpResponse, because FileResponse and StreamingHttpResponse are NOT
 # HttpResponse subclasses - they descend from HttpResponseBase directly. Without this, any view that
-# hands back a file (arkiv's download, and anything like core.media.serve_media that ever wants
-# gating) cannot be decorated with role_required or a rollout Gate, which is the one place the
-# decorator is most worth having. Widening a return type is safe for every existing caller.
+# hands back a file (a download, or anything like core.media.serve_media that ever wants gating)
+# cannot be decorated with role_required or a rollout Gate, which is the one place the decorator is
+# most worth having. Widening a return type is safe for every existing caller.
 View = Callable[..., HttpResponseBase]
 # What request.user is statically typed as: django-stubs can't know it is always a Resident here.
 AnyUser = AbstractBaseUser | AnonymousUser
@@ -37,12 +37,16 @@ AnyUser = AbstractBaseUser | AnonymousUser
 ALL_ROLES = frozenset(Role.values)
 PREVIEW_SESSION_KEY = "preview_roles"
 
+# Pseudo-role of the kitchen-staff account (Resident.is_kitchen). Not a Role choice, so it grants
+# nothing anywhere; it only lets the preview tool show the site as the kitchen sees it.
+KITCHEN = "koekken"
+
 # Attribute the resolved role set is memoised under, on the request's user instance.
 _REAL_ROLES_MEMO = "_gahk_real_roles"
 
-# Roles allowed to edit CMS / frontpage content (Django admin cms.* models, and the sidebar link to
-# it). Single source of truth, shared by cms.admin and the navigation. administrator has full access;
-# indstilling, inspektion and pr (the PR group) maintain the frontpage.
+# Roles allowed to edit the website gahk.dk (the Hjemmeside editor, cms.services). Single source of
+# truth for its views and the navigation. administrator has full access (and alone may delete a
+# page); indstilling, inspektion and pr (the PR group) maintain the content.
 CMS_EDITOR_ROLES = (Role.ADMINISTRATOR, Role.INDSTILLING, Role.INSPEKTION, Role.PR)
 
 # Roles that may remove other residents' content and pin it (Den Hurtige messages, opslagstavlen
@@ -70,6 +74,8 @@ def _load_real_roles(user: Resident) -> frozenset[str]:
     """Read the role set from the DB. Superuser and `administrator` => every role (all-access)."""
     if user.is_superuser:
         return ALL_ROLES
+    if user.is_kitchen:
+        return frozenset({KITCHEN})
     year, month = active_period()
     codes = set(user.role_assignments.filter(year=year, month=month).values_list("role", flat=True))
     if Role.ADMINISTRATOR in codes:
@@ -121,11 +127,22 @@ def effective_roles(request: HttpRequest) -> set[str]:
     preview), otherwise the real roles. Re-verifies `can_preview` against real roles every call."""
     if PREVIEW_SESSION_KEY in request.session and can_preview(request.user):
         raw = request.session.get(PREVIEW_SESSION_KEY) or []
-        previewed = {c for c in raw if c in Role.values}
+        previewed = {c for c in raw if c in Role.values or c == KITCHEN}
         if Role.ADMINISTRATOR in previewed:
             return set(ALL_ROLES)
         return previewed  # may be empty => plain resident
     return real_roles(request.user)
+
+
+def is_kitchen(request: HttpRequest) -> bool:
+    """Whether this request is the kitchen account, or an admin previewing as it. Runs on every
+    request (core.middleware), so it only resolves roles when a preview is set."""
+    user = request.user
+    if not isinstance(user, Resident):
+        return False
+    if user.is_kitchen:
+        return True
+    return PREVIEW_SESSION_KEY in request.session and KITCHEN in effective_roles(request)
 
 
 def has_active_role(user: AnyUser, *roles: str) -> bool:
@@ -148,12 +165,23 @@ def role_required(*roles: str) -> Callable[[View], View]:
             if not request.user.is_authenticated:
                 return redirect_to_login(request.get_full_path())
             if effective_roles(request).isdisjoint(roles):
+                _audit_denied(request, roles)
                 raise PermissionDenied
             return view(request, *args, **kwargs)
 
         return wrapped
 
     return decorator
+
+
+def _audit_denied(request: HttpRequest, roles: tuple[str, ...]) -> None:
+    """A resident sent away from a page their roles do not open. Not while previewing: an
+    administrator looking at the site as a plain resident is refused on purpose."""
+    if PREVIEW_SESSION_KEY in request.session and can_preview(request.user):
+        return
+    from audit import trail
+
+    trail.record("auth.access.denied", details={"path": request.path, "roles": list(roles)})
 
 
 def require_can_preview(view: View) -> View:

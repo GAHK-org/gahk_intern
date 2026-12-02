@@ -89,6 +89,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("repairs", "Reparationer"),
     ("kitchen", "Køkkenvagter"),
     ("gahkflix", "GAHKFlix"),
+    ("mentions", "Nævnt"),
     ("system", "System"),
     ("general", "Generelt"),
 )
@@ -103,6 +104,7 @@ GROUP_ICONS: dict[str, str] = {
     "repairs": "wrench",
     "kitchen": "clock",
     "gahkflix": "film",
+    "mentions": "users",
 }
 
 # The two catch-alls — see "Before adding a category" in the module docstring. Most features that
@@ -118,6 +120,7 @@ EVENTS_NEW = "events.new"
 EVENTS_CHANGES = "events.changes"
 EVENTS_PERSONAL = "events.personal"
 EVENTS_COMMENTS = "events.comments"
+EVENTS_LIKES = "events.likes"
 REPAIRS = "repairs"
 KITCHEN = "kitchen"
 GAHKFLIX_NEW = "gahkflix.new"
@@ -125,6 +128,7 @@ GAHKFLIX_CAST = "gahkflix.cast"
 GAHKFLIX_UPLOADS = "gahkflix.uploads"
 GAHKFLIX_APPROVALS = "gahkflix.approvals"
 GAHKFLIX_DRAFTS = "gahkflix.drafts"
+MENTIONS = "mentions"
 
 # The prefix of a Den Hurtige room's category. One category per room, generated from the channel
 # registry below, so adding a channel gives it a settings toggle without touching this file.
@@ -160,12 +164,17 @@ def _build() -> tuple[Category, ...]:
             importance=Importance.LAV,
         ),
         Category(POSTS_NEW, "Nye opslag", "posts", "Når nogen slår op på tavlen."),
-        Category(POSTS_REPLIES, "Kommentarer på dine opslag", "posts", "Når nogen kommenterer dit opslag."),
+        Category(
+            POSTS_REPLIES,
+            "Kommentarer og svar",
+            "posts",
+            "Når nogen kommenterer dit opslag eller svarer på din kommentar.",
+        ),
         Category(
             POSTS_LIKES,
-            "Reaktioner på dine opslag",
+            "Reaktioner på dine opslag og kommentarer",
             "posts",
-            "Når nogen reagerer på dit opslag.",
+            "Når nogen reagerer på dit opslag eller din kommentar.",
             importance=Importance.LAV,
         ),
         Category(EVENTS_NEW, "Nye begivenheder", "events", "Når der oprettes en begivenhed, du kan se."),
@@ -185,9 +194,16 @@ def _build() -> tuple[Category, ...]:
         ),
         Category(
             EVENTS_COMMENTS,
-            "Kommentarer på dine begivenheder",
+            "Kommentarer og svar",
             "events",
-            "Når nogen kommenterer en begivenhed, du er vært for.",
+            "Når nogen kommenterer en begivenhed, du er vært for, eller svarer på din kommentar.",
+        ),
+        Category(
+            EVENTS_LIKES,
+            "Reaktioner på dine kommentarer",
+            "events",
+            "Når nogen reagerer på din kommentar til en begivenhed.",
+            importance=Importance.LAV,
         ),
         Category(REPAIRS, "Reparationer", "repairs", "Nye og overdragede reparationer for din gruppe."),
         Category(GAHKFLIX_NEW, "Nye videoer", "gahkflix", "Når en ny video udgives på GAHKFlix."),
@@ -221,6 +237,13 @@ def _build() -> tuple[Category, ...]:
             "Vagter til salg og ledige vagter, der snart mangler en.",
         ),
         Category(
+            MENTIONS,
+            "Når du bliver nævnt",
+            "mentions",
+            "Når nogen nævner dig eller din embedsgruppe med @ i et opslag, en kommentar, Den Hurtige, en begivenhed eller en reparation.",
+            importance=Importance.HOEJ,
+        ),
+        Category(
             SYSTEM,
             "Systembeskeder",
             "system",
@@ -240,6 +263,20 @@ def _build() -> tuple[Category, ...]:
 CATEGORIES: tuple[Category, ...] = _build()
 
 BY_KEY: dict[str, Category] = {c.key: c for c in CATEGORIES}
+
+# What the kitchen account (residents.permissions.KITCHEN) can be sent; its settings page shows only
+# these. Its own channel, replies and reactions to its posts, comments on its opslag, broadcasts.
+KITCHEN_CATEGORIES = frozenset(
+    {
+        chat_room_key(channels.KITCHEN_CHANNEL),
+        CHAT_REPLIES,
+        CHAT_LIKES,
+        POSTS_REPLIES,
+        POSTS_LIKES,
+        SYSTEM,
+        GENERAL,
+    }
+)
 
 GROUP_NAMES: dict[str, str] = dict(GROUPS)
 

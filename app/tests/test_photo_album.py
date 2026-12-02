@@ -17,13 +17,22 @@ from django.utils import timezone
 from PIL import ExifTags, Image
 
 from photo_album import access
-from photo_album.models import Album, AlbumImport, AlbumImportState, DerivativeState, Media, MediaStatus
+from photo_album.models import (
+    NO_YEAR_FOLDER,
+    Album,
+    AlbumImport,
+    AlbumImportState,
+    DerivativeState,
+    Media,
+    MediaStatus,
+)
 from photo_album.services import (
     MAX_DERIVATIVE_ATTEMPTS,
     build_derivatives,
     delete,
     extract_captured_at,
     extract_metadata,
+    import_zip_album,
     pending_derivatives,
     purge_expired,
     reject,
@@ -69,8 +78,8 @@ def test_album_create_and_zip_import_offer_existing_or_new_folders(
     assert '<select id="folder-choice"' in import_content
     assert '<option value="2025">2025</option>' in create_content
     assert '<option value="2025">2025</option>' in import_content
-    assert '<option value="__new__">Ny mappe...</option>' in create_content
-    assert '<option value="__new__">Ny mappe...</option>' in import_content
+    assert '<option value="__new__">Et andet år …</option>' in create_content
+    assert '<option value="__new__">Et andet år …</option>' in import_content
     assert 'name="folder" type="text"' in create_content
     assert 'name="folder" type="text"' in import_content
     assert 'name="name"' in create_content
@@ -410,23 +419,96 @@ def test_system_import_with_an_album_name_takes_the_paths_as_relative_to_that_al
 
 @pytest.mark.django_db
 @override_settings(PHOTO_ALBUM_IMPORT_TOKEN="migration-token")
-def test_system_import_refuses_to_add_to_a_locked_album() -> None:
-    """The import never lifts a lock; Fotogruppen unlocks the album on purpose first."""
+def test_system_import_adds_to_a_locked_album_the_import_script_made() -> None:
+    """The rest of an album too big for one archive, a file fixed since, a file new in Dropbox: the
+    script adds them to the album it imported and locked itself, which stays locked."""
     _system_import(("Fest/first.jpg", jpeg_bytes()), ("Fest/Lørdag/second.jpg", jpeg_bytes()))
+    assert Album.objects.get(name="Fest").is_locked()
+    locked_at = Album.objects.get(name="Fest").manually_locked_at
+
+    album_import, status = _system_import(
+        ("new.jpg", jpeg_bytes()),
+        ("Lørdag/late.jpg", jpeg_bytes()),
+        ("Søndag/later.jpg", jpeg_bytes()),
+        name="Fest - del 2.zip",
+        album="Fest",
+    )
+
+    assert album_import.state == AlbumImportState.READY
+    assert (status["merged"], status["locked"]) == (True, True)
+    assert _tree() == [("Fest", None), ("Lørdag", "Fest"), ("Søndag", "Fest")]
+    assert Media.objects.count() == 5
+    # Still locked, from when it was first: the six months to lift it do not start again.
+    assert Album.objects.get(name="Fest").manually_locked_at == locked_at
+
+
+@pytest.mark.django_db
+@override_settings(PHOTO_ALBUM_IMPORT_TOKEN="migration-token")
+def test_system_import_refuses_to_add_to_a_locked_album_someone_else_made(
+    make_resident: Callable[..., Resident],
+) -> None:
+    """The import never lifts anyone else's lock; Fotogruppen unlocks the album on purpose first."""
+    resident = make_resident()
+    fest = Album.objects.create(folder="2026", name="Fest")
+    upload_media(album=fest, uploaded_file=image_upload("first.jpg"), resident=resident, approved=True)
+    fest.manually_locked_at = timezone.now()
+    fest.save(update_fields=["manually_locked_at"])
+
     album_import, _ = _system_import(("Fest/new.jpg", jpeg_bytes()))
 
     assert album_import.state == AlbumImportState.FAILED
     assert album_import.errors == ['Albummet "Fest" er låst. Lås det op, før der tilføjes flere filer.']
 
-    # A locked sub-album refuses what would land in it, not the rest of the album.
+    # A locked sub-album someone made refuses what would land in it, not the rest of the album.
     _unlock("Fest")
-    Album.objects.filter(name="Lørdag").update(manually_locked_at=timezone.now())
+    Album.objects.create(folder="2026", name="Lørdag", parent=fest, manually_locked_at=timezone.now())
     refused, _ = _system_import(("Fest/new.jpg", jpeg_bytes()), ("Fest/Lørdag/late.jpg", jpeg_bytes()))
     accepted, _ = _system_import(("Fest/new.jpg", jpeg_bytes()), ("Fest/Søndag/late.jpg", jpeg_bytes()))
 
     assert refused.errors == ['Albummet "Lørdag" er låst. Lås det op, før der tilføjes flere filer.']
     assert accepted.state == AlbumImportState.READY
-    assert Media.objects.count() == 4
+    assert Media.objects.count() == 3
+
+    # Taking an import does not make it the script's: locked again by it, it refuses the next.
+    assert Album.objects.get(name="Fest").is_locked()
+    again, _ = _system_import(("Fest/newer.jpg", jpeg_bytes()))
+    assert again.errors == ['Albummet "Fest" er låst. Lås det op, før der tilføjes flere filer.']
+
+
+@pytest.mark.django_db
+def test_an_album_locked_while_its_import_runs_takes_none_of_it(
+    make_resident: Callable[..., Resident],
+) -> None:
+    """Found open when the archive was read, locked before its files are stored: the import is
+    refused all the same, files for the album itself and for its sub-albums alike."""
+    resident = make_resident()
+    fest = Album.objects.create(folder="2026", name="Fest")
+    lordag = Album.objects.create(folder="2026", name="Lørdag", parent=fest)
+    upload_media(album=lordag, uploaded_file=image_upload("first.jpg"), resident=resident, approved=True)
+
+    def lock(album: Album, stage: str) -> Callable[[str, int, int], None]:
+        def progress(at: str, done: int, total: int) -> None:
+            if at == stage:
+                Album.objects.filter(pk=album.pk).update(manually_locked_at=timezone.now())
+
+        return progress
+
+    # The album itself, read when the import began, is read again before its files are stored.
+    cases: list[tuple[Album, str, tuple[str, ...]]] = [
+        (fest, "checking", ("Fest/new.jpg",)),
+        (lordag, "storing", ("Fest/new.jpg", "Fest/Lørdag/new.jpg")),
+    ]
+    for album, stage, members in cases:
+        Album.objects.filter(pk__in=[fest.pk, lordag.pk]).update(manually_locked_at=None)
+        with pytest.raises(ValueError, match="Albummet er låst"):
+            import_zip_album(
+                archive=_zip_upload(*((member, jpeg_bytes()) for member in members)),
+                folder="2026",
+                resident=resident,
+                merge=True,
+                progress=lock(album, stage),
+            )
+    assert Media.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -625,20 +707,22 @@ def test_upload_returns_json_for_the_queued_browser_uploader(
 
 
 @pytest.mark.django_db
-def test_folder_index_filters_albums_and_sorts_andet_first(
+def test_folder_index_filters_albums_and_lists_the_years_newest_first_then_the_one_without(
     client: Client, make_resident: Callable[..., Resident]
 ) -> None:
     resident = make_resident()
-    andet = Album.objects.create(folder="Andet", name="Andet album")
+    no_year = Album.objects.create(folder=NO_YEAR_FOLDER, name="Portrætter")
+    older = Album.objects.create(folder="2004", name="Gammelt album")
     year = Album.objects.create(folder="2026", name="Årsalbum")
     client.force_login(resident)
 
-    index = client.get(reverse("photo_album:index"))
-    folder = client.get(reverse("photo_album:index"), {"folder": "Andet"})
+    index = client.get(reverse("photo_album:index")).content.decode()
+    # A Mac's decomposed "å" finds it too.
+    folder = client.get(reverse("photo_album:index"), {"folder": "Uden a\u030arstal"}).content.decode()
 
-    assert index.content.decode().index(andet.name) < index.content.decode().index(year.name)
-    assert andet.name in folder.content.decode()
-    assert year.name not in folder.content.decode()
+    assert index.index(year.name) < index.index(older.name) < index.index(no_year.name)
+    assert no_year.name in folder
+    assert year.name not in folder
 
 
 @pytest.mark.django_db
@@ -952,7 +1036,7 @@ def test_serve_media_redirects_anonymous_requests_to_login(
     response = client.get(media.thumbnail.url)
 
     assert response.status_code == 302
-    assert response.headers["Location"].startswith("/intern/admin/login")
+    assert response.headers["Location"].startswith("/login")
 
 
 @pytest.mark.django_db
@@ -1353,7 +1437,7 @@ def test_album_with_media_can_be_renamed_but_not_deleted(
     Media.objects.create(
         album=album, title="photo", original="a", high_definition="b", thumbnail="c", requested_by=resident
     )
-    rename_album(album, "Nyt navn")
+    rename_album(album, "Nyt navn", by=resident)
     album.refresh_from_db()
     assert album.name == "Nyt navn"
     with pytest.raises(ValidationError, match="tomt"):
@@ -1635,8 +1719,10 @@ def test_album_detail_query_count_does_not_grow_with_the_number_of_photos(
 
     # One more than before the album tree: the page now lists the album's sub-albums. One more again
     # for the album's tags (a root album has no ancestors to inherit any from, so no query for those),
-    # and one for the notification bell's unseen count, which base.html draws on every page.
-    with django_assert_num_queries(11):  # type: ignore[operator]
+    # and one for the notification bell's unseen count, which base.html draws on every page. Three
+    # for merging (photo_album.merge): whether one is under way, how the administrator's last one
+    # into this album went, and the albums beside it to offer.
+    with django_assert_num_queries(14):  # type: ignore[operator]
         client.get(url)
 
 

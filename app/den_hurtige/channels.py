@@ -21,6 +21,8 @@ from dataclasses import dataclass
 
 from django.urls import reverse
 
+from residents.permissions import KITCHEN
+
 
 @dataclass(frozen=True)
 class Channel:
@@ -39,10 +41,11 @@ class Channel:
     def url(self) -> str:
         """This channel's canonical URL.
 
-        The default channel answers on the bare /intern/den-hurtige/ rather than on its own slug,
-        because static/manifest.json uses that path as the PWA's `id`. A manifest id that changes
-        makes every phone treat the next deploy as a *different* installed app, so the bare URL has
-        to keep rendering a real feed forever. (/generelt/ also resolves; this is the one to link.)
+        The default channel answers on the bare /den-hurtige/ rather than on its own slug, because
+        static/manifest.json opens the installed app there (its start_url), so the bare URL has to
+        render a real feed. (/generelt/ also resolves; this is the one to link.) The app's identity
+        is the manifest's separate `id`, "/" (the whole site), so the start page can move without
+        making installed copies a different app.
         """
         if self.slug == DEFAULT.slug:
             return reverse("den_hurtige:feed")
@@ -80,6 +83,13 @@ CHANNELS: tuple[Channel, ...] = (
         icon="users",
         description="Make Hallen Great Again.",
     ),
+    # Open to everyone, and the only channel the kitchen account sees (see `allowed`).
+    Channel(
+        slug="koekken",
+        name="Køkkenet",
+        icon="chat",
+        description="Nyt fra køkkenet.",
+    ),
 )
 
 # The channel a post lands in when nothing says otherwise, and the one the bare URL renders. Must
@@ -87,14 +97,18 @@ CHANNELS: tuple[Channel, ...] = (
 # mismatch would file every legacy row into a channel no tab links to.
 #
 # Its slug stays the neutral "generelt" even though it is named "Den Hurtige": the canonical URL for
-# the default channel is the bare /intern/den-hurtige/, so a matching slug would only ever surface
-# as the alias /intern/den-hurtige/den-hurtige/. Slug and name are free to differ; only the slug
+# the default channel is the bare /den-hurtige/, so a matching slug would only ever surface as the
+# alias /den-hurtige/den-hurtige/. Slug and name are free to differ; only the slug
 # is stored on posts.
 DEFAULT = CHANNELS[0]
 
+# The kitchen staff's channel. Its slug is the kitchen pseudo-role's; core.middleware.kitchen_home
+# sends the kitchen account here.
+KITCHEN_CHANNEL = KITCHEN
+
 BY_SLUG: dict[str, Channel] = {c.slug: c for c in CHANNELS}
 
-# URL segments under /intern/den-hurtige/ that are views, not channels. `<slug:channel>/` is
+# URL segments under /den-hurtige/ that are views, not channels. `<slug:channel>/` is
 # matched last, so these already win — but a channel named after one would be unreachable with no
 # error anywhere, so checks.py rejects the collision instead (E008). "abonner" and "lyd" are no
 # longer routes (push and per-room muting moved to the notifications app) but stay reserved: an
@@ -123,4 +137,6 @@ def visible(roles: set[str] | frozenset[str]) -> list[Channel]:
 def allowed(channel: Channel, roles: set[str] | frozenset[str]) -> bool:
     """Whether a role set may open this channel. Mirrors access.roles_allowed, and stacks with it:
     den_hurtige.access gates the feature, this gates one channel within it."""
+    if KITCHEN in roles:
+        return channel.slug == KITCHEN_CHANNEL
     return channel.roles is None or not set(roles).isdisjoint(channel.roles)

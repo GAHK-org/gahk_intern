@@ -13,14 +13,14 @@ The kollegium plans parties, fællesspisninger and excursions in a **Facebook gr
 people up on **a paper sheet in the kitchen** — opslagstavlen's own demo fixture still reads
 *"Tilmelding på sedlen i køkkenet"*. This replaces both: an event has a time, a place, a
 description, an optional picture, and a guest list that people answer **ja** or **nej** to. At
-`/intern/begivenheder/`.
+`/begivenheder/` on intern.gahk.dk.
 
 **Three things are called "begivenhed" in this codebase, and the collision is deliberate rather
 than accidental.** They divide like this, and each model's docstring says so:
 
 | | What it is |
 | --- | --- |
-| `cms.Event` (public `/begivenheder/`) | Marketing copy on the public site. A `DateField`, no time, no attendance, developer-edited. Import it as `CmsEvent` anywhere both appear. |
+| `cms.Event` (gahk.dk's `/begivenheder/`) | Marketing copy on the public site. A `DateField`, no time, no attendance, edited under Hjemmeside. Import it as `CmsEvent` anywhere both appear. |
 | `opslagstavle.Category.BEGIVENHED` | An announcement *about* an event, with comments and reactions. |
 | `events.Event` (this) | The thing with a time and a guest list. |
 
@@ -83,7 +83,7 @@ production.
 
 ## Routes
 
-Mounted at `/intern/begivenheder/`, namespaced `events:`. Fixed segments come **before** `<int:pk>`
+Mounted at `/begivenheder/`, namespaced `events:`. Fixed segments come **before** `<int:pk>`
 so they are never read as an id.
 
 ```
@@ -91,25 +91,19 @@ so they are never read as an id.
 "opret"                  create         GET/POST
 "abonner"                save_subscription  POST  push consent for the `events` topic
 "kalender"               calendar       GET       month grid; ?maaned=, ?dag=
-"kalender/abonnement"    feed_settings  GET       shows the subscribe URL
-"kalender/nyt-link"      rotate_token   POST      invalidates the old feed URL
 "<int:pk>"               detail
 "<int:pk>/rediger"       edit           GET/POST
 "<int:pk>/slet"          delete         POST
 "<int:pk>/aflys"         cancel         POST
 "<int:pk>/svar"          answer         POST      htmx -> returns the RSVP partial only
 "<int:pk>/ics"           event_ics      GET       single-event download
+"<int:pk>/kommentar"     create_comment POST      a comment, or a reply with `parent`
+"kommentar/<pk>/slet"    delete_comment POST      the comment's author or a host
+"kommentar/<pk>/reaktion" toggle_comment_reaction POST  htmx -> returns the reaction row only
 ```
 
-One route lives **outside** `/intern/`, in `config/urls.py`:
-
-```
-"/kalender/<token>.ics"  events_feed    GET       NO auth decorator
-```
-
-Mounted at the site root on purpose. If `/intern/` is ever gated at the proxy, or someone adds
-Django's `LoginRequiredMiddleware`, a feed under it dies **silently** — and silence is the entire
-failure mode of a calendar subscription. The token is the credential; see below.
+The resident's calendar subscription (settings page and `.ics` feed) is its own feature under
+`/calendar/`; see `calendar-subscription.md`.
 
 ## Data model
 
@@ -120,8 +114,13 @@ Event         organiser FK, co_organisers M2M, title, description (Markdown), im
 EventInvite   (event, resident, invited_by?, invited_at)      unique (event, resident)
 Rsvp          (event, resident, answer, answered_at, promoted_at?, created_at)
                                                               unique (event, resident)
-CalendarFeedToken   OneToOne(resident), token, created_at, rotated_at?, last_used_at?
+EventComment  (event, author, parent?, body, image, created_at)
+EventCommentReaction  (comment, author, emoji, created_at)  unique (comment, author)
 ```
+
+Comments thread exactly as on opslagstavlen (see its "Comment threads"): one level of replies and a
+reaction row per comment. **The event itself takes no reactions**: a 👍 beside the answer panel
+would raise "does that count as tilmeldt?". A reaction on a comment answers the comment.
 
 Shape choices, in short — each is argued at length where it lives:
 
@@ -142,10 +141,6 @@ Shape choices, in short — each is argued at length where it lives:
   changes. A typo fix in the description must not re-notify sixty phones.
 - **`ical_uid` is derived from the pk** (`begivenhed-{pk}@gahk.dk`), never stored and never
   host-derived: the same event must present the same UID in the download and in every feed, forever.
-- **`CalendarFeedToken` is its own model, not a column on `Resident`.** `Resident` is the auth
-  principal, loaded by every request and dumped by the alumneliste export; a secret there is one a
-  stray `.values()` can leak from code that has no idea it is handling a credential. Revocation is
-  a row you delete rather than a column you remember to null.
 
 ## Tilmelding, capacity and the venteliste
 
@@ -316,6 +311,9 @@ Web Push through `core.push`, topic `events`, consent per device.
 | Deadline approaching (24 h) | people who can answer and have not, once per event |
 | Aflyst | everyone who said ja |
 | Significant edit | everyone who said ja |
+| Comment | the hosts (`events.comments`) |
+| Reply to a comment | that comment's author, plus the hosts (`events.comments`) |
+| Reaction to a comment | that comment's author, new reactions only (`events.likes`, Lav) |
 
 "Significant" is the same set of fields that bumps `SEQUENCE` — time, title, place, status. A typo
 fix in the description notifies nobody.
@@ -337,11 +335,11 @@ list view. Two things about it are load-bearing:
 Two paths, both from `visible_to`:
 
 - **Per event** — `<pk>/ics`, `Content-Disposition: attachment`.
-- **Per resident** — `/kalender/<token>.ics`, a subscribable feed, rendered inline (a subscription
-  that downloads is not a subscription), plus `X-WR-CALNAME` and
-  `REFRESH-INTERVAL;VALUE=DURATION:PT1H`.
+- **Per resident** — the calendar subscription (`calendar-subscription.md`), which carries the
+  events among other things.
 
-The iCalendar output is **hand-rolled**, ~120 lines in `events/icalendar.py`. No dependency: CI runs
+The iCalendar output is **hand-rolled**: the format in `core/icalendar.py`, an event's VEVENT in
+`events/icalendar.py`. No dependency: CI runs
 `pip-audit` over a frozen lockfile, and this codebase has already made exactly this call once —
 `core/push.py` explains dropping `django-webpush` for ~30 lines of direct code.
 
@@ -371,21 +369,13 @@ What the format decisions are, and why:
   function of the data — which is what lets the feed answer 304 to a conditional GET instead of
   resending to a client polling hourly, and makes "did editing the description change the bytes?" a
   question a test can ask.
-- **`URL:` points at `gahk.dk`, hard-coded**, for the same reason as the UID: the link lands in
-  somebody's calendar and must still work from a phone that has never heard of `localhost:8000`.
-- **`DESCRIPTION` carries `plain_text`, never the Markdown source or HTML.** A calendar has no more
-  use for `**bold**` than a lock screen does, and `X-ALT-DESC` is Outlook-only.
-
-### The feed token
-
-The feed view carries **no auth decorator** — a calendar client cannot log in — so the token *is*
-the credential. Everything follows from that: `secrets.token_urlsafe(32)` via a named module
-function so migrations can serialise the default; minted **lazily on first use**, never backfilled
-by a migration (that would mint sixty secrets for people who may never use the feature, and bake a
-non-deterministic data step into a history that could then never be squashed cleanly); an unknown
-token **404s**; the page offers **forny link**, which invalidates the old one; the feed contains
-only what `visible_to` allows; and `last_used_at` is written at most once an hour, because sixty
-phones polling hourly would otherwise turn a read endpoint into a write storm.
+- **`URL:` is `SITE_URL` + the event's path** (`https://intern.gahk.dk/begivenheder/<pk>`), never
+  the request's host: the link lands in somebody's calendar and must still work from a phone that
+  has never heard of `localhost:8000`. Unlike the UID it follows the site: it pointed at
+  gahk.dk/intern/ until the intranet moved to intern.gahk.dk, while the UID kept `@gahk.dk`.
+- **`DESCRIPTION` carries `plain_text`, never the Markdown source or HTML,** followed by the event's
+  link, since Google and Outlook never show `URL:`. A calendar has no more use for `**bold**` than a
+  lock screen does, and `X-ALT-DESC` is Outlook-only.
 
 ## Decisions and rejected alternatives
 
@@ -401,7 +391,7 @@ phones polling hourly would otherwise turn a read endpoint into a write storm.
 | Moderators cannot see private events | "Inspektionen sees everything". It falsifies the one promise a private event makes. The admin is the escape hatch. |
 | Subqueries in `visible_to` | `Q(invites__resident=r)` joins. An event you are both co-organiser of and invited to comes back twice — a duplicate card, and two VEVENTs sharing one UID, which some clients resolve by dropping both. `.distinct()` patches it and silently stops being enough the moment anyone adds an `annotate(Count(...))`. |
 | Hand-rolled iCalendar | A library. CI runs `pip-audit` over a frozen lockfile; `core/push.py` made the same call for the same reason. |
-| Feed at the site root | Under `/intern/`. A proxy gate or `LoginRequiredMiddleware` would kill every subscription **silently**. |
+| Feed outside the intranet's URLconf | Inside it. A proxy gate or `LoginRequiredMiddleware` would kill every subscription **silently**. |
 | `core.rollout` extracted | A third copy of the gate. `opslagstavle/access.py` said verbatim that a third feature wanting it is the point to extract it. This was the third. |
 
 ## Open questions, flagged not answered

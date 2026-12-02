@@ -20,18 +20,22 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Max, Prefetch
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from core.back_navigation import not_a_write
+from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.emoji import EMOJI_SHORTLIST
-from core.markdown import image_sources, render_markdown
+from core.markdown import embed_references, image_sources, render_markdown
 from core.reactions import CREATED, apply_toggle, reaction_rows
+from core.send_once import send_once
 from core.uploads import attached_image, validate_image_upload
-from residents.permissions import current_resident
+from residents.permissions import current_resident, is_kitchen
 
-from . import live, services
+from . import embeds, live, search, services
 from .access import (
     access_required,
     can_delete,
@@ -44,10 +48,13 @@ from .access import (
 from .forms import NoticeCommentForm, NoticeForm, ReactionForm
 from .images import sync_images
 from .models import (
+    MAX_BODY_CHARS,
+    MAX_COMMENT_CHARS,
     MAX_PINNED,
     Category,
     Notice,
     NoticeComment,
+    NoticeCommentReaction,
     NoticeImage,
     NoticeQuerySet,
     NoticeReaction,
@@ -78,6 +85,9 @@ def _decorate(notices: list[Notice], request: HttpRequest) -> list[Notice]:
         images = image_sources(notice.body)
         notice.image_count = len(images)  # type: ignore[attr-defined]
         notice.thumbnail = images[0] if len(images) > 1 else ""  # type: ignore[attr-defined]
+    # The widgets for the albums and films the posts embed, as this reader may see them: for the
+    # whole page at once, so they cost the same few queries however many posts embed something.
+    embeds.attach(request, notices)
     return notices
 
 
@@ -89,10 +99,17 @@ def _decorate(notices: list[Notice], request: HttpRequest) -> list[Notice]:
 REACTIONS = Prefetch("reactions", queryset=NoticeReaction.objects.select_related("author"))
 
 
-def _list_queryset() -> NoticeQuerySet:
+def _visible(request: HttpRequest) -> NoticeQuerySet:
+    """The posts this reader may see: all of them, except that the kitchen account sees only its own."""
+    if is_kitchen(request):
+        return Notice.objects.filter(author=current_resident(request))
+    return Notice.objects.all()
+
+
+def _list_queryset(request: HttpRequest) -> NoticeQuerySet:
     """The columns and relations every listing needs. `prefetch_related("reactions")` is what keeps
     the reaction rows from being an N+1 across a page of posts."""
-    return Notice.objects.select_related("author", "pinned_by").prefetch_related(REACTIONS)
+    return _visible(request).select_related("author", "pinned_by").prefetch_related(REACTIONS)
 
 
 @access_required
@@ -109,14 +126,23 @@ def board(request: HttpRequest) -> HttpResponse:
     if selected not in Category.values:
         selected = ""  # an unknown category shows everything rather than 404ing
 
-    qs = _list_queryset()
+    query = (request.GET.get("q") or "").strip()[:200]
+    periods = search.period_choices(_visible(request))
+    period = request.GET.get("periode") or ""
+    if period not in dict(periods):
+        period = ""
+
+    qs = _list_queryset(request)
     if selected:
         qs = qs.filter(category=selected)
+    qs = search.in_period(search.search(qs, query), period)
 
     pinned = list(qs.pinned()[:MAX_PINNED])
     page = Paginator(qs.unpinned(), PAGE_SIZE).get_page(request.GET.get("page"))
 
+    marks = search.highlight_terms(query)
     _decorate([*pinned, *page.object_list], request)
+    search.attach_snippets([*pinned, *page.object_list], marks)
     return render(
         request,
         "opslagstavle/board.html",
@@ -125,12 +151,19 @@ def board(request: HttpRequest) -> HttpResponse:
             "page_obj": page,
             "categories": Category.choices,
             "selected_category": selected,
+            "query": query,
+            "highlight": marks,
+            "periods": periods,
+            "selected_period": period,
+            # Live updates cannot tell whether a new post matches a search, so the banner stays off.
+            "filtered": bool(query or period),
+            "result_count": page.paginator.count + len(pinned),
             "can_moderate": can_moderate(request),
             "events_allowed": events_allowed(request),
             "quick_emoji": EMOJI_SHORTLIST,
             # The newest post that existed when this page was drawn, whatever the filter: the cursor
             # a reconnecting board hands live_cards to learn what it missed (`?siden=`).
-            "newest_pk": Notice.objects.aggregate(newest=Max("pk"))["newest"] or 0,
+            "newest_pk": _visible(request).aggregate(newest=Max("pk"))["newest"] or 0,
             # Tells the trial group the board is not live yet, so they do not read the quiet as
             # nobody caring. Disappears on its own when ACCESS_ROLES is set to None.
             "limited_rollout": is_limited(),
@@ -151,7 +184,8 @@ def events_allowed(request: HttpRequest) -> bool:
     """
     from events.access import request_allowed
 
-    return request_allowed(request)
+    # Begivenheder is closed to the kitchen account by core.middleware, which the gate cannot see.
+    return request_allowed(request) and not is_kitchen(request)
 
 
 @access_required
@@ -163,14 +197,18 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
 
 def _detail_context(request: HttpRequest, pk: int) -> dict[str, object]:
     """Everything the detail page draws, shared with `live_detail` so the two cannot differ."""
-    notice = get_object_or_404(_list_queryset().prefetch_related("comments__author"), pk=pk)
+    notice = get_object_or_404(_list_queryset(request), pk=pk)
     _decorate([notice], request)
-    comments = list(notice.comments.all())
+    # Two queries for the whole thread (comments with authors, reactions with theirs), grouped into
+    # top-level comments and their replies in Python. See core.comment_threads.
+    comments = list(comments_with_reactions(notice.comments.all(), NoticeCommentReaction))
     for comment in comments:
-        comment.can_delete = can_delete_comment(request, comment)  # type: ignore[attr-defined]
+        comment.can_delete = can_delete_comment(request, comment)
     return {
         "notice": notice,
-        "comments": comments,
+        "comments": threads(comments, current_resident(request).pk),
+        "comment_count": len(comments),
+        "max_comment_chars": MAX_COMMENT_CHARS,
         "comment_form": NoticeCommentForm(),
         "can_moderate": can_moderate(request),
         "events_allowed": events_allowed(request),
@@ -212,11 +250,13 @@ def live_cards(request: HttpRequest) -> HttpResponse:
     if not request_allowed(request):
         return HttpResponse(status=204)
     ids = [int(raw) for raw in request.GET.getlist("id") if raw.isdigit()][:MAX_LIVE_CARDS]
-    notices = _decorate(list(_list_queryset().filter(pk__in=ids)), request)
+    notices = _decorate(list(_list_queryset(request).filter(pk__in=ids)), request)
+    # A searched board re-fetches its cards with the search, so a live card keeps its snippet.
+    search.attach_snippets(notices, search.highlight_terms((request.GET.get("q") or "").strip()[:200]))
     since = request.GET.get("siden", "")
     new_since: list[int] | None = None
     if since.isdigit():
-        newer = Notice.objects.filter(pk__gt=int(since))
+        newer = _visible(request).filter(pk__gt=int(since))
         category = request.GET.get("kategori") or ""
         if category in Category.values:
             newer = newer.filter(category=category)
@@ -245,27 +285,45 @@ def live_detail(request: HttpRequest, pk: int) -> HttpResponse:
 @access_required
 def create(request: HttpRequest) -> HttpResponse:
     """Compose on its own page, not inline: title + category + Markdown + toolbar + preview is a
-    form, and an inline composer on a paginated list would lose a long draft on any navigation."""
-    form = NoticeForm(request.POST or None, events_allowed=events_allowed(request))
+    form, and an inline composer on a paginated list would lose a long draft on any navigation.
+
+    `?album=` or `?gahkflix=` is "Del på opslagstavlen" on that album's or film's page: the body starts
+    with it embedded, below an empty line, and the cursor sits in that line for the text.
+    """
+    shared = embeds.shared_body(request) if request.method == "GET" else ""
+    form = NoticeForm(
+        request.POST or None,
+        initial={"body": shared} if shared else None,
+        events_allowed=events_allowed(request),
+    )
+    if shared:
+        form.fields["body"].widget.attrs["autofocus"] = True
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
+        with send_once(request) as send:
+            # The same send arriving twice (a second press during a slow send, a retry) is saved
+            # once, and the copy goes where the first went (core.send_once).
+            if send.repeated:
+                return redirect(send.landed or "opslagstavle:board")
             notice = form.save(commit=False)
             notice.author = current_resident(request)
             notice.save()
             sync_images(notice)
-        services.notify_new_notice(notice)
+            send.landed = reverse("opslagstavle:detail", args=[notice.pk])
+        mentioned = services.notify_mentions_in_notice(notice)
+        services.notify_new_notice(notice, skip=mentioned)
         live.notice_created(notice)
         messages.success(request, "Opslaget er slået op.")
         return redirect("opslagstavle:detail", pk=notice.pk)
-    return render(request, "opslagstavle/form.html", {"form": form, "notice": None})
+    return _form_page(request, form, None)
 
 
 @access_required
 def edit(request: HttpRequest, pk: int) -> HttpResponse:
     """The author fixes their own typos. Moderators may delete but never rewrite — see access.py."""
-    notice = get_object_or_404(Notice, pk=pk)
+    notice = get_object_or_404(_visible(request), pk=pk)
     if not can_edit(request, notice):
         raise PermissionDenied
+    old_body = notice.body
     form = NoticeForm(request.POST or None, instance=notice, events_allowed=events_allowed(request))
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
@@ -275,16 +333,32 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
             notice.edited_at = timezone.now()
             notice.save()
             sync_images(notice)
+        services.notify_mentions_in_notice(notice, old_body)
         live.notice_changed(notice.pk)
         messages.success(request, "Opslaget er opdateret.")
         return redirect("opslagstavle:detail", pk=notice.pk)
-    return render(request, "opslagstavle/form.html", {"form": form, "notice": notice})
+    return _form_page(request, form, notice)
+
+
+def _form_page(request: HttpRequest, form: NoticeForm, notice: Notice | None) -> HttpResponse:
+    return render(
+        request,
+        "opslagstavle/form.html",
+        {
+            "form": form,
+            "notice": notice,
+            # Under the textarea, re-drawn as it is typed (views.embedded).
+            "embedded": embeds.for_body(request, form["body"].value() or "", compose=True),
+            "albums_allowed": embeds.albums_allowed(request),
+            "videos_allowed": embeds.videos_allowed(request),
+        },
+    )
 
 
 @require_POST
 @access_required
 def delete(request: HttpRequest, pk: int) -> HttpResponseRedirect:
-    notice = get_object_or_404(Notice, pk=pk)
+    notice = get_object_or_404(_visible(request), pk=pk)
     if not can_delete(request, notice):
         raise PermissionDenied
     notice_pk = notice.pk  # delete() clears it
@@ -307,7 +381,7 @@ def toggle_pin(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     """
     if not can_moderate(request):
         raise PermissionDenied
-    notice = get_object_or_404(Notice, pk=pk)
+    notice = get_object_or_404(_visible(request), pk=pk)
 
     if notice.is_pinned:
         notice.pinned_at = None
@@ -345,7 +419,7 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     messages have to arrive TOGETHER or the picture appears to have silently not counted. Django's
     message framework carries both through the redirect.
     """
-    notice = get_object_or_404(Notice, pk=pk)
+    notice = get_object_or_404(_visible(request), pk=pk)
     form = NoticeCommentForm(request.POST)
     # NOTICE_IMAGE_MAX_MB, so a comment photo and a post photo share one ceiling.
     image = attached_image(request, settings.NOTICE_IMAGE_MAX_MB)
@@ -359,14 +433,21 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.error(request, "Skriv en kommentar, eller vedhæft et billede.")
         return redirect("opslagstavle:detail", pk=notice.pk)
 
-    comment.notice = notice
-    comment.author = current_resident(request)
-    if image is not None:
-        comment.image = image
-    comment.save()
+    with send_once(request) as send:
+        # The same send, arriving twice (core.send_once): the copy goes to the comment the first
+        # saved, a reply mid-thread included.
+        if send.repeated:
+            return redirect(send.landed or reverse("opslagstavle:detail", args=[notice.pk]))
+        comment.notice = notice
+        comment.author = current_resident(request)
+        comment.parent = reply_parent(request, notice.comments.all())
+        if image is not None:
+            comment.image = image
+        comment.save()
+        send.landed = services.comment_url(comment)
     services.notify_new_comment(comment)
     live.notice_changed(notice.pk)
-    return redirect("opslagstavle:detail", pk=notice.pk)
+    return HttpResponseRedirect(send.landed)
 
 
 @require_POST
@@ -391,7 +472,7 @@ def toggle_reaction(request: HttpRequest, pk: int) -> HttpResponse:
     form and lose anything half-typed in it. A NEW reaction tells the post's author (grouped, see
     services.notify_reaction); changing or clearing one tells nobody.
     """
-    notice = get_object_or_404(Notice, pk=pk)
+    notice = get_object_or_404(_visible(request), pk=pk)
     resident = current_resident(request)
     form = ReactionForm(request.POST)
     if form.is_valid():
@@ -409,13 +490,46 @@ def toggle_reaction(request: HttpRequest, pk: int) -> HttpResponse:
         request,
         "opslagstavle/_reactions.html",
         {
-            "notice": notice,
+            "item": notice,
             "reactions": reaction_rows(notice.reactions.select_related("author"), resident.pk),
             "quick_emoji": EMOJI_SHORTLIST,
         },
     )
 
 
+@require_POST
+@access_required
+def toggle_comment_reaction(request: HttpRequest, pk: int) -> HttpResponse:
+    """toggle_reaction for a comment: same row, same rules. Reached through the posts this reader
+    may see, so the kitchen account cannot react under somebody else's post. A NEW reaction tells
+    the comment's author (services.notify_comment_reaction)."""
+    comment = get_object_or_404(
+        NoticeComment.objects.select_related("notice", "author").filter(notice__in=_visible(request)),
+        pk=pk,
+    )
+    resident = current_resident(request)
+    form = ReactionForm(request.POST)
+    if form.is_valid():
+        emoji = form.cleaned_data["emoji"]
+        if (
+            apply_toggle(NoticeCommentReaction.objects, author=resident, emoji=emoji, comment=comment)
+            == CREATED
+        ):
+            services.notify_comment_reaction(comment, resident, emoji)
+        live.notice_changed(comment.notice_id)
+    # Re-read after the write, for the reason toggle_reaction gives.
+    return render(
+        request,
+        "opslagstavle/_reactions.html",
+        {
+            "item": comment,
+            "reactions": reaction_rows(comment.reactions.select_related("author"), resident.pk),
+            "quick_emoji": EMOJI_SHORTLIST,
+        },
+    )
+
+
+@not_a_write  # renders the draft, stores nothing
 @require_POST
 @access_required
 def preview(request: HttpRequest) -> HttpResponse:
@@ -425,10 +539,50 @@ def preview(request: HttpRequest) -> HttpResponse:
     a second allowlist, and the first time they disagreed the author would see one thing and the
     board would show another — the classic "the preview kept my HTML, the saved post stripped it"
     bug. Going through core.markdown makes the preview byte-identical to the save by construction,
-    and there is a test asserting exactly that.
+    and there is a test asserting exactly that. The albums and films it embeds are drawn where they
+    stand, as on the post's own page.
     """
+    body = request.POST.get("body", "")[:MAX_BODY_CHARS]
+    widgets = embeds.rendered(request, embed_references(body), compose=True)
+    return render(request, "opslagstavle/_preview.html", {"html": render_markdown(body, embeds=widgets)})
+
+
+@not_a_write  # renders the draft's embeds, stores nothing
+@require_POST
+@access_required
+def embedded(request: HttpRequest) -> HttpResponse:
+    """The widgets the compose form's body embeds, re-drawn under the textarea as it is typed, each
+    with a "Fjern" that takes its embed out of the text again (opslagstavle.ts)."""
+    body = request.POST.get("body", "")[:MAX_BODY_CHARS]
     return render(
-        request, "opslagstavle/_preview.html", {"html": render_markdown(request.POST.get("body", ""))}
+        request, "opslagstavle/_embedded.html", {"embedded": embeds.for_body(request, body, compose=True)}
+    )
+
+
+@access_required
+def embed_album_pictures(request: HttpRequest, pk: int) -> HttpResponse:
+    """`Vælg billeder` on an album's widget in the composer (form.html): the pictures its mosaic may
+    show, `?side=` a page at a time, and on the first page those picked now (`?valgt=88,91`)."""
+    page = request.GET.get("side", "1")
+    context = (
+        embeds.album_featuring(pk, int(page), request.GET.get("valgt", ""))
+        if embeds.albums_allowed(request) and page.isdecimal() and 0 < int(page) < 10_000
+        else None
+    )
+    if context is None:
+        raise Http404
+    template = "_embed_pictures.html" if "picked" in context else "_embed_pictures_page.html"
+    return render(request, f"opslagstavle/{template}", context)
+
+
+@access_required
+def embed_choices(request: HttpRequest, kind: str) -> HttpResponse:
+    """The picker's list (form.html): the newest albums or films, or those matching `?q=`."""
+    query = request.GET.get("q", "").strip()[:100]
+    found = embeds.KINDS[kind]
+    choices = found.choices(request, query) if found.allowed(request) else []
+    return render(
+        request, "opslagstavle/_embed_choices.html", {"kind": kind, "query": query, "choices": choices}
     )
 
 

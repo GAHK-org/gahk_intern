@@ -30,6 +30,7 @@ from django.utils import timezone
 
 from core import push
 from core.models import PushSubscription, Room
+from gahkflix import access as gahkflix_access
 from notifications import categories, services, tasks
 from notifications.categories import Importance
 from notifications.models import Notification, NotificationPreference, NotificationSettings
@@ -37,7 +38,7 @@ from residents.models import Residency, Resident, Role, RoleAssignment, active_p
 
 pytestmark = pytest.mark.django_db
 
-TARGET = "/intern/opslagstavle/"
+TARGET = "/opslagstavle/"
 
 Recorded = list[tuple[list[int], dict, int]]
 
@@ -143,8 +144,8 @@ def test_notify_writes_a_row_per_resident_and_pushes_once(
     assert ids == sorted([a.pk, b.pk])
     assert payload["head"] == "Nyt opslag"
     assert payload["body"] == "Kaffe i stuen"
-    assert payload["url"] == TARGET
-    assert payload["open"] == f"/intern/notifikationer/aabn/{rows[0].batch}/"
+    assert payload["url"] == push.absolute(TARGET)
+    assert payload["open"] == push.absolute(f"/notifikationer/aabn/{rows[0].batch}/")
     assert payload["tag"] == ""
     assert payload["vibrate"] is True
     assert payload["importance"] == int(Importance.NORMAL)
@@ -342,7 +343,7 @@ def test_a_room_category_makes_rows_only_for_device_owners_with_push_on(
         category=categories.chat_room_key("tv-rezz"),
         title="Anders",
         body="Fodbold?",
-        url="/intern/den-hurtige/tv-rezz/",
+        url="/den-hurtige/tv-rezz/",
     )
 
     assert reached == 1
@@ -505,7 +506,7 @@ def test_grouping_rewrites_one_row(pushes: Recorded, make_resident: Callable[...
             group_key="chat.likes:7",
             actor=actor,
             verb="reagerede på din besked",
-            url="/intern/den-hurtige/?traad=7",
+            url="/den-hurtige/?traad=7",
         )
 
     first = like(anders)
@@ -518,10 +519,12 @@ def test_grouping_rewrites_one_row(pushes: Recorded, make_resident: Callable[...
     second.refresh_from_db()
     assert second.title == "Bente Bo og Anders And reagerede på din besked"
     assert second.seen_at is None, "a new actor makes it news again"
+    services.mark_done(Notification.objects.filter(pk=first.pk))
     assert [a["id"] for a in second.actors] == [bente.pk, anders.pk]
 
     like(carl)
     row = Notification.objects.get()  # still exactly one row
+    assert row.done_at is None and row.seen_at is None, "news again: back out of Færdige"
     assert row.title == "3 personer reagerede på din besked"
     assert row.group_key == "chat.likes:7"
     assert row.category == categories.CHAT_LIKES
@@ -530,7 +533,7 @@ def test_grouping_rewrites_one_row(pushes: Recorded, make_resident: Callable[...
     # Every push carries the group key as its tag, so the device replaces the banner too.
     assert [p["tag"] for _i, p, _t in pushes] == ["chat.likes:7"] * 3
     assert [p["head"] for _i, p, _t in pushes][-1] == "3 personer reagerede på din besked"
-    assert pushes[-1][1]["open"] == f"/intern/notifikationer/aabn/{row.batch}/"
+    assert pushes[-1][1]["open"] == push.absolute(f"/notifikationer/aabn/{row.batch}/")
 
 
 def test_the_same_actor_again_moves_to_the_front_without_counting_twice(
@@ -642,6 +645,144 @@ def test_mark_seen_stamps_only_what_was_unseen(make_resident: Callable[..., Resi
     assert not Notification.objects.unseen().exists()
 
 
+# --- done ---------------------------------------------------------------------------------------
+
+
+def test_mark_done_also_marks_seen_and_keeps_an_earlier_seen_at(
+    make_resident: Callable[..., Resident],
+) -> None:
+    a = make_resident(email="a@gahk.dk")
+    earlier = timezone.now() - datetime.timedelta(days=1)
+    read = make_notification(a, seen_at=earlier)
+    unread = make_notification(a)
+
+    assert services.mark_done(Notification.objects.filter(recipient=a)) == 2
+    assert services.mark_done(Notification.objects.filter(recipient=a)) == 0, "done once"
+
+    read.refresh_from_db()
+    unread.refresh_from_db()
+    assert read.seen_at == earlier
+    assert read.done_at is not None
+    assert unread.seen_at == unread.done_at
+    assert services.unseen_count(a.pk) == 0
+
+
+def test_mark_not_done_leaves_it_seen(make_resident: Callable[..., Resident]) -> None:
+    a = make_resident(email="a@gahk.dk")
+    row = make_notification(a)
+    services.mark_done(Notification.objects.filter(pk=row.pk))
+
+    assert services.mark_not_done(Notification.objects.filter(pk=row.pk)) == 1
+
+    row.refresh_from_db()
+    assert row.done_at is None
+    assert row.seen_at is not None
+
+
+def test_the_dropdown_hides_read_rows_except_kritisk_and_hides_done_rows(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    a = make_resident(email="a@gahk.dk")
+    now = timezone.now()
+    make_notification(a, title="ny")
+    make_notification(a, title="læst", seen_at=now)
+    make_notification(a, title="læst kritisk", importance=Importance.KRITISK, seen_at=now)
+    make_notification(a, title="færdig kritisk", importance=Importance.KRITISK, seen_at=now, done_at=now)
+    make_notification(a, title="færdig", seen_at=now, done_at=now)
+    client.force_login(a)
+
+    titles = [r.title for r in client.get(reverse("notifications:dropdown")).context["rows"]]
+
+    assert titles == ["ny", "læst kritisk"]
+
+
+def test_the_page_splits_current_and_done_into_tabs(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    a = make_resident(email="a@gahk.dk")
+    now = timezone.now()
+    make_notification(a, title="ny")
+    make_notification(a, title="læst", seen_at=now)
+    make_notification(a, title="først færdig", seen_at=now, done_at=now - datetime.timedelta(hours=1))
+    make_notification(a, title="sidst færdig", seen_at=now, done_at=now)
+    make_notification(a, title="udløbet færdig", done_at=now, expires_at=now - datetime.timedelta(seconds=1))
+    client.force_login(a)
+
+    current = client.get(reverse("notifications:index"))
+    done = client.get(reverse("notifications:index"), {"tab": "done"})
+    by_category = client.get(reverse("notifications:index"), {"tab": "done", "visning": "kategori"})
+    unknown = client.get(reverse("notifications:index"), {"tab": "x"})
+
+    assert current.context["tab"] == "current"
+    assert [r.title for r in current.context["rows"]] == ["ny", "læst"]
+    assert done.context["tab"] == "done"
+    assert [r.title for r in done.context["rows"]] == ["sidst færdig", "først færdig"]
+    assert [(name, len(rows)) for name, rows in by_category.context["groups"]] == [("Generelt", 2)]
+    assert unknown.context["tab"] == "current"
+    # The read row offers "done" but no "read"; the unread one both; a done one only the way back.
+    html = current.content.decode()
+    assert html.count('aria-label="Markér som læst"') == 1
+    assert html.count('aria-label="Markér som færdig"') == 2
+    assert 'aria-label="Flyt tilbage til aktuelle"' in done.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("name", "seen", "done"),
+    [("mark_seen", True, False), ("mark_done", True, True)],
+)
+def test_an_items_buttons_mark_it_and_go_back(
+    client: Client, make_resident: Callable[..., Resident], name: str, seen: bool, done: bool
+) -> None:
+    a = make_resident(email="a@gahk.dk")
+    row = make_notification(a)
+    client.force_login(a)
+    url = reverse(f"notifications:{name}", args=[row.pk])
+    back = reverse("notifications:index") + "?tab=current&visning=kategori"
+
+    assert client.get(url).status_code == 405
+    response = client.post(url, {"next": back})
+
+    assert response.status_code == 302
+    assert response["Location"] == back
+    row.refresh_from_db()
+    assert row.is_seen is seen
+    assert row.is_done is done
+
+
+def test_moving_a_row_back_from_done(client: Client, make_resident: Callable[..., Resident]) -> None:
+    a = make_resident(email="a@gahk.dk")
+    now = timezone.now()
+    row = make_notification(a, seen_at=now, done_at=now)
+    client.force_login(a)
+
+    response = client.post(
+        reverse("notifications:mark_not_done", args=[row.pk]),
+        {"next": reverse("notifications:dropdown")},
+    )
+
+    assert response["Location"] == reverse("notifications:dropdown")
+    row.refresh_from_db()
+    assert row.done_at is None
+
+
+def test_an_items_buttons_touch_only_own_rows_and_stay_on_site(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    a = make_resident(email="a@gahk.dk")
+    others = make_notification(make_resident(email="b@gahk.dk"))
+    mine = make_notification(a)
+    client.force_login(a)
+
+    assert client.post(reverse("notifications:mark_done", args=[others.pk])).status_code == 404
+    response = client.post(
+        reverse("notifications:mark_seen", args=[mine.pk]), {"next": "https://evil.example/"}
+    )
+
+    assert response["Location"] == reverse("notifications:index")
+    others.refresh_from_db()
+    assert others.seen_at is None and others.done_at is None
+
+
 def test_unseen_count_is_the_residents_own_visible_unseen_rows(
     make_resident: Callable[..., Resident],
 ) -> None:
@@ -664,7 +805,7 @@ def test_the_pages_require_login(client: Client) -> None:
     for name in ("index", "dropdown", "preferences"):
         response = client.get(reverse(f"notifications:{name}"))
         assert response.status_code == 302, name
-        assert "/intern/admin/login" in response["Location"]
+        assert "/login" in response["Location"]
 
 
 def test_index_lists_own_active_rows_most_important_first_then_newest(
@@ -687,11 +828,31 @@ def test_index_lists_own_active_rows_most_important_first_then_newest(
     assert response.status_code == 200
     assert [r.title for r in response.context["rows"]] == ["aflyst", "ny", "gammel"]
     assert response.context["view"] == "kronologisk"
-    assert response.context["unseen"] == 3
     html = response.content.decode()
     assert "andres" not in html
     assert "udløbet" not in html
     assert reverse("notifications:open", args=[response.context["rows"][0].pk]) in html
+
+
+def test_unseen_come_first_then_most_important_then_newest(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    """A seen Kritisk sinks below an unseen Lav: what is new is what people open the bell for."""
+    a = make_resident(email="a@gahk.dk")
+    now = timezone.now()
+    make_notification(a, title="set kritisk", importance=Importance.KRITISK, seen_at=now, updated_at=now)
+    make_notification(a, title="set ny", seen_at=now, updated_at=now)
+    make_notification(a, title="ny lav", importance=Importance.LAV, updated_at=now)
+    make_notification(
+        a, title="gammel høj", importance=Importance.HOEJ, updated_at=now - datetime.timedelta(days=1)
+    )
+    make_notification(a, title="gammel", updated_at=now - datetime.timedelta(hours=2))
+    client.force_login(a)
+
+    expected = ["gammel høj", "gammel", "ny lav", "set kritisk", "set ny"]
+    assert [r.title for r in client.get(reverse("notifications:index")).context["rows"]] == expected
+    # The dropdown drops what is read, except Kritisk.
+    assert [r.title for r in client.get(reverse("notifications:dropdown")).context["rows"]] == expected[:4]
 
 
 def test_index_by_category_groups_in_display_order(
@@ -742,13 +903,13 @@ def test_open_marks_seen_and_redirects_to_the_target(
     client: Client, make_resident: Callable[..., Resident]
 ) -> None:
     a = make_resident(email="a@gahk.dk")
-    row = make_notification(a, url="/intern/begivenheder/3/")
+    row = make_notification(a, url="/begivenheder/3/")
     client.force_login(a)
 
     response = client.get(reverse("notifications:open", args=[row.pk]))
 
     assert response.status_code == 302
-    assert response["Location"] == "/intern/begivenheder/3/"
+    assert response["Location"] == "/begivenheder/3/"
     row.refresh_from_db()
     assert row.seen_at is not None
 
@@ -774,7 +935,7 @@ def test_open_never_becomes_an_open_redirect(
 
     response = client.get(reverse("notifications:open", args=[row.pk]))
 
-    assert response["Location"] == "/intern/notifikationer/"
+    assert response["Location"] == "/notifikationer/"
 
 
 def test_open_batch_marks_the_tapping_residents_own_row(
@@ -782,14 +943,14 @@ def test_open_batch_marks_the_tapping_residents_own_row(
 ) -> None:
     """The push payload is shared by the whole fan-out; tapping it marks only YOUR row seen."""
     a, b = two
-    services.notify([a.pk, b.pk], category=categories.POSTS_NEW, title="t", url="/intern/opslagstavle/9/")
+    services.notify([a.pk, b.pk], category=categories.POSTS_NEW, title="t", url="/opslagstavle/9/")
     open_url = pushes[0][1]["open"]
     client.force_login(a)
 
     response = client.get(open_url)
 
     assert response.status_code == 302
-    assert response["Location"] == "/intern/opslagstavle/9/"
+    assert response["Location"] == "/opslagstavle/9/"
     assert Notification.objects.get(recipient=a).seen_at is not None
     assert Notification.objects.get(recipient=b).seen_at is None
 
@@ -799,14 +960,12 @@ def test_open_batch_also_marks_a_push_only_row(
 ) -> None:
     """A room message has no in-app row to click — the push is the only way it is ever seen."""
     a, _b = two
-    services.notify(
-        [a.pk], category=categories.chat_room_key("generelt"), title="t", url="/intern/den-hurtige/"
-    )
+    services.notify([a.pk], category=categories.chat_room_key("generelt"), title="t", url="/den-hurtige/")
     client.force_login(a)
 
     response = client.get(pushes[0][1]["open"])
 
-    assert response["Location"] == "/intern/den-hurtige/"
+    assert response["Location"] == "/den-hurtige/"
     assert Notification.objects.get().seen_at is not None
 
 
@@ -820,25 +979,6 @@ def test_open_batch_without_a_row_lands_on_the_list(
 
     assert response.status_code == 302
     assert response["Location"] == reverse("notifications:index")
-
-
-def test_mark_all_seen_marks_only_own_visible_rows(
-    client: Client, make_resident: Callable[..., Resident]
-) -> None:
-    a = make_resident(email="a@gahk.dk")
-    b = make_resident(email="b@gahk.dk")
-    make_notification(a)
-    make_notification(a)
-    others = make_notification(b)
-    client.force_login(a)
-
-    assert client.get(reverse("notifications:mark_all_seen")).status_code == 405
-    response = client.post(reverse("notifications:mark_all_seen"))
-
-    assert response.status_code == 302
-    assert services.unseen_count(a.pk) == 0
-    others.refresh_from_db()
-    assert others.seen_at is None
 
 
 def test_the_bell_badge_counts_unseen(client: Client, make_resident: Callable[..., Resident]) -> None:
@@ -877,9 +1017,6 @@ def test_preferences_page_renders_every_category_and_room_anchor(
     assert response.status_code == 200
     html = response.content.decode()
     for category in categories.CATEGORIES:
-        if category.group == "gahkflix":  # behind its rollout gate; see the next test
-            assert f'name="{category.key}__push"' not in html
-            continue
         assert f'name="{category.key}__push"' in html
         optional = category.in_app and category.in_app_optional
         assert (f'name="{category.key}__in_app"' in html) is optional
@@ -887,14 +1024,18 @@ def test_preferences_page_renders_every_category_and_room_anchor(
 
 
 def test_gahkflix_settings_follow_its_rollout_gate(
-    client: Client, make_resident: Callable[..., Resident]
+    client: Client, make_resident: Callable[..., Resident], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Open to everyone today; re-gated, a resident outside the gate is not offered GAHKFlix's group."""
+    monkeypatch.setattr(gahkflix_access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
+    client.force_login(make_resident(email="beboer@gahk.dk"))
+    outside = client.get(reverse("notifications:preferences")).content.decode()
     client.force_login(make_resident(email="foto@gahk.dk", roles=("foto",)))
-
     html = client.get(reverse("notifications:preferences")).content.decode()
 
     for category in categories.CATEGORIES:
         if category.group == "gahkflix":
+            assert f'name="{category.key}__push"' not in outside
             assert f'name="{category.key}__push"' in html  # push can always be switched off
             # In-app, only "new videos" and "credited" can; the rest always show.
             assert (f'name="{category.key}__in_app"' in html) is category.in_app_optional
@@ -920,7 +1061,7 @@ def test_gahkflix_own_affairs_always_show_in_app_but_push_is_optional(
 
     # Even a saved "off in the app" from before does not hide it in the app.
     NotificationPreference.objects.filter(pk=pref.pk).update(in_app=False)
-    notify([resident.pk], category=categories.GAHKFLIX_UPLOADS, title="Din video er klar", url="/intern/")
+    notify([resident.pk], category=categories.GAHKFLIX_UPLOADS, title="Din video er klar", url="/")
     row = Notification.objects.get(recipient=resident)
     assert row.in_app and not row.pushed
 
@@ -1129,7 +1270,7 @@ def test_broadcast_reaches_everyone(
             "importance": str(int(Importance.KRITISK)),
             "title": "Vandet lukkes kl. 10",
             "body": "I hele huset.",
-            "url": "/intern/",
+            "url": "/",
         },
     )
 
@@ -1330,7 +1471,7 @@ def test_notifications_live_in_the_topbar_not_the_sidebar(make_resident: Callabl
     c = Client()
     c.force_login(make_resident(email="menu@gahk.dk"))
 
-    response = c.get("/intern/")
+    response = c.get("/")
     labels = [label for _section, items in response.context["nav_intern"] for _url, label, _icon in items]
     body = response.content.decode()
 
@@ -1338,7 +1479,7 @@ def test_notifications_live_in_the_topbar_not_the_sidebar(make_resident: Callabl
     assert 'class="notif-bell"' in body
     menu = body[body.index('id="user-menu-panel"') :]
     assert reverse("notifications:preferences") in menu
-    assert 'action="/intern/admin/logout"' in menu
+    assert 'action="/logout"' in menu
     assert "<noscript>" in body  # logging out never depends on the menu's JS
 
 
@@ -1348,3 +1489,13 @@ def test_the_notifications_page_reloads_when_restored_by_back(make_resident: Cal
     c = Client()
     c.force_login(make_resident(email="back@gahk.dk"))
     assert "event.persisted" in c.get(reverse("notifications:index")).content.decode()
+
+
+def test_every_group_icon_is_a_symbol_of_the_sprite() -> None:
+    """A row draws `<use href="#i-<icon>">` from base.html's sprite, so a group whose icon is missing
+    there shows an empty slot. GAHKFlix's "film" was once taken out with the sidebar's rebrand."""
+    from django.template.loader import get_template
+
+    sprite = get_template("base.html").template.source  # type: ignore[attr-defined]
+    for group, icon in [*categories.GROUP_ICONS.items(), ("fallback", "inbox")]:
+        assert f'<symbol id="i-{icon}"' in sprite, group

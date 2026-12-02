@@ -10,6 +10,7 @@ lockdown, a purge on page load. Those look like omissions and are decisions; wit
 """
 
 import json
+import os
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -30,12 +31,13 @@ from opslagstavle.models import (
     Category,
     Notice,
     NoticeComment,
+    NoticeCommentReaction,
     NoticeImage,
     NoticeReaction,
 )
 from residents.models import Residency, Resident, Role, active_period
 
-BOARD = "/intern/opslagstavle/"
+BOARD = "/opslagstavle/"
 pytestmark = pytest.mark.django_db
 
 
@@ -133,7 +135,7 @@ def test_the_board_requires_login(client: Client) -> None:
     response = client.get(BOARD)
 
     assert response.status_code == 302
-    assert "/intern/admin/login" in response["Location"]
+    assert "/login" in response["Location"]
 
 
 def test_every_resident_can_read_and_post(client: Client, beboer: Resident) -> None:
@@ -162,7 +164,7 @@ def test_a_resident_who_cannot_open_den_hurtige_can_still_use_the_board(
     monkeypatch.setattr(den_hurtige_access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.INSPEKTION))
     client.force_login(beboer)
 
-    assert client.get("/intern/den-hurtige/").status_code == 403
+    assert client.get("/den-hurtige/").status_code == 403
     assert client.get(BOARD).status_code == 200
 
 
@@ -173,7 +175,7 @@ def test_the_sidebar_advertises_the_board_and_the_page_opens_for_the_same_user(
     two halves cannot drift apart."""
     client.force_login(beboer)
 
-    assert BOARD in client.get("/intern/").content.decode()
+    assert BOARD in client.get("/").content.decode()
     assert client.get(BOARD).status_code == 200
 
 
@@ -1379,7 +1381,7 @@ def test_the_notification_links_to_the_post_not_the_board(
     client.post(BOARD + "opret", {"category": Category.NYT, "body": "x"})
 
     notice = Notice.objects.get()
-    assert pushes[0][1]["url"] == f"{BOARD}{notice.pk}"
+    assert pushes[0][1]["url"] == push.absolute(f"{BOARD}{notice.pk}")
     assert Notification.objects.get().url == f"{BOARD}{notice.pk}"
 
 
@@ -1419,7 +1421,9 @@ def test_a_comment_notifies_only_the_post_author(
     assert row.category == categories.POSTS_REPLIES
     assert row.group_key == f"posts.replies:{notice.pk}"
     assert row.title == "Ann Anden svarede"
-    assert row.url == f"{BOARD}{notice.pk}"
+    # Scrolled to the comment: in a long thread the notification lands on the answer.
+    comment = NoticeComment.objects.get()
+    assert row.url == f"{BOARD}{notice.pk}#kommentar-{comment.pk}"
 
 
 def test_replies_to_one_post_fold_into_one_notification(
@@ -1918,10 +1922,10 @@ def test_the_sidebar_only_advertises_the_board_to_those_who_can_open_it(
 ) -> None:
     """A visible link that answers 403 is worse than no link."""
     client.force_login(beboer)
-    assert BOARD not in client.get("/intern/").content.decode()
+    assert BOARD not in client.get("/").content.decode()
 
     client.force_login(inspektion)
-    assert BOARD in client.get("/intern/").content.decode()
+    assert BOARD in client.get("/").content.decode()
 
 
 def test_clearing_access_roles_opens_it_to_every_resident(
@@ -1935,7 +1939,7 @@ def test_clearing_access_roles_opens_it_to_every_resident(
     monkeypatch.setattr(access, "ACCESS_ROLES", None)  # the one documented edit
 
     assert client.get(BOARD).status_code == 200
-    assert BOARD in client.get("/intern/").content.decode()  # and the sidebar follows
+    assert BOARD in client.get("/").content.decode()  # and the sidebar follows
 
 
 def test_preview_as_a_plain_resident_is_locked_out(
@@ -2059,7 +2063,7 @@ def test_the_card_links_to_the_event(client: Client, beboer: Resident, events_op
     body = client.get(BOARD).content.decode()
 
     assert "Fællesspisning i gården" in body
-    assert f"/intern/begivenheder/{event.pk}" in body
+    assert f"/begivenheder/{event.pk}" in body
 
 
 def test_a_private_event_cannot_be_linked(client: Client, beboer: Resident, events_open: None) -> None:
@@ -2150,7 +2154,7 @@ def test_no_event_chip_while_begivenheder_is_behind_its_own_gate(
     body = client.get(BOARD).content.decode()
 
     assert "Fællesspisning i gården" not in body
-    assert f"/intern/begivenheder/{event.pk}" not in body
+    assert f"/begivenheder/{event.pk}" not in body
 
 
 def test_the_event_field_is_absent_while_begivenheder_is_gated(
@@ -2188,3 +2192,336 @@ def test_the_authors_name_links_to_their_profile(client: Client, beboer: Residen
     body = client.get(BOARD).content.decode()
 
     assert f'href="{reverse("resident_profile", args=[other.pk])}">{other.full_name}</a>' in body
+
+
+# --- search and period ----------------------------------------------------------------------------
+
+
+def board_ids(client: Client, **params: str) -> list[int]:
+    response = client.get(BOARD, params)
+    assert response.status_code == 200
+    return [n.pk for n in [*response.context["pinned"], *response.context["page_obj"]]]
+
+
+def test_search_matches_stems_prefixes_and_the_middle_of_compounds(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    birthday = make_notice(beboer, body="Tillykke med fødselsdagen!")
+    rooms = make_notice(beboer, body="Resultatet af værelsesrunden er klar.")
+    party = make_notice(beboer, body="Kom til julefest på lørdag.")
+
+    assert board_ids(client, q="fødselsdag") == [birthday.pk]
+    assert board_ids(client, q="Værelses") == [rooms.pk]
+    assert board_ids(client, q="fest") == [party.pk]
+
+
+def test_every_word_must_match(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    both = make_notice(beboer, body="Fællesspisning i køkkenet")
+    make_notice(beboer, body="Fællesspisning i haven")
+
+    assert board_ids(client, q="fællesspisning køkken") == [both.pk]
+
+
+def test_search_finds_posts_by_the_authors_name(client: Client, beboer: Resident, other: Resident) -> None:
+    client.force_login(beboer)
+    hers = make_notice(other, body="Noget helt andet")
+    make_notice(beboer, body="Mit opslag")
+
+    assert board_ids(client, q="anden") == [hers.pk]
+
+
+def test_tsquery_syntax_in_a_search_is_harmless(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    make_notice(beboer, body="Hej")
+
+    assert board_ids(client, q="a:* & !( ' \\ |") == []
+
+
+def test_period_filters_by_rolling_window_and_by_year(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    now = timezone.now()
+    recent = make_notice(beboer, body="ny")
+    old = make_notice(beboer, body="gammel")
+    Notice.objects.filter(pk=old.pk).update(created_at=now.replace(year=now.year - 1))
+
+    assert board_ids(client, periode="uge") == [recent.pk]
+    assert board_ids(client, periode=str(now.year - 1)) == [old.pk]
+    # An unknown period is ignored rather than emptying the board.
+    assert sorted(board_ids(client, periode="1999")) == sorted([recent.pk, old.pk])
+
+
+def test_a_search_keeps_working_with_the_category_chips_and_turns_off_the_new_posts_banner(
+    client: Client, beboer: Resident
+) -> None:
+    client.force_login(beboer)
+    make_notice(beboer, body="fest", category="begivenhed")
+
+    html = client.get(BOARD, {"q": "fest"}).content.decode()
+
+    assert "kategori=begivenhed" in html and "q=fest" in html
+    assert "data-filtered" in html
+    assert "opslag matcher" in html and "Ryd filtre" in html
+    assert "data-filtered" not in client.get(BOARD).content.decode()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "postgres").startswith("postgres"), reason="Postgres indexes"
+)
+def test_search_uses_the_indexes(client: Client, beboer: Resident) -> None:
+    from django.db import connection
+
+    from opslagstavle import search
+
+    make_notice(beboer, body="Hej")
+    qs = search.search(Notice.objects.all(), "værelses")
+    sql, params = qs.query.sql_with_params()
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL enable_seqscan = off")
+        cursor.execute(f"EXPLAIN {sql}", params)
+        plan = "\n".join(row[0] for row in cursor.fetchall())
+
+    assert "notice_body_fts_idx" in plan
+    assert "notice_body_trgm_idx" in plan
+
+
+def test_highlight_terms_include_the_danish_stem() -> None:
+    from opslagstavle import search
+
+    marks = search.highlight_terms("Fødselsdage a")
+
+    assert marks[0] == "fødselsdage"  # longest first, so the full word is marked before its stem
+    assert "fødselsdag" in marks
+    assert "a" not in marks  # too short to be a search word
+
+
+def test_a_match_past_the_excerpt_gets_a_snippet(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    filler = " ".join(f"ord{i}" for i in range(60))
+    deep = make_notice(beboer, body=f"{filler} husk julefesten på lørdag {filler}")
+    shallow = make_notice(beboer, body="julefest i aften")
+
+    response = client.get(BOARD, {"q": "julefest"})
+    cards = {n.pk: n for n in response.context["page_obj"]}
+    html = response.content.decode()
+
+    assert cards[deep.pk].match_snippet.startswith("… ")
+    assert "husk julefesten på lørdag" in cards[deep.pk].match_snippet
+    assert cards[deep.pk].match_snippet.endswith(" …")
+    assert cards[shallow.pk].match_snippet == ""
+    assert 'class="notice-match"' in html
+    assert 'id="board-highlight"' in html and "julefest" in html
+
+
+def test_a_live_card_on_a_searched_board_keeps_its_snippet(client: Client, beboer: Resident) -> None:
+    client.force_login(beboer)
+    filler = " ".join(f"ord{i}" for i in range(60))
+    notice = make_notice(beboer, body=f"{filler} julefest {filler}")
+
+    with_query = client.get("/opslagstavle/kort", {"id": notice.pk, "q": "julefest"}).content.decode()
+    without = client.get("/opslagstavle/kort", {"id": notice.pk}).content.decode()
+
+    assert 'class="notice-match"' in with_query
+    assert 'class="notice-match"' not in without
+
+
+# --- replies and reactions on comments ------------------------------------------------------------
+#
+# One level of replies (core.comment_threads): a reply is a comment with a `parent`, posted to the
+# same view, and a reply to a reply joins its thread rather than nesting deeper.
+
+
+def test_a_reply_is_filed_under_the_comment_it_answers(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    notice = make_notice(beboer)
+    top = NoticeComment.objects.create(notice=notice, author=beboer, body="Hvem har nøglen?")
+    client.force_login(other)
+
+    response = client.post(f"{BOARD}{notice.pk}/kommentar", {"body": "Det har jeg", "parent": top.pk})
+
+    reply = NoticeComment.objects.get(body="Det har jeg")
+    assert reply.parent_id == top.pk
+    assert response["Location"] == f"{BOARD}{notice.pk}#kommentar-{reply.pk}"
+
+
+def test_a_reply_to_a_reply_joins_the_same_thread(client: Client, beboer: Resident, other: Resident) -> None:
+    """One level deep: answering a reply files the answer under the top-level comment."""
+    notice = make_notice(beboer)
+    top = NoticeComment.objects.create(notice=notice, author=beboer, body="Hvem har nøglen?")
+    reply = NoticeComment.objects.create(notice=notice, author=other, body="Det har jeg", parent=top)
+    client.force_login(beboer)
+
+    client.post(f"{BOARD}{notice.pk}/kommentar", {"body": "Tak!", "parent": reply.pk})
+
+    assert NoticeComment.objects.get(body="Tak!").parent_id == top.pk
+
+
+def test_a_parent_from_another_post_is_not_a_reply(client: Client, beboer: Resident, other: Resident) -> None:
+    """The parent is looked up among THIS post's comments. One that is not there (another post's, or
+    deleted while the answer was being written) keeps the text as a top-level comment and says so."""
+    notice = make_notice(beboer)
+    elsewhere = NoticeComment.objects.create(notice=make_notice(beboer), author=beboer, body="Andetsteds")
+    client.force_login(other)
+
+    response = client.post(
+        f"{BOARD}{notice.pk}/kommentar", {"body": "Svar", "parent": elsewhere.pk}, follow=True
+    )
+
+    comment = NoticeComment.objects.get(body="Svar")
+    assert comment.notice_id == notice.pk
+    assert comment.parent_id is None
+    assert "dit svar står som en ny kommentar" in response.content.decode()
+
+
+def test_replies_are_drawn_under_their_comment(client: Client, beboer: Resident, other: Resident) -> None:
+    notice = make_notice(beboer)
+    first = NoticeComment.objects.create(notice=notice, author=beboer, body="Første kommentar")
+    second = NoticeComment.objects.create(notice=notice, author=other, body="Anden kommentar")
+    reply = NoticeComment.objects.create(notice=notice, author=other, body="Svar på første", parent=first)
+    client.force_login(other)
+
+    page = client.get(f"{BOARD}{notice.pk}").content.decode()
+
+    assert page.index("Første kommentar") < page.index("Svar på første") < page.index("Anden kommentar")
+    assert f'class="reply is-reply" id="kommentar-{reply.pk}"' in page
+    assert f'id="kommentar-{second.pk}"' in page
+    assert "3 kommentarer" in page  # replies count
+    # Every thread has its own reply box, filed under the top-level comment.
+    assert f'id="svar-{first.pk}"' in page
+    assert f'name="parent" value="{first.pk}"' in page
+    # "Svar" on a reply by somebody else starts the answer with an @-mention of them.
+    assert f'data-reply-mention="@[{other.full_name}]({other.pk}) "' not in page  # it is yours
+    client.force_login(beboer)
+    page = client.get(f"{BOARD}{notice.pk}").content.decode()
+    assert f'data-reply-mention="@[{other.full_name}]({other.pk}) "' in page
+
+
+def test_deleting_a_comment_takes_its_replies(client: Client, beboer: Resident, other: Resident) -> None:
+    notice = make_notice(beboer)
+    top = NoticeComment.objects.create(notice=notice, author=beboer, body="Spørgsmål")
+    NoticeComment.objects.create(notice=notice, author=other, body="Svar", parent=top)
+    client.force_login(beboer)
+
+    client.post(f"{BOARD}kommentar/{top.pk}/slet")
+
+    assert not NoticeComment.objects.exists()
+
+
+def test_a_reply_tells_the_comment_author_and_the_post_author(
+    client: Client, beboer: Resident, other: Resident, make_resident: Callable[..., Resident], pushes: list
+) -> None:
+    asker = make_resident(email="spoerger@gahk.dk", first_name="Sif", last_name="Spørger")
+    for who in (beboer, other, asker):
+        subscribe(who, f"https://push.example/{who.pk}")
+    notice = make_notice(beboer)
+    top = NoticeComment.objects.create(notice=notice, author=asker, body="Hvornår?")
+    client.force_login(other)
+
+    client.post(f"{BOARD}{notice.pk}/kommentar", {"body": "Kl. 18", "parent": top.pk})
+
+    reply = NoticeComment.objects.get(body="Kl. 18")
+    to_asker = Notification.objects.get(recipient=asker)
+    assert to_asker.category == categories.POSTS_REPLIES
+    assert to_asker.group_key == f"posts.replies:comment:{top.pk}"
+    assert to_asker.title == "Ann Anden svarede på din kommentar"
+    assert to_asker.url == f"{BOARD}{notice.pk}#kommentar-{reply.pk}"
+    to_author = Notification.objects.get(recipient=beboer)
+    assert to_author.group_key == f"posts.replies:{notice.pk}"
+    assert not Notification.objects.filter(recipient=other).exists()
+
+
+def test_a_reply_to_your_own_comment_on_your_own_post_is_one_notification(
+    client: Client, beboer: Resident, other: Resident, pushes: list
+) -> None:
+    """The post's author asked in the thread; the answer tells them once, as the more specific one."""
+    subscribe(beboer, "https://push.example/author")
+    notice = make_notice(beboer)
+    top = NoticeComment.objects.create(notice=notice, author=beboer, body="Nogen?")
+    client.force_login(other)
+
+    client.post(f"{BOARD}{notice.pk}/kommentar", {"body": "Mig", "parent": top.pk})
+
+    row = Notification.objects.get()
+    assert row.title == "Ann Anden svarede på din kommentar"
+
+
+def test_a_comment_reaction_toggles_and_returns_its_row(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    notice = make_notice(beboer)
+    comment = NoticeComment.objects.create(notice=notice, author=beboer, body="Enig?")
+    client.force_login(other)
+
+    response = client.post(f"{BOARD}kommentar/{comment.pk}/reaktion", {"emoji": "👍"})
+
+    reaction = NoticeCommentReaction.objects.get()
+    assert (reaction.comment_id, reaction.author_id, reaction.emoji) == (comment.pk, other.pk, "👍")
+    html = response.content.decode()
+    assert f'id="reactions-kommentar-{comment.pk}"' in html
+    assert f'hx-post="/opslagstavle/kommentar/{comment.pk}/reaktion"' in html
+    assert not NoticeReaction.objects.exists(), "a comment's reaction is not the post's"
+
+    client.post(f"{BOARD}kommentar/{comment.pk}/reaktion", {"emoji": "👍"})
+    assert not NoticeCommentReaction.objects.exists()
+
+
+def test_a_comment_reaction_tells_the_comment_author_only(
+    client: Client, beboer: Resident, other: Resident, make_resident: Callable[..., Resident], pushes: list
+) -> None:
+    commenter = make_resident(email="kommentator@gahk.dk", first_name="Kim", last_name="Kommentator")
+    for who in (beboer, commenter):
+        subscribe(who, f"https://push.example/{who.pk}")
+    notice = make_notice(beboer)
+    comment = NoticeComment.objects.create(notice=notice, author=commenter, body="Jeg tager kage med")
+    client.force_login(other)
+
+    client.post(f"{BOARD}kommentar/{comment.pk}/reaktion", {"emoji": "🎉"})
+    client.post(f"{BOARD}kommentar/{comment.pk}/reaktion", {"emoji": "👍"})  # changed: no news
+
+    row = Notification.objects.get()
+    assert row.recipient_id == commenter.pk
+    assert row.category == categories.POSTS_LIKES
+    assert row.group_key == f"posts.likes:comment:{comment.pk}"
+    assert row.title == "Ann Anden reagerede på din kommentar"
+    assert row.body == "🎉 Jeg tager kage med"
+    assert row.url == f"{BOARD}{notice.pk}#kommentar-{comment.pk}"
+
+
+def test_the_comment_reactions_are_drawn_on_the_detail_page(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    notice = make_notice(beboer)
+    comment = NoticeComment.objects.create(notice=notice, author=beboer, body="Hej")
+    NoticeCommentReaction.objects.create(comment=comment, author=other, emoji="❤️")
+    client.force_login(beboer)
+
+    page = client.get(f"{BOARD}{notice.pk}").content.decode()
+
+    assert f'id="reactions-kommentar-{comment.pk}"' in page
+    assert 'aria-label="❤️ 1"' in page
+    assert f'id="reactions-{notice.pk}"' in page  # the post's own row is still there
+
+
+def test_the_thread_costs_no_extra_query_per_comment_reply_or_reaction(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    """Comments and reactions are read in two queries and grouped in Python (core.comment_threads)."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    notice = make_notice(beboer)
+    first = NoticeComment.objects.create(notice=notice, author=beboer, body="En")
+    NoticeCommentReaction.objects.create(comment=first, author=other, emoji="👍")
+    client.force_login(beboer)
+    with CaptureQueriesContext(connection) as before:
+        client.get(f"{BOARD}{notice.pk}")
+
+    for i in range(4):
+        who = Resident.objects.create(email=f"t{i}@gahk.dk")
+        top = NoticeComment.objects.create(notice=notice, author=who, body=f"Top {i}")
+        reply = NoticeComment.objects.create(notice=notice, author=other, body=f"Svar {i}", parent=top)
+        NoticeCommentReaction.objects.create(comment=reply, author=who, emoji="🎉")
+    with CaptureQueriesContext(connection) as after:
+        client.get(f"{BOARD}{notice.pk}")
+
+    assert len(after.captured_queries) == len(before.captured_queries)

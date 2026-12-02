@@ -1,9 +1,14 @@
 """Smoke test for the seed_demo dev fixture command: it should run, be idempotent, and produce
 data that lights up the app's real queries (active period, roles, derived ølkælder balances)."""
 
+from typing import Any
+
 import pytest
 from django.core.management import call_command
+from django.test import Client
 
+from audit import trail
+from audit.models import AuditEvent
 from den_hurtige.models import QuickPost
 from oelkaelder.models import Shopper
 from residents.models import Resident, active_period
@@ -14,13 +19,19 @@ from residents.permissions import real_roles
 def test_seed_demo_populates_and_is_idempotent() -> None:
     # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    # 12 seeded residents, one of whom then moves out and is replaced by a newly created one, so the
+    # current month stays full (see _seed_residencies). That keeps a leaver for the regnskab page
+    # without leaving the alumneliste a person short.
     first_count = Resident.objects.count()
-    assert first_count == 12
+    assert first_count == 13
+    first_trail = AuditEvent.objects.count()
 
     # Re-running with --fresh must not duplicate or raise (idempotent).
     # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     assert Resident.objects.count() == first_count
+    # The append-only trail too: emptied and written again, not doubled.
+    assert AuditEvent.objects.count() == first_trail
 
     # active_period follows the seeded current-month residencies.
     year, month = active_period()
@@ -34,17 +45,36 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
     assert "administrator" in real_roles(formand)
     assert formand.check_password("demo1234")
 
+    # Two alumni in the current month lack an e-conomic kontonr., for trying the regnskab page's
+    # "Mangler e-conomic kontonr." list; everyone else has one.
+    missing = Resident.objects.filter(economic_account_number__isnull=True)
+    assert missing.count() == 2
+    assert all(r.residencies.filter(year=year, month=month).exists() for r in missing)
+
     # Derived ølkælder balance is computable (no crash, integer øre).
     shopper = Shopper.objects.first()
     assert isinstance(shopper.balance_ore, int)
 
-    from arkiv.models import ArchiveFile, ArchiveFolder
+    # The leaver/replacement pair: exactly one resident moved out this month and exactly one new
+    # one arrived, so the regnskab page has a fraflytter while the alumneliste stays full.
+    from datetime import date
 
-    shared = ArchiveFolder.objects.get(parent=None, name="Fælles dokumenter")
-    billeder = ArchiveFolder.objects.get(parent=shared, name="Billeder")
-    summer = ArchiveFolder.objects.get(parent=billeder, name="Sommerfest 2026")
-    assert ArchiveFile.objects.filter(folder=summer, name="gruppebillede.jpg").exists()
-    assert not ArchiveFolder.objects.filter(parent=None, name="Billeder").exists()
+    from residents.models import Residency
+
+    leavers = [r for r in Resident.objects.all() if r.move_out_date is not None]
+    assert len(leavers) == 1
+    leaver = leavers[0]
+    assert not leaver.residencies.filter(year=year, month=month).exists(), "a leaver is off this month"
+    assert leaver.residencies.exists(), "a leaver was on earlier months, so there is history to settle"
+
+    this_month = Residency.objects.filter(year=year, month=month)
+    # Everyone except the one leaver is on this month's list: a full alumneliste, not one short.
+    assert this_month.count() == Resident.objects.count() - 1
+    assert not this_month.filter(resident=leaver).exists()
+    room_ids = list(this_month.values_list("room_id", flat=True))
+    assert len(room_ids) == len(set(room_ids)), "one resident per room this month"
+    newcomer = Resident.objects.get(move_in_date=date(year, month, 1))
+    assert this_month.filter(resident=newcomer).exists()
 
 
 @pytest.mark.django_db
@@ -70,9 +100,45 @@ def test_seed_demo_fills_the_board_including_the_two_awkward_cases() -> None:
     assert Notice.objects.filter(created_at__lt=old).exists(), "no archive post in the demo board"
     # Every category represented, so the filter chips are all reachable in the demo.
     assert len({n.category for n in Notice.objects.all()}) >= 5
+    # Posts embedding a demo album and a demo film, so their widgets show without anyone posting one.
+    assert Notice.objects.filter(body__contains="](album:").exists()
+    assert Notice.objects.filter(body__contains="](gahkflix:").exists()
     assert not hasattr(Notice.objects, "expired"), (
         "retention was removed from opslagstavlen; a reinstated expired() needs the spec updated too"
     )
+
+
+@pytest.mark.django_db
+def test_seed_demo_gives_the_gahkflix_player_everything_it_offers() -> None:
+    """The player's menus only show what a film has: subtitles from the file, a second quality from a
+    Full HD original. The demo has both, and a film with neither for their empty states."""
+    from gahkflix import services
+    from gahkflix.models import Video
+    from gahkflix.views import _subtitle_tracks
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+
+    def menu(title: str) -> list[tuple[str, bool, bool]]:
+        video = Video.objects.get(title=title)
+        return [(t["label"], t["default"], t["forced"]) for t in _subtitle_tracks(video.file, video)]
+
+    assert menu("Pilot") == menu("Opvasken") == [("Dansk", True, False), ("Engelsk", False, False)]
+    assert menu("Revy") == [
+        ("Dansk", True, False),
+        ("Engelsk (Kommentarer)", False, False),
+        ("Dansk (Skilte) – kun tvungne", False, True),
+    ]
+    assert menu("Julefrokost") == []
+    revy = Video.objects.get(title="Revy")
+    assert revy.file.qualities == ["fullhd", "hd"]
+    assert all(Video.objects.get(title=t).file.qualities == ["hd"] for t in ("Pilot", "Julefrokost"))
+    upright = Video.objects.get(title="Julefrokost").file
+    assert upright.height > upright.width
+    # Long enough for `Næste afsnit` (the last 20 seconds) to come after the start, and to resume in.
+    assert Video.objects.get(title="Pilot").duration > 20
+    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    assert services.continue_watching(beboer) == [revy]
+    assert services.resume_position(revy, beboer) == 12.0
 
 
 @pytest.mark.django_db
@@ -92,23 +158,452 @@ def test_seed_demo_leaves_one_tombstone_with_its_replies_intact() -> None:
 @pytest.mark.django_db
 def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     """The bell and the notifications page need something to show on a fresh checkout."""
-    from notifications import services
+    from notifications import categories, services
     from notifications.categories import Importance
     from notifications.models import Notification
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     beboer = Resident.objects.get(email="beboer@gahk.dk")
-    mine = Notification.objects.filter(recipient=beboer)
+    # Leave out what GAHKFlix tells beboer@ about their own uploads (gahkflix.demo): this test is about
+    # the rows notifications.demo seeds.
+    uploads = Notification.objects.filter(recipient=beboer, category=categories.GAHKFLIX_UPLOADS)
+    mine = Notification.objects.filter(recipient=beboer).exclude(pk__in=uploads)
 
-    assert services.unseen_count(beboer.pk) == 4
+    assert uploads.exists()
+    assert services.unseen_count(beboer.pk) - uploads.visible().unseen().count() == 4
     assert mine.visible().filter(importance=Importance.KRITISK).exists()
-    assert mine.visible().filter(seen_at__isnull=False).count() == 2
+    assert mine.visible().filter(seen_at__isnull=False).count() == 4
+    assert mine.visible().done().count() == 2
+    # Kritisk: one read but not done, which the dropdown keeps; one done, which it drops.
+    kritisk = mine.visible().filter(importance=Importance.KRITISK)
+    assert kritisk.in_dropdown().filter(seen_at__isnull=False).exists()
+    assert kritisk.done().exists() and not kritisk.done().in_dropdown().exists()
+    done = list(mine.visible().done().order_by("-done_at"))
+    assert done[0].created_at < done[1].created_at, "Færdige sorts by when it was done, not by age"
     assert any(len(n.actors) == 2 for n in mine)  # "Mette og Jonas svarede"
     assert services.purge_expired() == 5  # one long-expired row per documented login
     assert beboer.notification_preferences.filter(push=False).exists()
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)  # still idempotent
-    assert Notification.objects.filter(recipient__email="beboer@gahk.dk").count() == 7
+    again = Notification.objects.filter(recipient__email="beboer@gahk.dk")
+    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 9
+
+
+@pytest.mark.django_db
+def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa: ANN401
+    """The rest of the seed is unaudited (loading demo data is nobody's action), so without its own
+    step the audit page would be empty on a fresh checkout. The step writes the weeks before today:
+    every kind of line the page shows, by different people from different addresses, with before and
+    after values that are true because the history ends at the seeded data."""
+    from datetime import timedelta
+
+    from django.test import Client
+    from django.utils import timezone
+
+    from residents.models import Role, RoleAssignment
+
+    settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    events = AuditEvent.objects.all()
+
+    assert {
+        "auth.login",
+        "auth.login.failed",
+        "auth.logout",
+        "auth.password.changed",
+        "auth.password_reset.requested",
+        "auth.password_reset.completed",
+        "auth.access.denied",
+        "residents.role.added",
+        "residents.role.removed",
+        "residents.admin_access.approved",
+        "residents.admin_access.denied",
+        "residents.resident.updated",
+        "residents.profile.updated",
+        "residents.month_list.saved",
+        "residents.month_list.added",
+        "residents.preview.set",
+        "residents.preview.cleared",
+        "rooms.round.ended",
+        "regnskab.account_number.updated",
+    } <= set(events.values_list("action", flat=True))
+    failed = events.filter(action="auth.login.failed")
+    assert {e.details["reason"] for e in failed} == {"wrong password", "no account"}
+    typed = failed.get(details__email_hash=trail.address_hash("formånd@gahk.dk"))
+    assert typed.details["email_domain"] == "gahk.dk", "the typed å, kept only as domain and hash"
+    # "Uden handling" both ways: the Django admin (whoever was logged in) and a shell (nobody).
+    assert events.filter(unclaimed=True, source="web", actor_name="Admin Istrator").exists()
+    assert events.filter(unclaimed=True, source="system", actor=None).exists()
+
+    # Spread out like a real trail: people, addresses (an IPv6 one too), weeks; never in the future.
+    now = timezone.now()
+    assert events.exclude(actor=None).values("actor").distinct().count() >= 8
+    addresses = set(events.exclude(ip=None).values_list("ip", flat=True))
+    assert len(addresses) >= 4 and any(":" in ip for ip in addresses)
+    assert events.order_by("at").first().at < now - timedelta(days=21)
+    assert not events.filter(at__gt=now).exists()
+    # The page lists by id, so the history was written in time order.
+    times = list(events.order_by("id").values_list("at", flat=True))
+    assert times == sorted(times)
+
+    # The history ends at the seeded data: the two administrators it approved and refused lost the
+    # role again, and the passwords it changed are still the documented one.
+    assert set(
+        RoleAssignment.objects.filter(role=Role.ADMINISTRATOR).values_list("resident__email", flat=True)
+    ) == {"formand@gahk.dk"}
+    for email in ("ak@gahk.dk", "oel@gahk.dk"):
+        assert Resident.objects.get(email=email).check_password("demo1234")
+
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    page = client.get("/admin/audit").content.decode()
+    assert "Ældre" in page, "more than one page of history"
+    assert "mislykket login" in page
+    assert "Uden handling" in client.get("/admin/audit?unclaimed=1").content.decode()
+
+
+@pytest.mark.django_db
+def test_seed_demo_has_a_match_for_every_search_group() -> None:
+    """The top bar's search groups its results by feature; each group should find something on a
+    fresh checkout, Reparationer's archived tickets included."""
+    from django.test import Client
+    from django.urls import reverse
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))  # a CMS editor: Hjemmeside too
+
+    def groups(q: str) -> dict[str, list[str]]:
+        sections = client.get(reverse("search:results"), {"q": q}).context["sections"]
+        return {section.key: [hit.detail for hit in section.hits] for section in sections}
+
+    found = {key for q in ["kalender", "bente", "fællesspisning", "sommerfest", "revy"] for key in groups(q)}
+    found |= groups("vaskemaskine").keys()
+    found |= groups("optagelse").keys()
+    assert found == {"pages", "residents", "notices", "events", "albums", "films", "repairs", "website"}
+    # An archived ticket is found too, after the open ones.
+    assert any(detail.startswith("Arkiveret") for detail in groups("køleskab")["repairs"])
+
+
+@pytest.mark.django_db
+def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits(settings: Any) -> None:  # noqa: ANN401
+    """The content is seeded unaudited, so the change log needs its own history: every type and
+    person its filters offer, text diffs, a rename, a restore, and a change made outside the editor."""
+    from datetime import timedelta
+
+    from django.test import Client
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from audit.models import AuditEntity
+    from cms.models import Page, PageVersion
+    from cms.views import LOG_KINDS
+
+    settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    cms_events = AuditEvent.objects.filter(
+        pk__in=AuditEntity.objects.filter(kind__startswith="cms.").values("event_id")
+    )
+
+    for key, (_label, kinds) in LOG_KINDS.items():
+        assert AuditEntity.objects.filter(kind__in=kinds).exists(), f"nothing for the {key} filter"
+    assert {
+        "cms.page.created",
+        "cms.page.updated",
+        "cms.page.restored",
+        "cms.news.created",
+        "cms.news.deleted",
+        "cms.event.created",
+        "cms.event.updated",
+        "cms.event.deleted",
+        "cms.image.uploaded",
+        "cms.image.updated",
+        "cms.menu.updated",
+        "cms.redirect.created",
+        "cms.settings.updated",
+        "cms.site.published",
+        "cms.site.update_requested",
+    } <= set(cms_events.values_list("action", flat=True))
+    assert cms_events.exclude(actor=None).values("actor").distinct().count() >= 3
+    assert cms_events.filter(actor=None, unclaimed=True, source="system").exists(), (
+        "System, outside the editor"
+    )
+    assert "version_from" in cms_events.get(action="cms.page.restored").details
+
+    # The editor's bookkeeping is dated with the trail: versions weeks old, and the newest save hours
+    # old, so a page's editor has a recent "saved by" to show.
+    now = timezone.now()
+    assert PageVersion.objects.filter(created_at__lt=now - timedelta(days=7)).exists()
+    newest = cms_events.filter(action="cms.page.updated").order_by("-at").first()
+    assert now - timedelta(days=1) < newest.at < now
+    assert Page.objects.get(slug="arkiv/gamle-sider").redirects.filter(old_path="arkiv/gammel-side").exists()
+
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    log = reverse("cms:change_log")
+    page = client.get(log).content.decode()
+    assert "Gendannede siden" in page and "Uden for editoren" in page
+    assert "Ændrede menuen" in client.get(f"{log}?type=menu").content.decode()
+    assert "Rettede nyheden" in client.get(f"{log}?person=system").content.decode()
+
+
+@pytest.mark.django_db
+def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object) -> None:
+    """The mail page needs a mail in every state, and seeding must send none of them (core.demo)."""
+    from datetime import timedelta
+
+    from django.conf import settings as django_settings
+    from django.core import mail as django_mail
+    from django.utils import timezone
+
+    from core import mail as outbox
+    from core.models import OutgoingMail
+
+    Status, Kind = OutgoingMail.Status, OutgoingMail.Kind
+    # Low enough for the demo's dozen residents' ølkælder overview to fill the window (dev's is 10).
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    now = timezone.now()
+    mails = OutgoingMail.objects.all()
+
+    # Nothing went out: conftest delivers any mail whose delivery is started, through locmem.
+    assert django_mail.outbox == []
+    assert {m.status for m in mails} == set(Status.values)
+    assert {m.kind for m in mails} == set(Kind.values)
+    residents = set(Resident.objects.values_list("email", flat=True))
+    assert all(m.recipients in residents for m in mails.exclude(subject__contains="henvendelse"))
+
+    # The bulk send under way: the window full, three overviews held back by it.
+    assert outbox.quota_wait(now) is not None
+    assert outbox._due(now, [Kind.BULK]).count() == 3
+    # Waiting again after a failed try: a full mailbox (bulk) and a greylisted reset (interactive).
+    retrying = mails.filter(status=Status.QUEUED).exclude(error="")
+    assert {m.kind for m in retrying} == {Kind.BULK, Kind.INTERACTIVE}
+    assert all(m.next_attempt_at > now and m.payload for m in retrying)
+
+    # Stored as the deliverer leaves them: content gone once sent or expired, kept while it may be resent.
+    assert not mails.filter(status__in=[Status.SENT, Status.EXPIRED]).exclude(payload={}).exists()
+    assert all(m.error.startswith(outbox.EXPIRED_ERROR) for m in mails.filter(status=Status.EXPIRED))
+    assert mails.get(status=Status.UNKNOWN).error == outbox.LOST_ERROR
+    failed = list(mails.filter(status=Status.FAILED))
+    assert any(outbox.can_send_again(m, now) for m in failed), "a failure to try Send igen on"
+    assert any(not m.payload for m in failed), "an old failure the purge has emptied"
+    # Made as the sending code makes them: from the one sender, with a Reply-To and the automatic headers.
+    kept = [m.payload for m in mails.exclude(payload={})]
+    assert kept
+    assert all(p["from_email"].endswith(f"<{django_settings.MAIL_SENDER}>") for p in kept)
+    assert all(p["reply_to"] and p["headers"]["Auto-Submitted"] == "auto-generated" for p in kept)
+
+    # Spread over time, so each period filter shows a different set.
+    ages = [now - m.created_at for m in mails]
+    assert min(ages) < timedelta(minutes=5)
+    assert any(timedelta(days=1) < age < timedelta(days=7) for age in ages)
+    assert any(timedelta(days=7) < age < outbox.RETENTION for age in ages)
+
+
+@pytest.mark.django_db
+def test_seed_demo_leaves_no_mail_waiting_for_a_backend_that_really_sends(settings: object) -> None:
+    """A queued mail is sent by deliver_mail's next run: with SMTP configured, to the demo's gahk.dk addresses."""
+    from core.models import OutgoingMail
+
+    settings.MAIL_DELIVERY_BACKEND = "django.core.mail.backends.smtp.EmailBackend"  # type: ignore[attr-defined]
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+
+    assert not OutgoingMail.objects.filter(status=OutgoingMail.Status.QUEUED).exists()
+    assert OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exists()
+
+
+@pytest.mark.django_db
+def test_seed_demo_gives_the_logins_calendar_subscriptions_in_each_state() -> None:
+    """/calendar/settings shows when the address was last fetched and warns after a week; the settings change
+    what the feed holds. A subscription is otherwise only made on the first visit, never fetched."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from calendars.models import CalendarSubscription
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+
+    def page(email: str) -> str:
+        client = Client()
+        client.force_login(Resident.objects.get(email=email))
+        return client.get(reverse("calendars:settings")).content.decode()
+
+    assert "Sidst hentet" in page("beboer@gahk.dk")
+    assert "ikke hentet adressen i over en uge" in page("formand@gahk.dk")
+    assert "Ikke hentet af en kalender-app endnu" in page("oel@gahk.dk")
+    assert not CalendarSubscription.objects.filter(resident__email="admin@gahk.dk").exists()
+    assert "Ikke hentet af en kalender-app endnu" in page("admin@gahk.dk"), "made on the first visit"
+
+    def feed(email: str) -> str:
+        token = CalendarSubscription.objects.get(resident__email=email).token
+        return Client().get(reverse("calendars:feed", args=[token])).content.decode()
+
+    everything, accepted_only = feed("beboer@gahk.dk"), feed("ak@gahk.dk")
+    for entry in ("Ikke svaret: ", "Venteliste: ", "Aflyst: ", "fylder"):
+        assert entry in everything, entry
+    assert "Ikke svaret: " not in accepted_only and "fylder" not in accepted_only
+    assert CalendarSubscription.objects.get(resident__email="ak@gahk.dk").rotated_at is not None
+
+
+@pytest.mark.django_db
+def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
+    """`task seed` gives Administration → Mails something in every place: each status in the filter,
+    the bulk mails the rate limit holds back, the mails waiting again, a failure to send again — and
+    the admin summary's MAILS section a failure of last month."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+
+    page = client.get(reverse("siteadmin:mails")).content.decode()
+
+    for label in ("I kø", "Sendes", "Sendt", "Fejlet", "Udløbet", "Ukendt"):
+        assert label in page
+    assert "3 masseudsendelser venter" in page
+    assert "Prøves igen (2)" in page
+    failed = OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exclude(payload={}).first()
+    assert "Send igen" in client.get(reverse("siteadmin:mail_detail", args=[failed.pk])).content.decode()
+    # Last month's mail in the admin summary, a failure included.
+    from core.admin_summary import compose
+
+    assert "  Fejlet: 1" in compose()[1]
+
+
+@pytest.mark.django_db
+def test_the_seeded_mails_carry_their_groups_sender_and_reply_to(settings: object) -> None:
+    """Made by the code that sends them, the demo's mails go through core.mail's sender logic: the
+    ones still holding their content show the group's name, its Reply-To and the automatic headers."""
+    from core import mail as outbox
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the outbox test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    kept = OutgoingMail.objects.exclude(payload={})
+
+    overview = kept.filter(subject__startswith="Ølkælderoversigt", status=OutgoingMail.Status.QUEUED).first()
+    assert overview.payload["from_email"] == f"GAHK Ølkælderen <{settings.MAIL_SENDER}>"  # type: ignore[attr-defined]
+    assert overview.payload["reply_to"] == [settings.OELKAELDER_EMAIL]  # type: ignore[attr-defined]
+    reset = kept.get(kind=OutgoingMail.Kind.INTERACTIVE)
+    assert reset.payload["reply_to"] == [settings.DEFAULT_REPLY_TO]  # type: ignore[attr-defined]
+    assert all(m.payload["headers"] == outbox.AUTOMATIC_HEADERS for m in kept)
+
+
+@pytest.mark.django_db
+def test_seed_demo_fills_the_worker_jobs_page_in_every_state(client: Client) -> None:
+    """No worker has run in a seeded database, and none on a Mac measures memory, so the page would
+    be empty: every state it shows comes from the seed, through the page's own queries."""
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from core.models import WorkerJobLog
+    from core.worker_jobs_demo import task_id
+    from residents.views_admin import JobFilters, _child_jobs, _history_counts, _job_details, _running
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    now = timezone.now()
+
+    running = _running(now)
+    live = [job for job in running if not job.over_time_limit]
+    assert {job.task for job in live} == {
+        "gahkflix.tasks.process_video_file",
+        "photo_album.tasks.build_media_derivatives",
+    }
+    encode = next(job for job in live if job.progress is not None)
+    assert encode.task_context.startswith("Video: ")
+    assert encode.task_context.endswith("(Revy)")
+    assert [job.task for job in running if job.over_time_limit] == ["gahkflix.tasks.recover_stalled"]
+
+    counts = _history_counts(JobFilters(include_children=True))
+    assert (counts["FAILURE"], counts["STARTED"]) == (3, 3)
+    assert counts["SUCCESS"] > 40
+
+    # Memory: so far while it runs, ffmpeg the largest; near the limit for the one that ran out; and
+    # "–" where it was not measured.
+    lost = WorkerJobLog.objects.get(task_id=task_id("encode-lost"))
+    assert lost.peak_memory > 1400 * 1024 * 1024
+    assert lost.peak_program == "ffmpeg"
+    assert WorkerJobLog.objects.get(task_id=task_id("encode-unmeasured")).peak_memory is None
+    assert WorkerJobLog.objects.get(task_id=task_id("upload/running")).peak_memory is None
+
+    # The import names its ZIP and albums, and lists a thumbnail sub-job per picture.
+    album_import, _record = _job_details(task_id("album-import"), now)
+    assert album_import.task_context.startswith("ZIP: sommerfest-2026.zip (mappe: 2026); albummer: ")
+    children, child_counts = _child_jobs(task_id("album-import"))
+    assert child_counts == {"SUCCESS": 17}
+    assert all(child.task_context.startswith("Medie: ") for child in children)
+
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    assert client.get(reverse("siteadmin:worker_jobs")).status_code == 200
+    page = client.get(reverse("siteadmin:worker_job_detail", args=[task_id("encode-running")]))
+    assert "(ffmpeg) · indtil nu" in page.content.decode()
+
+    # Seeding again replaces the jobs rather than adding to them.
+    total = WorkerJobLog.objects.count()
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    assert WorkerJobLog.objects.count() == total
+
+
+@pytest.mark.django_db
+def test_seed_demo_gives_gahkflix_premieres_partial_dates_and_drafts_in_every_state() -> None:
+    """What the premieres and the drafts look like is hard to reach by hand: a premiere only comes out
+    at its minute, and a draft is processing for seconds. The demo holds each state still."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from gahkflix import services
+    from gahkflix.dating import DatePrecision, DateSource
+    from gahkflix.models import MAX_DRAFTS, FileState, PremiereBlur, Video, VideoEvent
+
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    now = timezone.now()
+
+    # `Kommer snart`, soonest first: the series' next episode, then beboer@'s own film.
+    upcoming = list(Video.objects.upcoming().order_by("premiere_at"))
+    assert [v.title for v in upcoming] == ["Fællesspisning", "Vinterbadning"]
+    assert upcoming[0].series is not None and upcoming[0].episode == 3
+    assert {v.premiere_blur for v in upcoming} == {PremiereBlur.LIGHT, PremiereBlur.HEAVY}
+    assert upcoming[1].uploaded_by.email == "beboer@gahk.dk"
+    assert all(v.announced_at is None for v in upcoming), "an upcoming premiere is announced at its minute"
+
+    # Out a few hours ago, published before its premiere and announced at it; still takeable back.
+    concert = Video.objects.get(title="Kælderkoncert")
+    assert concert.is_released and concert.premiere_at < now
+    assert concert.published_at < concert.premiere_at == concert.announced_at
+    assert concert.can_be_taken_back
+    assert concert.events.filter(kind=VideoEvent.Kind.PREMIERED).exists()
+
+    # The three kinds of release date.
+    precisions = set(Video.objects.released().values_list("release_precision", flat=True))
+    assert precisions == {DatePrecision.DAY, DatePrecision.MONTH, DatePrecision.YEAR}
+
+    # beboer@'s drafts, one of each kind, with room left to upload more.
+    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    drafts = Video.objects.drafts().filter(uploaded_by=beboer)
+    assert 1 <= MAX_DRAFTS - drafts.count() < MAX_DRAFTS
+    states = {draft.title: draft.files.get().state for draft in drafts}
+    assert states["Revyprøve"] == FileState.PROCESSING
+    assert states["Gangmøde"] == FileState.QUEUED
+    assert services.queue_ahead(drafts.get(title="Gangmøde").files.get()) == 1
+    assert states["Lydoptagelse"] == FileState.FAILED
+    summer = drafts.get(title="Sommerfest")
+    assert summer.released_on is None, "the date is the uploader's to fill in"
+    assert summer.file.date_guess_source == DateSource.NAME and summer.file.date_guess
+    assert services.missing_for_publishing(summer) == ["Udfyld udgivelsesdatoen – mindst året."]
+    party = drafts.get(title="Gangfest")
+    assert party.premiere_at > now and not services.missing_for_publishing(party)
+    trip = drafts.get(title="Rusturen")
+    assert trip.draft_since is not None and trip.draft_since > trip.created_at + timedelta(days=60)
+    assert trip.events.filter(kind=VideoEvent.Kind.UNPUBLISHED).exists()
 
 
 @pytest.mark.django_db
@@ -118,7 +613,6 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
     change to the rules that quietly empties one of them fails rather than leaving a blank cell."""
     import datetime
 
-    from django.test import Client
     from django.urls import reverse
     from django.utils import timezone
 

@@ -113,6 +113,8 @@ class Probe:
     recorded_at: datetime | None
     audio: list[AudioStream] = field(default_factory=list)
     subtitles: list[SubtitleStream] = field(default_factory=list)
+    # The tags that say when the film is from (dating.DATE_TAGS), by lower-cased name, as written.
+    date_tags: dict[str, str] = field(default_factory=dict)
 
     @property
     def audio_stream(self) -> int | None:
@@ -140,6 +142,10 @@ _STREAM = re.compile(
     re.MULTILINE,
 )
 _TITLE = re.compile(r"^\s+title\s*:\s*(?P<title>.+?)\s*$", re.MULTILINE | re.IGNORECASE)
+_DATE_TAG = re.compile(
+    r"^\s+(?P<key>date_released|date_recorded|date|year)\s*:\s*(?P<value>.+?)\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 _LAYOUT_CHANNELS = {"mono": 1, "stereo": 2, "downmix": 2, "quad": 4, "hexagonal": 6, "octagonal": 8}
 
 
@@ -206,7 +212,15 @@ def parse_probe(output: str) -> Probe:
         recorded_at=_recorded_at(output),
         audio=audio,
         subtitles=subtitles,
+        date_tags=_date_tags(output),
     )
+
+
+def _date_tags(output: str) -> dict[str, str]:
+    tags: dict[str, str] = {}
+    for match in _DATE_TAG.finditer(output):
+        tags.setdefault(match["key"].lower(), match["value"])
+    return tags
 
 
 def _recorded_at(output: str) -> datetime | None:
@@ -518,6 +532,23 @@ def sixteen_nine(image: Image.Image, max_width: int) -> Image.Image:
     if CROP_ASPECTS[0] <= aspect <= CROP_ASPECTS[1]:
         return _crop(image, max_width)
     return _blur_fill(image, max_width)
+
+
+# How blurred each PremiereBlur level is, as a share of the picture's width: the same look on a card
+# whatever the picture's size.
+PREMIERE_BLUR = {"light": 0.012, "medium": 0.03, "heavy": 0.07}
+
+
+def premiere_jpeg(data: bytes, level: str) -> bytes:
+    """An upcoming premiere's thumbnail, blurred as its uploader chose (`level`, a PremiereBlur).
+
+    Blurred here rather than in the browser: a CSS blur would send the sharp picture along."""
+    share = PREMIERE_BLUR.get(level)
+    if not share:
+        return data
+    with Image.open(BytesIO(data)) as source:
+        image = source.convert("RGB")
+    return _jpeg(image.filter(ImageFilter.GaussianBlur(max(1.0, share * image.width))))
 
 
 def thumbnail_jpeg(image_file: object) -> bytes:

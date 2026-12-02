@@ -116,11 +116,13 @@ class Resident(AbstractBaseUser, PermissionsMixin):
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="proteges"
     )
     fylgje_raw = models.CharField(max_length=255, blank=True)  # original free-text, kept if unresolved
+    # e-conomic's chart-of-accounts accountNumber for this alumne (F-010 regnskab role; alumneregning automation).
+    economic_account_number = models.PositiveIntegerField(null=True, blank=True, unique=True)
     # profile
     profile_picture = models.FileField(upload_to="profile_pictures/", blank=True)
     # A small square copy of profile_picture, made by the worker (residents.tasks). Every avatar on
-    # the site draws this; only the profile page's "open in viewer" link reaches the original. See
-    # avatar_url.
+    # the site draws this, from the server's disk (residents.apps); only the profile page's "open in
+    # viewer" link reaches the original, on the bucket. See avatar_url.
     profile_thumbnail = models.FileField(upload_to="profile_pictures/thumbnails/", blank=True, editable=False)
     bio = models.TextField(max_length=500, blank=True)
     facebook_link = models.URLField(blank=True)
@@ -130,6 +132,9 @@ class Resident(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(
         default=False
     )  # = holds any role in the active period (set by ETL/signals)
+    # The shared kitchen-staff login: not a resident, sees only Den Hurtige's køkken channel,
+    # Reparationer and its own opslag (core.middleware.KitchenAccountGate).
+    is_kitchen = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
 
     objects = ResidentManager()

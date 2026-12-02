@@ -17,45 +17,34 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from core.clock import current_date, current_datetime
+from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.danish import MONTHS, WEEKDAYS_SHORT
+from core.emoji import EMOJI_SHORTLIST
+from core.reactions import CREATED, apply_toggle, reaction_rows
+from core.send_once import send_once
 from core.uploads import attached_image
-from kitchen import icalendar as kitchen_icalendar
 from residents import birthdays as birthdays_mod
-from residents.models import Resident
 from residents.permissions import current_resident
 
 from . import access, icalendar, live, maerkedage, services
-from .forms import EventCommentForm, EventForm
-from .models import Answer, CalendarFeedToken, Event, EventComment, Rsvp
+from .forms import EventCommentForm, EventForm, ReactionForm
+from .models import (
+    MAX_COMMENT_CHARS,
+    Answer,
+    Event,
+    EventComment,
+    EventCommentReaction,
+    Rsvp,
+)
 
 PAGE_SIZE = 20
-
-
-def _my_state(event: Event, resident: Resident) -> str | None:
-    """ "kommer" / "venteliste" / "nej" / None, from rows already prefetched.
-
-    Seating is positional, so a card cannot read a column to know where you stand — it has to know
-    where you fall in the order. Done over the prefetch rather than by calling services.seated per
-    card, which would be a query each.
-    """
-    committed = sorted(
-        (r for r in event.rsvps.all() if r.answer == Answer.JA),
-        key=lambda r: (r.answered_at, r.pk),
-    )
-    coming = committed if event.capacity is None else committed[: event.capacity]
-    mine = next((r for r in event.rsvps.all() if r.resident_id == resident.pk), None)
-    if mine is None:
-        return None
-    if mine.answer == Answer.NEJ:
-        return "nej"
-    return "kommer" if any(r.pk == mine.pk for r in coming) else "venteliste"
 
 
 def _as_datetime(day: datetime.date) -> datetime.datetime:
@@ -267,15 +256,18 @@ def _detail_context(request: HttpRequest, pk: int) -> dict[str, object]:
             # that will 403 them is worse than not mentioning it. Imported lazily so the two apps
             # stay acyclic at import time (opslagstavle.forms reaches the other way).
             "notices": _related_notices(request, event),
-            "comments": _comments(request, event),
             "comment_form": EventCommentForm(),
+            "quick_emoji": EMOJI_SHORTLIST,
+            "max_comment_chars": MAX_COMMENT_CHARS,
+            **_comments(request, event),
         }
     )
     return context
 
 
-def _comments(request: HttpRequest, event: Event) -> list:
-    """The thread, each row carrying its own `can_delete`.
+def _comments(request: HttpRequest, event: Event) -> dict[str, object]:
+    """The thread as top-level comments with their replies (core.comment_threads), each row carrying
+    its own `can_delete` and reaction row, plus the total count for the heading.
 
     Resolved here rather than in the template because a Django template cannot call
     access.can_delete_comment with arguments — the same reason opslagstavlen and reparationer both
@@ -287,17 +279,19 @@ def _comments(request: HttpRequest, event: Event) -> list:
     """
     resident = current_resident(request)
     host = access.is_host(event, resident)
-    comments = list(event.comments.select_related("author"))
+    comments = list(comments_with_reactions(event.comments.all(), EventCommentReaction))
     for comment in comments:
-        comment.can_delete = access.can_delete_comment(comment, resident, host=host)  # type: ignore[attr-defined]
-    return comments
+        comment.can_delete = access.can_delete_comment(comment, resident, host=host)
+    return {"comments": threads(comments, resident.pk), "comment_count": len(comments)}
 
 
-def _comment_anchor(event_pk: int) -> str:
+def _comment_anchor(event_pk: int, comment_pk: int | None = None) -> str:
     """Back to the thread, not to the top of the page. The event page is long — image, facts,
     description, the answer panel, the posts announcing it — so a bare redirect after commenting
-    lands the reader above the fold and hides the thing they just wrote."""
-    return f"{reverse('events:detail', args=[event_pk])}#kommentarer"
+    lands the reader above the fold and hides the thing they just wrote. After a new comment, to
+    that comment: a reply sits mid-thread, not at the end of it."""
+    anchor = f"kommentar-{comment_pk}" if comment_pk else "kommentarer"
+    return f"{reverse('events:detail', args=[event_pk])}#{anchor}"
 
 
 def _related_notices(request: HttpRequest, event: Event) -> list:
@@ -368,14 +362,21 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.error(request, "Skriv en kommentar, eller vedhæft et billede.")
         return redirect(_comment_anchor(event.pk))
 
-    comment.event = event
-    comment.author = current_resident(request)
-    if image is not None:
-        comment.image = image
-    comment.save()
+    with send_once(request) as send:
+        # The same send arriving twice (a second press during a slow photo upload, a retry) is
+        # saved once, and the copy goes where the first went (core.send_once).
+        if send.repeated:
+            return redirect(send.landed or _comment_anchor(event.pk))
+        comment.event = event
+        comment.author = current_resident(request)
+        comment.parent = reply_parent(request, event.comments.all())
+        if image is not None:
+            comment.image = image
+        comment.save()
+        send.landed = _comment_anchor(event.pk, comment.pk)
     services.notify_new_comment(comment)
     live.event_changed(event.pk)
-    return redirect(_comment_anchor(event.pk))
+    return redirect(send.landed)
 
 
 @require_POST
@@ -391,6 +392,38 @@ def delete_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     live.event_changed(event_pk)
     messages.success(request, "Kommentaren er slettet.")
     return redirect(_comment_anchor(event_pk))
+
+
+@require_POST
+@access.access_required
+def toggle_comment_reaction(request: HttpRequest, pk: int) -> HttpResponse:
+    """Set, change or clear this person's one emoji on a comment, returning just the reaction row.
+
+    Reached through _visible_comment, so a comment on an event this reader cannot see is a 404. A
+    NEW reaction tells the comment's author (services.notify_comment_reaction); changing or clearing
+    one tells nobody. Renders opslagstavlen's row: it is the same widget.
+    """
+    comment = _visible_comment(request, pk)
+    resident = current_resident(request)
+    form = ReactionForm(request.POST)
+    if form.is_valid():
+        emoji = form.cleaned_data["emoji"]
+        if (
+            apply_toggle(EventCommentReaction.objects, author=resident, emoji=emoji, comment=comment)
+            == CREATED
+        ):
+            services.notify_comment_reaction(comment, resident, emoji)
+        live.event_changed(comment.event_id)
+    # Re-read after the write: see opslagstavle.views.toggle_reaction.
+    return render(
+        request,
+        "opslagstavle/_reactions.html",
+        {
+            "item": comment,
+            "reactions": reaction_rows(comment.reactions.select_related("author"), resident.pk),
+            "quick_emoji": EMOJI_SHORTLIST,
+        },
+    )
 
 
 @access.access_required
@@ -409,7 +442,8 @@ def create(request: HttpRequest) -> HttpResponse:
     # After the event exists, because an invite needs something to point at. The notification then
     # reads the finished guest list, which is what decides who hears about a private event at all.
     services.sync_invites(event, list(form.cleaned_data["invitees"]), invited_by=resident)
-    services.notify_new_event(event)
+    mentioned = services.notify_mentions_in_description(event, resident)
+    services.notify_new_event(event, skip=mentioned)
     messages.success(request, "Begivenheden er oprettet.")
     return redirect("events:detail", pk=event.pk)
 
@@ -431,6 +465,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
     # event as it was" cannot be read off `event` afterwards. A plain tuple rather than a re-read,
     # because this module never touches Event.objects (see the docstring).
     before = services.significant_fields(event)
+    old_description = event.description
     form = EventForm(request.POST, request.FILES, instance=event, organiser=event.organiser)
     if not form.is_valid():
         return render(request, "events/form.html", {"form": form, "event": event})
@@ -446,6 +481,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         updated.save()
     services.sync_invites(updated, list(form.cleaned_data["invitees"]), invited_by=current_resident(request))
+    services.notify_mentions_in_description(updated, current_resident(request), old_description)
     live.event_changed(updated.pk)
     messages.success(request, "Begivenheden er opdateret.")
     return redirect("events:detail", pk=event.pk)
@@ -511,29 +547,6 @@ def event_ics(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 @access.access_required
-def feed_settings(request: HttpRequest) -> HttpResponse:
-    """Where a resident finds — and can replace — their personal calendar address."""
-    token = CalendarFeedToken.for_resident(current_resident(request))
-    return render(
-        request,
-        "events/feed.html",
-        {"feed_url": request.build_absolute_uri(reverse("events_feed", args=[token.token]))},
-    )
-
-
-@require_POST
-@access.access_required
-def rotate_token(request: HttpRequest) -> HttpResponseRedirect:
-    CalendarFeedToken.for_resident(current_resident(request)).rotate()
-    messages.success(
-        request,
-        "Din kalenderadresse er skiftet. Husk at tilføje den nye i din kalender — "
-        "den gamle holder op med at virke med det samme.",
-    )
-    return redirect("events:feed_settings")
-
-
-@access.access_required
 def calendar(request: HttpRequest) -> HttpResponse:
     """A month at a time. Server-rendered; the arrows are ordinary links.
 
@@ -564,7 +577,7 @@ def calendar(request: HttpRequest) -> HttpResponse:
     )
     by_day: dict[datetime.date, list[Event]] = {}
     for event in events:
-        event.my_state = _my_state(event, resident)  # type: ignore[attr-defined]
+        event.my_state = services.my_state(event, resident)  # type: ignore[attr-defined]
         by_day.setdefault(timezone.localtime(event.starts_at).date(), []).append(event)
 
     # Notes on the days, not rows in `events` — see residents.birthdays for why a birthday is not
@@ -596,69 +609,3 @@ def calendar(request: HttpRequest) -> HttpResponse:
             "chosen_maerkedage": marked_days.get(chosen, []) if chosen else [],
         },
     )
-
-
-@require_GET
-def calendar_feed(request: HttpRequest, token: str) -> HttpResponse:
-    """One resident's subscribable calendar. NO AUTH DECORATOR — the token IS the credential.
-
-    That is not a shortcut. Google Calendar's "Fra URL" fetch is made by Google's servers, not the
-    subscriber's browser: no cookies, no login form, no redirect to follow. Behind @login_required
-    this would return the login page's HTML with a 200, and Google would show an empty calendar with
-    no error anywhere. Apple's fetcher behaves the same. HTTP Basic is the other option and is worse
-    — it means handing a resident's site password to Apple and Google.
-
-    What follows from the token being a bearer credential, and all of it matters:
-
-      * It is a PATH SEGMENT, never a query string. Query strings reach Referer headers and
-        third-party analytics far more readily, and calendar clients want a URL ending in .ics.
-      * An unknown token 404s — not 403, which would confirm that a token once existed.
-      * `no-store` and `noindex`, so it is not cached by a proxy or found by a crawler.
-      * The feed contains only THIS person's own ja-events, so a leak exposes one person's social
-        calendar rather than the kollegium's.
-      * It is rotatable, and the page that shows it says so in Danish (see events/feed.html).
-
-    Deliberately outside the rollout gate: somebody not in a trial group simply has no answers, so
-    their feed is a valid empty VCALENDAR rather than a 403 a calendar client cannot explain.
-    """
-    feed_token = CalendarFeedToken.objects.filter(token=token).select_related("resident").first()
-    if feed_token is None:
-        raise Http404("Ingen kalender med den adresse.")
-
-    resident = feed_token.resident
-    since = current_datetime() - icalendar.FEED_LOOKBACK
-    mine = (
-        access.visible_to(resident)
-        .filter(rsvps__resident=resident, rsvps__answer=Answer.JA, starts_at__gte=since)
-        .prefetch_related("rsvps")
-        .order_by("starts_at")
-        .distinct()
-    )
-    entries = [(event, _my_state(event, resident) == "venteliste") for event in mine]
-
-    body = icalendar.feed(
-        entries, name="GAHK – mine begivenheder", extra=kitchen_icalendar.vevents_for(resident.pk, since)
-    )
-    response = HttpResponse(body, content_type="text/calendar; charset=utf-8")
-    # inline, NOT attachment: a subscribing client just GETs this, and `attachment` would make a
-    # resident who pastes the URL into a browser download a file instead of seeing it work.
-    response["Content-Disposition"] = 'inline; filename="gahk-begivenheder.ics"'
-    response["Cache-Control"] = "private, max-age=0, no-store"
-    response["X-Robots-Tag"] = "noindex, nofollow"
-    response["Referrer-Policy"] = "no-referrer"
-
-    _touch(feed_token)
-    return response
-
-
-def _touch(feed_token: CalendarFeedToken) -> None:
-    """Record that the feed was fetched, at most once an hour.
-
-    A write on every GET would turn a read endpoint into a write storm: sixty phones polling hourly,
-    forever. Once an hour is enough to answer "is my calendar actually pulling?" and to make a leak
-    that is being *used* visible in the data.
-    """
-    now = current_datetime()
-    if feed_token.last_used_at and now - feed_token.last_used_at < datetime.timedelta(hours=1):
-        return
-    CalendarFeedToken.objects.filter(pk=feed_token.pk).update(last_used_at=now)

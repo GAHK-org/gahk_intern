@@ -7,17 +7,21 @@ requesting resident's own rows, so there is nothing of anyone else's to gate.
 """
 
 import uuid
+from collections.abc import Callable
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.db.models import QuerySet
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from core import push
+from core.back_navigation import not_a_write
 from gahkflix import access as gahkflix_access
-from residents.permissions import current_resident
+from residents.permissions import current_resident, is_kitchen
 
 from . import categories, services
 from .categories import IMPORTANCE_CHOICES, Importance
@@ -27,23 +31,32 @@ from .models import Notification, NotificationPreference, NotificationSettings
 DROPDOWN_SIZE = 10
 
 VIEWS = (("kronologisk", "Kronologisk"), ("kategori", "Efter kategori"))
+TABS = (("current", "Aktuelle"), ("done", "Færdige"))
 
 
 def _safe(url: str) -> str:
     """Redirect target for a stored row. Rows are written by our own code with site-relative paths;
     this refuses anything else anyway, so a bad row can never become an open redirect."""
-    return url if services.is_site_path(url) else "/intern/notifikationer/"
+    return url if services.is_site_path(url) else reverse("notifications:index")
 
 
 @login_required
 def index(request: HttpRequest) -> HttpResponse:
-    """Every active notification, most important first, then newest. `?visning=kategori` groups
-    them under their category's group instead."""
+    """Every active notification, in two tabs: the current ones (unseen first, then most important,
+    then newest) and `?tab=done`, the ones marked done (most recently done first). `?visning=kategori`
+    groups either tab under the categories' groups instead."""
     resident = current_resident(request)
     view = request.GET.get("visning", "kronologisk")
     if view not in dict(VIEWS):
         view = "kronologisk"
-    rows = list(Notification.objects.filter(recipient=resident).visible().ranked())
+    tab = request.GET.get("tab", "current")
+    if tab not in dict(TABS):
+        tab = "current"
+    mine = Notification.objects.filter(recipient=resident).visible()
+    if tab == "done":
+        rows = list(mine.done().order_by("-done_at", "-pk"))
+    else:
+        rows = list(mine.not_done().ranked())
     groups: list[tuple[str, list[Notification]]] = []
     if view == "kategori":
         by_group: dict[str, list[Notification]] = {}
@@ -58,7 +71,8 @@ def index(request: HttpRequest) -> HttpResponse:
             "groups": groups,
             "view": view,
             "views": VIEWS,
-            "unseen": sum(1 for row in rows if not row.is_seen),
+            "tab": tab,
+            "tabs": TABS,
             "category_names": {c.key: c.name for c in categories.CATEGORIES},
         },
     )
@@ -66,10 +80,10 @@ def index(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def dropdown(request: HttpRequest) -> HttpResponse:
-    """The bell's panel, fetched by htmx the first time it opens — so a page render costs one COUNT
-    for the badge, not ten rows nobody looked at."""
+    """The bell's panel, fetched by htmx each time it opens — so a page render costs one COUNT for the
+    badge, not ten rows nobody looked at. Only what is still to deal with: see `in_dropdown`."""
     resident = current_resident(request)
-    rows = Notification.objects.filter(recipient=resident).visible().ranked()[:DROPDOWN_SIZE]
+    rows = Notification.objects.filter(recipient=resident).in_dropdown().ranked()[:DROPDOWN_SIZE]
     return render(request, "notifications/_dropdown.html", {"rows": rows})
 
 
@@ -104,11 +118,36 @@ def open_batch(request: HttpRequest, batch: uuid.UUID) -> HttpResponseRedirect:
     return redirect(_safe(row.url))
 
 
+def _mark(
+    request: HttpRequest, pk: int, action: Callable[[QuerySet[Notification]], int]
+) -> HttpResponseRedirect:
+    """One of the item's buttons, then back to `next`: the page the button was on, or the dropdown's
+    own URL when it sat in the bell's panel. Both post with htmx (notifications/_item.html), which
+    follows the redirect and swaps in the fresh list, so the reader keeps their place."""
+    rows = Notification.objects.filter(pk=pk, recipient=current_resident(request))
+    if not rows.exists():
+        raise Http404
+    action(rows)
+    target = request.POST.get("next", "")
+    return redirect(target if services.is_site_path(target) else reverse("notifications:index"))
+
+
 @require_POST
 @login_required
-def mark_all_seen(request: HttpRequest) -> HttpResponseRedirect:
-    services.mark_seen(Notification.objects.filter(recipient=current_resident(request)).visible())
-    return redirect("notifications:index")
+def mark_seen(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    return _mark(request, pk, services.mark_seen)
+
+
+@require_POST
+@login_required
+def mark_done(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    return _mark(request, pk, services.mark_done)
+
+
+@require_POST
+@login_required
+def mark_not_done(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    return _mark(request, pk, services.mark_not_done)
 
 
 @login_required
@@ -124,10 +163,15 @@ def preferences(request: HttpRequest) -> HttpResponse:
         resident=resident
     )
     saved = {p.category: p for p in NotificationPreference.objects.filter(resident=resident)}
+    kitchen = is_kitchen(request)
+
+    def shown(category: categories.Category) -> bool:
+        """The kitchen account only sees the categories it can ever be sent."""
+        return not kitchen or category.key in categories.KITCHEN_CATEGORIES
 
     if request.method == "POST":
         with transaction.atomic():
-            for category in categories.CATEGORIES:
+            for category in filter(shown, categories.CATEGORIES):
                 # A category without an optional in-app row is stored as on whatever is posted.
                 optional = category.in_app and category.in_app_optional
                 in_app = (f"{category.key}__in_app" in request.POST) if optional else True
@@ -154,11 +198,11 @@ def preferences(request: HttpRequest) -> HttpResponse:
 
     groups = []
     for key, name, leaves in categories.grouped():
-        # GAHKFlix is still behind its rollout gate; nobody outside it can get these.
+        # Follows GAHKFlix's rollout gate (open today): nobody outside it can get these.
         if key == "gahkflix" and not gahkflix_access.request_allowed(request):
             continue
         rows = []
-        for category in leaves:
+        for category in filter(shown, leaves):
             pref = saved.get(category.key)
             rows.append(
                 {
@@ -173,7 +217,8 @@ def preferences(request: HttpRequest) -> HttpResponse:
                     ),
                 }
             )
-        groups.append({"key": key, "name": name, "rows": rows})
+        if rows:
+            groups.append({"key": key, "name": name, "rows": rows})
     return render(
         request,
         "notifications/preferences.html",
@@ -187,6 +232,7 @@ def preferences(request: HttpRequest) -> HttpResponse:
     )
 
 
+@not_a_write  # sent by push.ts on page load, to check this device's state
 @require_POST
 @login_required
 def subscription(request: HttpRequest) -> HttpResponse:

@@ -6,19 +6,31 @@
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px">
       <h1 class="flix-page-title" style="margin:0">{{ video.title }}</h1>
       {% if video.is_draft %}<span class="flix-state is-draft">Kladde</span>{% endif %}
+      {% if video.is_upcoming %}<span class="flix-state is-premiere">Premiere {{ video.premiere_label }}</span>{% endif %}
       {% if video.is_published %}<a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:detail' video.pk %}">Se videoen</a>{% endif %}
+      <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:history' video.pk %}">Historik</a>
+      {% if video.file.original %}<a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:download' video.pk 'original' %}" title="{{ video.file.original_name }}" download>Hent originalen <span class="muted">{{ video.file.size|filesizeformat }}</span></a>{% endif %}
     </div>
     {% if video.is_draft %}
       <p class="muted" style="margin:-8px 0 18px;font-size:14px">Kun du og administratorerne kan se kladden. Den slettes med alle sine filer {{ video.draft_deleted_on|date:"j. F Y" }}, hvis den ikke er udgivet inden.</p>
+    {% elif video.is_upcoming %}
+      <p class="muted" style="margin:-8px 0 18px;font-size:14px">Videoen har premiere {{ video.premiere_label }}. Indtil da kan kun du og administratorerne{% if video.cast_may_preview %} og de medvirkende{% endif %} åbne den; alle andre ser titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen ({{ video.get_premiere_blur_display|lower }}). Når premieren begynder, får alle besked.</p>
     {% endif %}
 
     {# --- Processing and publishing ------------------------------------------------------------ #}
     {% if processing %}
+      {# Two states, shown as the poll finds them (gahkflix.ts): waiting its turn, then processed. #}
       <div class="flix-panel" data-flix-processing="{% url 'gahkflix:status' video.pk %}">
-        <h2>{% if video.file %}Den nye version behandles{% else %}Videoen behandles{% endif %}</h2>
-        <p>Der laves HD- og Full HD-udgaver og billeder at vælge mellem. Det kan tage et stykke tid for en lang video; du kan godt lukke siden imens og skrive oplysningerne nedenfor.</p>
-        <div class="flix-meter"><span data-flix-meter style="width:{{ latest_file.progress }}%"></span></div>
-        <p class="flix-upload-status" data-flix-processing-status>{% if latest_file.state == "queued" %}I kø …{% else %}{{ latest_file.progress }} % færdig{% endif %}</p>
+        <div data-flix-when="queued"{% if latest_file.state != "queued" %} hidden{% endif %}>
+          <h2>{% if video.file %}Den nye version venter i kø{% else %}Videoen venter i kø{% endif %}</h2>
+          <p>{% if latest_file.attempts %}Behandlingen blev afbrudt, så den begynder forfra. {% endif %}Der behandles én video ad gangen, så den venter, til dem, der kom før, er færdige. Den går i gang af sig selv: du kan godt lukke siden imens og skrive oplysningerne nedenfor.</p>
+        </div>
+        <div data-flix-when="processing"{% if latest_file.state == "queued" %} hidden{% endif %}>
+          <h2>{% if video.file %}Den nye version behandles{% else %}Videoen behandles{% endif %}</h2>
+          <p>Der laves HD- og Full HD-udgaver og billeder at vælge mellem. Det kan tage et stykke tid for en lang video; du kan godt lukke siden imens og skrive oplysningerne nedenfor.</p>
+          <div class="flix-meter"><span data-flix-meter style="width:{{ latest_file.progress }}%"></span></div>
+        </div>
+        <p class="flix-upload-status" data-flix-processing-status>{% if latest_file.state == "queued" %}{% with ahead=latest_file|queue_ahead %}I kø · {% if ahead %}{{ ahead }} video{{ ahead|pluralize:"er" }} foran{% else %}den er den næste{% endif %}{% endwith %}{% else %}{{ latest_file.progress }} % færdig{% endif %}</p>
       </div>
     {% elif latest_file.state == "failed" %}
       <div class="flix-panel" style="border-color:#5c1a1e">
@@ -35,17 +47,36 @@
           <p>Før videoen kan udgives:</p>
           <ul style="margin:0 0 6px;padding-left:20px;color:#f1dc8f">{% for item in missing %}<li>{{ item }}</li>{% endfor %}</ul>
         {% else %}
-          <p>Alt er klar. Når du udgiver den, kan alle på GAHKFlix se den{% if video.cast.exists %}, og de medvirkende får besked{% endif %}.</p>
+          {% if video.premiere_to_come %}
+            <p>Alt er klar. Videoen har premiere {{ video.premiere_label }}. Når du udgiver den, vises den til alle som en kommende premiere med titel, tidspunkt og miniature, og ved premieren kan alle se den{% if video.cast.exists %}, og de medvirkende får besked{% endif %}. Det, du har skrevet under Oplysninger, gemmes med.</p>
+          {% else %}
+            <p>Alt er klar. Når du udgiver den, kan alle på GAHKFlix se den{% if video.cast.exists %}, og de medvirkende får besked{% endif %}. Det, du har skrevet under Oplysninger, gemmes med.</p>
+          {% endif %}
         {% endif %}
-        <form method="post" action="{% url 'gahkflix:publish' video.pk %}" class="flix-actions">{% csrf_token %}
-          <button class="flix-btn flix-btn-red" type="submit"{% if missing %} disabled{% endif %}>Udgiv videoen</button>
+        {# Part of the details form below, so what is typed there is saved with it (views.publish). #}
+        <div class="flix-actions">
+          <button class="flix-btn flix-btn-red" type="submit" form="flix-details" formaction="{% url 'gahkflix:publish' video.pk %}"{% if publish_blocked %} disabled{% endif %}>Udgiv videoen</button>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if can_unpublish %}
+      <div class="flix-panel">
+        <h2>Træk udgivelsen tilbage</h2>
+        {% if video.is_upcoming %}
+          <p>Videoen har ikke haft premiere endnu, så du kan gøre den til en kladde igen. Så bliver den ikke vist som kommende premiere, og der er ingen premiere, før du udgiver den igen.</p>
+        {% else %}
+          <p>Videoen kom ud {{ video.out_at|date:"j. F \k\l. H.i" }}. Indtil {{ video.take_back_until|date:"j. F \k\l. H.i" }} kan du gøre den til en kladde igen eller give den premiere senere under Udgivelsesdato. Beskeden om den til alle trækkes tilbage; en push, der allerede er vist, kan ikke.</p>
+        {% endif %}
+        <form method="post" action="{% url 'gahkflix:unpublish' video.pk %}" data-flix-confirm="Gør videoen til en kladde igen? Kun du og administratorerne kan så se den.">{% csrf_token %}
+          <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Gør til kladde igen</button>
         </form>
       </div>
     {% endif %}
 
     {% if needs_approval %}
       <p class="flix-banner-note" style="margin:0 0 18px">
-        Videoen blev uploadet for mere end 30 dage siden. Ændringer – også af billederne – sendes til godkendelse hos en anden administrator.
+        {% if video.windows_from_premiere %}Videoen havde premiere for mere end 30 dage siden.{% else %}Videoen blev uploadet for mere end 30 dage siden.{% endif %} Ændringer – også af billederne – sendes til godkendelse hos en anden administrator.
         {% if open_edit %}<a href="{% url 'gahkflix:request' open_edit.pk %}">Se det ventende forslag</a>.{% endif %}
       </p>
     {% elif video.is_published %}
@@ -54,21 +85,59 @@
 
     <div class="flix-two">
       {# --- Details ----------------------------------------------------------------------------- #}
-      <form method="post" class="flix-panel flix-form">{% csrf_token %}
+      {# What is typed here outlives the page reloading under it (gahkflix.ts, initDetailsKeeper). autocomplete="off": #}
+      {# the browser must not also put back what the fields held before a reload, over what the server sends now. #}
+      <form method="post" action="{% url 'gahkflix:edit' video.pk %}" id="flix-details" class="flix-panel flix-form" autocomplete="off" data-flix-details="{{ video.pk }}"{% if form.is_bound %} data-flix-bound{% endif %}>{% csrf_token %}
         <h2>Oplysninger</h2>
+        <div class="flix-unsaved" role="status" data-flix-unsaved hidden>Det, du har skrevet herunder, er ikke gemt endnu. <button type="button" data-flix-discard>Fortryd det</button></div>
         {{ form.non_field_errors }}
         <label for="{{ form.title.id_for_label }}">Titel</label>{{ form.title }}{{ form.title.errors }}
         <label for="{{ form.description.id_for_label }}">Beskrivelse</label>{{ form.description }}{{ form.description.errors }}
-        <label for="{{ form.recorded_on.id_for_label }}">Optaget</label>{{ form.recorded_on }}{{ form.recorded_on.errors }}
-        <span class="flix-help">{% if video.recorded_on_manual %}Sat i hånden.{% elif video.recorded_on %}Læst fra videofilen. Ret den, hvis den er forkert.{% else %}Findes, når videoen er behandlet, hvis filen har en dato.{% endif %}</span>
+        {# A premiere has a time and may lie ahead; the time and the blur show only when it is ticked (gahkflix.ts, initPremiere). #}
+        <fieldset class="flix-date" data-flix-premiere>
+          <legend>Udgivelsesdato <label class="flix-check">{{ form.premiere }} Premiere</label></legend>
+          <div class="flix-date-fields">{{ form.released_year }}{{ form.released_month }}{{ form.released_day }}<span class="flix-date-time" data-flix-premiere-only>{{ form.premiere_time }}</span></div>
+          {{ form.premiere.errors }}{{ form.released_year.errors }}{{ form.released_month.errors }}{{ form.released_day.errors }}{{ form.premiere_time.errors }}
+          <span class="flix-help" data-flix-premiere-only>En premiere udkommer på minuttet og må ligge ude i fremtiden. Indtil da ser alle andre kun titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen; ved premieren får alle besked. Efter premieren vises kun datoen.</span>
+          <div class="flix-premiere-blur" data-flix-premiere-only>
+            <div>
+              <label for="{{ form.premiere_blur.id_for_label }}">{{ form.premiere_blur.label }}</label>
+              {{ form.premiere_blur }}{{ form.premiere_blur.errors }}
+            </div>
+            {% picture_url video "thumbnail" as_premiere=False as plain_thumb %}
+            {% if plain_thumb %}<span class="flix-card-img"><img src="{{ plain_thumb }}&amp;premiere={{ form.premiere_blur.value|default:'none' }}" alt="Miniaturen før premieren" data-flix-premiere-preview="{{ plain_thumb }}"></span>{% endif %}
+          </div>
+          {# Whether the residents in it may watch it before the premiere (access.can_preview_as_cast). #}
+          <div class="flix-cast-preview" data-flix-premiere-only>
+            <label class="flix-check">{{ form.cast_preview }} {{ form.cast_preview.label }}</label>{{ form.cast_preview.errors }}
+            <span class="flix-help">De beboere, der står under Medvirkende, kan åbne og afspille den før premieren, men ikke hente den. Navne uden beboer giver ingen adgang.</span>
+          </div>
+          {# The date the file suggests, put in the fields only when asked (gahkflix.ts, initDateGuess). #}
+          {% with guessed=video.file.guessed_date %}
+            {% if guessed %}
+              <div class="flix-date-guess">
+                <button type="button" class="flix-btn flix-btn-small flix-btn-quiet" data-flix-date-guess="{{ video.file.date_guess }}">Brug videoens dato</button>
+                <span class="flix-help">{{ guessed.label }}, {% if video.file.date_guess_source == "name" %}fra filnavnet{% elif video.file.date_guess_source == "metadata" %}fra videofilens metadata{% else %}filens ændringsdato, som også kan være dagen, den blev kopieret{% endif %}.</span>
+              </div>
+            {% elif processing %}
+              <span class="flix-help">Når videoen er behandlet, kan du her bruge den dato, videofilen har.</span>
+            {% endif %}
+          {% endwith %}
+          <span class="flix-help" data-flix-premiere-hide>
+            Året skal udfyldes; lad måned og dag stå tomme, hvis du ikke kender dem. Datoen kan ikke ligge i fremtiden; sæt flueben ved Premiere, hvis videoen skal udkomme på et bestemt tidspunkt.
+          </span>
+        </fieldset>
         {{ episode_numbers|json_script:"flix-episode-numbers" }}
         <div class="flix-form-row" data-flix-numbers data-series="{{ form.series.id_for_label }}">
           <div><label for="{{ form.series.id_for_label }}">Serie</label>{{ form.series }}</div>
           <div><label for="{{ form.season.id_for_label }}">Sæson</label><div class="flix-suggest">{{ form.season }}<ul role="listbox" aria-label="Sæsoner i serien" data-numbers-for="season" hidden></ul></div></div>
           <div><label for="{{ form.episode.id_for_label }}">Afsnit</label><div class="flix-suggest">{{ form.episode }}<ul role="listbox" aria-label="Afsnit i sæsonen" data-numbers-for="episode" hidden></ul></div></div>
+          {% comment %}Most episodes are in one piece: the part is only offered once the number is taken in the season, or the video already has one (see initNumberPickers).{% endcomment %}
+          <div data-flix-part{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}><label for="{{ form.part.id_for_label }}">Del</label>{{ form.part }}</div>
         </div>
-        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}
-        <span class="flix-help"><a href="{% url 'gahkflix:series_create' %}?next={{ request.path|urlencode }}">Opret en ny serie</a></span>
+        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}{{ form.part.errors }}
+        <span class="flix-help">Afsnit 0 er sæsonens trailer. <button type="button" class="flix-link" data-flix-part-reveal hidden>Del afsnittet op i dele</button><span data-flix-part-help{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}> Findes afsnittet allerede, kan det deles op: hver del får et nummer, I–X – 1.I, 1.II, og flere trailere 0.I, 0.II.</span></span>
+        <span class="flix-help"><a href="{% url 'gahkflix:series_create' %}?next={{ request.path|urlencode }}" data-flix-new-series data-series="{{ form.series.id_for_label }}">Opret en ny serie</a> <span data-flix-new-series-note></span></span>
 
         <label>Medvirkende</label>
         <div class="flix-editor" data-flix-cast data-lookup="{% url 'gahkflix:residents_lookup' %}" data-target="{{ form.cast.id_for_label }}">
@@ -97,6 +166,23 @@
         </div>
       </form>
 
+      {# "Opret en ny serie" without leaving the page: created, and picked above (gahkflix.ts). #}
+      <dialog class="flix-dialog" data-flix-series-dialog aria-labelledby="new-series-heading">
+        <form method="post" action="{% url 'gahkflix:series_create' %}?format=json" class="flix-form">{% csrf_token %}
+          <h2 id="new-series-heading">Ny serie</h2>
+          <p class="muted">Enhver kan oprette en serie og lægge sine egne videoer i den. Den bliver valgt til denne video.</p>
+          <label for="new-series-title">Titel</label>
+          <input id="new-series-title" type="text" name="title" maxlength="140" required>
+          <label for="new-series-description">Beskrivelse</label>
+          <textarea id="new-series-description" name="description" rows="3"></textarea>
+          <p class="flix-upload-status is-error" role="alert" data-flix-dialog-error hidden></p>
+          <div class="flix-actions">
+            <button class="flix-btn flix-btn-red" type="submit">Opret serien</button>
+            <button class="flix-btn flix-btn-small flix-btn-quiet" type="button" data-flix-dialog-close>Annuller</button>
+          </div>
+        </form>
+      </dialog>
+
       <div>
         {# --- Pictures -------------------------------------------------------------------------- #}
         <section class="flix-panel" id="billeder">
@@ -104,13 +190,15 @@
           <p>Miniaturen er videoens kort; banneret er det store billede øverst på videoens side. Begge skal vælges.</p>
           <h3 class="flix-subhead">Valgt nu</h3>
           <div class="flix-chosen">
-            <figure><figcaption>Miniature</figcaption><span class="flix-card-img">{% picture_url video "thumbnail" as thumb %}{% if thumb %}<img src="{{ thumb }}" alt="Nuværende miniature">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span></figure>
+            <figure><figcaption>Miniature</figcaption><span class="flix-card-img">{% picture_url video "thumbnail" as_premiere=False as thumb %}{% if thumb %}<img src="{{ thumb }}" alt="Nuværende miniature">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span></figure>
             <figure><figcaption>Banner</figcaption><span class="flix-card-img">{% picture_url video "banner" as banner %}{% if banner %}<img src="{{ banner }}" alt="Nuværende banner">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span></figure>
           </div>
 
           <div class="flix-divider" role="separator"><span>Vælg et nyt billede</span></div>
 
           <h3 class="flix-subhead">Billeder fra videoen</h3>
+          {# Swapped for the next batch in place when "Vis 10 nye billeder" has drawn it (gahkflix.ts). #}
+          <div data-flix-frames>
           {% if frames %}
             <div class="flix-frames">
               {% for frame in frames %}
@@ -126,11 +214,13 @@
               {% endfor %}
             </div>
             <div class="flix-actions">
-              <form method="post" action="{% url 'gahkflix:new_frames' video.pk %}">{% csrf_token %}<button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Vis 10 nye billeder</button></form>
+              <form method="post" action="{% url 'gahkflix:new_frames' video.pk %}" data-flix-new-frames="{% url 'gahkflix:status' video.pk %}">{% csrf_token %}<button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Vis 10 nye billeder</button></form>
+              <span class="flix-help" role="status" data-flix-new-frames-status></span>
             </div>
           {% else %}
             <p class="flix-empty" style="padding:10px 0">Billederne er klar, når videoen er behandlet.</p>
           {% endif %}
+          </div>
 
           {% if video.file %}
             <h3 class="flix-subhead">Vælg selv et øjeblik</h3>
@@ -166,6 +256,23 @@
             </form>
           </div>
           <span class="flix-help">Bliver til 16:9: tæt på den form beskæres det, ellers vises det helt på en sløret baggrund. Banneret vises stort, så brug gerne et billede, der er mindst 1920 pixel bredt.</span>
+
+          {% if past_pictures %}
+            <h3 class="flix-subhead">Tidligere billeder</h3>
+            <div class="flix-frames">
+              {% for picture in past_pictures %}
+                <div class="flix-frame">
+                  <img src="{% past_picture_url picture %}" alt="Tidligere {% if picture.kind == 'banner' %}banner{% else %}miniature{% endif %}" loading="lazy">
+                  <span class="flix-frame-time">{% if picture.kind == "banner" %}Banner{% else %}Miniature{% endif %}</span>
+                  <form method="post" action="{% url 'gahkflix:choose_picture' video.pk %}" class="flix-frame-tools">{% csrf_token %}
+                    <input type="hidden" name="previous" value="{{ picture.ref }}">
+                    <button type="submit" name="kind" value="{{ picture.kind }}">Gendan</button>
+                  </form>
+                </div>
+              {% endfor %}
+            </div>
+            <span class="flix-help">De miniaturer og bannere, videoen har haft før. <a href="{% url 'gahkflix:history' video.pk %}">Se dem alle i historikken</a>.</span>
+          {% endif %}
         </section>
 
         {# --- A new version --------------------------------------------------------------------- #}
@@ -181,7 +288,7 @@
         {% elif video.is_published and not processing %}
           <section id="ny-version" class="flix-panel">
             <h2>Ny version af filen</h2>
-            <p>Videofilen kan kun skiftes de første 7 dage efter upload, og de er gået ({{ video.revision_window_ends|date:"j. F Y" }}).</p>
+            <p>Videofilen kan kun skiftes de første 7 dage efter {% if video.windows_from_premiere %}premieren{% else %}upload{% endif %}, og de er gået ({{ video.revision_window_ends|date:"j. F Y" }}).</p>
           </section>
         {% endif %}
 
@@ -200,10 +307,10 @@
           {% elif open_delete %}
             <p>Der er en anmodning om at slette videoen. <a href="{% url 'gahkflix:request' open_delete.pk %}">Se anmodningen</a>.</p>
           {% elif can_request_deletion %}
-            <p>Videoen er over 7 dage gammel. Den kan kun slettes, hvis to andre administratorer godkender det.</p>
+            <p>{% if video.windows_from_premiere %}Premieren var for over 7 dage siden.{% else %}Videoen er over 7 dage gammel.{% endif %} Den kan kun slettes, hvis to andre administratorer godkender det.</p>
             <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:request_deletion' video.pk %}">Anmod om sletning</a>
           {% else %}
-            <p>Videoen er over 7 dage gammel og kan kun slettes af administratorerne. Skriv til dem, hvis den skal fjernes.</p>
+            <p>{% if video.windows_from_premiere %}Premieren var for over 7 dage siden, så videoen kan{% else %}Videoen er over 7 dage gammel og kan{% endif %} kun slettes af administratorerne. Skriv til dem, hvis den skal fjernes.</p>
           {% endif %}
         </section>
       </div>

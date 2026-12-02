@@ -37,12 +37,8 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
           <input type="search" name="q" value="{{ query|default:'' }}" placeholder="Titler, personer, tags" aria-label="Søg på GAHKFlix" autocomplete="off">
         </form>
-        {% if pending_upload %}
-          <a class="flix-pill flix-pill-ghost" href="{% url 'gahkflix:edit' pending_upload.video_id %}" title="Din video behandles">⏳ Behandles</a>
-        {% else %}
-          <a class="flix-pill flix-pill-red" href="{% url 'gahkflix:upload' %}">+ Upload</a>
-        {% endif %}
-        <a class="flix-pill flix-pill-ghost" href="/intern/" title="Tilbage til GAHK Intern">↩ Intern</a>
+        <a class="flix-pill flix-pill-red" href="{% url 'gahkflix:upload' %}">+ Upload</a>
+        <a class="flix-pill flix-pill-ghost" href="{% url 'dashboard' %}" title="Tilbage til GAHK Intern">↩ Intern</a>
       </div>
       <button class="flix-menu" type="button" aria-label="Menu" aria-expanded="false" data-flix-menu>☰</button>
     </header>
@@ -59,7 +55,7 @@
 
   {% block footer %}
     <footer class="flix-footer">
-      GAHKFlix · film fra G. A. Hagemanns Kollegium · <a href="/intern/">Tilbage til GAHK Intern</a>
+      GAHKFlix · film fra G. A. Hagemanns Kollegium · <a href="{% url 'dashboard' %}">Tilbage til GAHK Intern</a>
     </footer>
   {% endblock %}
 </body>

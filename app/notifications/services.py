@@ -12,7 +12,7 @@ KRITISK overrides every setting: the in-app row (where the category has one) and
 out, vibrating. That is what the level is for, and the only reason an administrator would pick it.
 
 ONE PUSH PAYLOAD PER FAN-OUT, NOT PER RECIPIENT. Every row of one `notify` call shares a `batch`
-UUID, and the payload's open-link carries it: /intern/notifikationer/aabn/<batch>/ marks the
+UUID, and the payload's open-link carries it: /notifikationer/aabn/<batch>/ marks the
 *requesting* resident's row seen and redirects to its url. So a dorm-wide message is still one
 payload (or two: one vibrating, one silent), not a hundred.
 
@@ -26,7 +26,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet, Value
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
@@ -80,9 +81,16 @@ def everyone() -> QuerySet[Resident]:
     living = Residency.objects.filter(year=year, month=month).values("resident_id")
     roles = RoleAssignment.objects.filter(year=year, month=month).values("resident_id")
     devices = PushSubscription.objects.values("user_id")
-    return Resident.objects.filter(is_active=True).filter(
+    # Not the kitchen account: its push device would otherwise put it in every feature's audience.
+    return Resident.objects.filter(is_active=True, is_kitchen=False).filter(
         Q(pk__in=living) | Q(pk__in=roles) | Q(pk__in=devices) | Q(is_superuser=True)
     )
+
+
+def kitchen() -> QuerySet[Resident]:
+    """The kitchen account, which everyone() leaves out. Added back by the audiences it can open:
+    its Den Hurtige channel and the admin broadcast."""
+    return Resident.objects.filter(is_active=True, is_kitchen=True)
 
 
 @dataclass(frozen=True)
@@ -320,6 +328,8 @@ def notify_grouped(
         row.updated_at = now
         row.expires_at = expires_at
         row.seen_at = None
+        # News again, so back out of the "Færdige" tab and into the dropdown.
+        row.done_at = None
         row.save()
     if decision.in_app:
         live.inbox_changed([recipient_id])
@@ -350,6 +360,28 @@ def mark_seen(rows: QuerySet[Notification]) -> int:
     if marked:
         live.inbox_changed(recipients)
     return marked
+
+
+def mark_done(rows: QuerySet[Notification]) -> int:
+    """Done is also seen: a row marked done without having been read gets both stamps, and one read
+    earlier keeps its own "seen at"."""
+    pending = rows.filter(done_at__isnull=True)
+    recipients = list(pending.values_list("recipient_id", flat=True).distinct())
+    now = current_datetime()
+    marked = pending.update(done_at=now, seen_at=Coalesce(F("seen_at"), Value(now)))
+    if marked:
+        live.inbox_changed(recipients)
+    return marked
+
+
+def mark_not_done(rows: QuerySet[Notification]) -> int:
+    """Back from the "Færdige" tab. It stays seen, so only a Kritisk one returns to the dropdown."""
+    done = rows.filter(done_at__isnull=False)
+    recipients = list(done.values_list("recipient_id", flat=True).distinct())
+    restored = done.update(done_at=None)
+    if restored:
+        live.inbox_changed(recipients)
+    return restored
 
 
 def unseen_count(resident_id: int) -> int:

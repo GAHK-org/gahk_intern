@@ -7,6 +7,38 @@
 
 ```mermaid
 erDiagram
+    audit_AuditEvent {
+        int id PK
+        datetime at
+        string action
+        int actor_id FK
+        string actor_name
+        string source
+        string correlation_id
+        string ip
+        json details
+        bool unclaimed
+    }
+
+    audit_AuditEntity {
+        int id PK
+        int event_id FK
+        string kind
+        int entity_id
+        string name
+        string operation
+        string role
+    }
+
+    audit_AuditChange {
+        int id PK
+        int entity_id FK
+        string field
+        json before
+        json after
+        bool redacted
+    }
+
     core_Room {
         int id PK
         int legacy_index
@@ -60,6 +92,12 @@ erDiagram
         text keyword_arguments
         json lines
         int omitted
+        float progress
+        string progress_step
+        datetime progressed_at
+        string peak_memory
+        string peak_program
+        string peak_program_memory
     }
 
     core_PushDeliveryDay {
@@ -77,6 +115,30 @@ erDiagram
         datetime beat_at
     }
 
+    core_OutgoingMail {
+        int id PK
+        datetime created_at
+        text subject
+        text recipients
+        json payload
+        string kind
+        string status
+        int attempts
+        datetime next_attempt_at
+        datetime last_attempt_at
+        datetime expires_at
+        datetime sent_at
+        text error
+    }
+
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident {
         int id PK
         string password
@@ -92,6 +154,7 @@ erDiagram
         string study
         int sponsor_id FK
         string fylgje_raw
+        int economic_account_number
         string profile_picture
         string profile_thumbnail
         text bio
@@ -99,6 +162,7 @@ erDiagram
         string instagram_handle
         bool is_active
         bool is_staff
+        bool is_kitchen
         datetime date_joined
     }
 
@@ -149,6 +213,7 @@ erDiagram
         datetime received_at
         int discarded_by_id FK
         datetime discarded_at
+        string external_id
     }
 
     cms_Page {
@@ -158,6 +223,9 @@ erDiagram
         string header
         text body
         string background_image
+        string description
+        datetime updated_at
+        int updated_by_id FK
     }
 
     cms_NewsItem {
@@ -187,6 +255,10 @@ erDiagram
         string caption
         datetime uploaded_at
         int uploaded_by_id FK
+        string sha256
+        string content_type
+        int size
+        string legacy_path
     }
 
     cms_PageRedirect {
@@ -204,9 +276,50 @@ erDiagram
         string header
         text body
         string background_image
+        string description
         datetime created_at
         int created_by_id FK
         string note
+    }
+
+    cms_MenuItem {
+        int id PK
+        string label
+        string url
+        int order
+    }
+
+    cms_SiteSettings {
+        int id PK
+        string default_background
+    }
+
+    cms_Publication {
+        int id PK
+        datetime started_at
+        datetime finished_at
+        string revision
+        string reason
+        int triggered_by_id FK
+        string status
+        text error
+        int pages_written
+        int images_uploaded
+    }
+
+    cms_GahkWebSync {
+        int id PK
+        datetime status_checked_at
+        string remote_version
+        string remote_revision
+        datetime outbox_pulled_at
+        int rejected_applications
+        text last_error
+        datetime last_error_at
+        datetime update_checked_at
+        string update_available_version
+        string update_result
+        text update_error
     }
 
     ak_AkEntry {
@@ -383,12 +496,12 @@ erDiagram
         int count
     }
 
-    stats_VisitTally {
+    stats_PageViewDay {
         int id PK
-        string ip_hash
-        int count
-        datetime first_seen
-        datetime last_seen
+        date date
+        string path
+        int views
+        int visitors
     }
 
     den_hurtige_QuickPost {
@@ -437,6 +550,7 @@ erDiagram
         int id PK
         string author_embedsgruppe
         int notice_id FK
+        int parent_id FK
         int author_id FK
         text body
         string image
@@ -446,6 +560,14 @@ erDiagram
     opslagstavle_NoticeReaction {
         int id PK
         int notice_id FK
+        int author_id FK
+        string emoji
+        datetime created_at
+    }
+
+    opslagstavle_NoticeCommentReaction {
+        int id PK
+        int comment_id FK
         int author_id FK
         string emoji
         datetime created_at
@@ -500,19 +622,31 @@ erDiagram
     events_EventComment {
         int id PK
         int event_id FK
+        int parent_id FK
         int author_id FK
         text body
         string image
         datetime created_at
     }
 
-    events_CalendarFeedToken {
+    events_EventCommentReaction {
+        int id PK
+        int comment_id FK
+        int author_id FK
+        string emoji
+        datetime created_at
+    }
+
+    calendars_CalendarSubscription {
         int id PK
         int resident_id FK
         string token
         datetime created_at
         datetime rotated_at
+        string events
+        bool include_birthdays
         datetime last_used_at
+        int fetch_count
     }
 
     reparationer_RepairTask {
@@ -525,6 +659,7 @@ erDiagram
         int reported_by_id FK
         datetime created_at
         datetime updated_at
+        datetime status_changed_at
         datetime archived_at
     }
 
@@ -536,32 +671,12 @@ erDiagram
         datetime created_at
     }
 
-    arkiv_ArchiveFolder {
+    reparationer_RepairImage {
         int id PK
-        int parent_id FK
-        string name
-        int workgroup_id FK
-        int effective_workgroup_id FK
-        int created_by_id FK
-        datetime created_at
-        datetime locked_at
-        datetime unlocked_until
-        datetime deleted_at
-    }
-
-    arkiv_ArchiveFile {
-        int id PK
-        int folder_id FK
-        string name
-        string sha256
-        string size
-        string content_type
-        int uploaded_by_id FK
+        int task_id FK
+        int comment_id FK
+        string file
         datetime uploaded_at
-        datetime deleted_at
-        int deleted_by_id FK
-        bool has_thumbnail
-        bool has_preview
     }
 
     photo_album_Tag {
@@ -595,6 +710,7 @@ erDiagram
         string thumbnail
         string sidecar
         string content_type
+        bool is_raw
         string derivative_state
         int derivative_attempts
         datetime derivative_started_at
@@ -654,6 +770,23 @@ erDiagram
         datetime progressed_at
         datetime created_at
         datetime completed_at
+    }
+
+    photo_album_AlbumMerge {
+        int id PK
+        int target_id FK
+        int source_id FK
+        string source_path
+        int requested_by_id FK
+        string task_id
+        string state
+        json result
+        string error
+        json progress
+        datetime progressed_at
+        datetime created_at
+        datetime completed_at
+        datetime notice_closed_at
     }
 
     photo_album_MediaView {
@@ -751,6 +884,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {
@@ -790,11 +924,18 @@ erDiagram
         int uploaded_by_id FK
         datetime created_at
         datetime published_at
-        date recorded_on
-        bool recorded_on_manual
+        date released_on
+        string release_precision
+        string release_source
+        datetime premiere_at
+        string premiere_blur
+        bool cast_preview
+        datetime announced_at
+        datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -829,6 +970,8 @@ erDiagram
         int width
         int height
         datetime recorded_at
+        string date_guess
+        string date_guess_source
         string full_hd
         string hd
         int full_hd_size
@@ -879,7 +1022,11 @@ erDiagram
         int id PK
         int video_id FK
         int resident_id FK
+        datetime opened_at
         datetime viewed_at
+        datetime active_at
+        float watched
+        bool finished
     }
 
     gahkflix_ChangeRequest {
@@ -905,7 +1052,53 @@ erDiagram
         datetime created_at
     }
 
+    gahkflix_VideoEvent {
+        int id PK
+        int video_id FK
+        string kind
+        int actor_id FK
+        datetime created_at
+        json changes
+        int request_id FK
+    }
+
+    regnskab_EconomicLedgerEntry {
+        int id PK
+        int resident_id FK
+        int entry_number
+        bool is_draft
+        date date
+        string text
+        decimal amount
+        string entry_type
+        int voucher_number
+        date due_date
+        datetime synced_at
+    }
+
+    regnskab_AlumneregningSettings {
+        int id PK
+        text message_template
+        string followup_pdf
+        datetime updated_at
+    }
+
+    regnskab_AlumneregningSend {
+        int id PK
+        int resident_id FK
+        date date_from
+        date date_to
+        string outcome
+        text detail
+        datetime sent_at
+        int mail_id FK
+    }
+
+    audit_AuditEvent }o--|o residents_Resident : "actor"
+    audit_AuditEntity }o--|| audit_AuditEvent : "event"
+    audit_AuditChange }o--|| audit_AuditEntity : "entity"
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
     residents_Resident }o--|o residents_Resident : "sponsor"
     residents_Residency }o--|| residents_Resident : "resident"
     residents_Residency }o--|| core_Room : "room"
@@ -917,11 +1110,13 @@ erDiagram
     residents_AdminAccessGrant }o--|o residents_Resident : "decided_by"
     admissions_Application }o--|o residents_Resident : "received_by"
     admissions_Application }o--|o residents_Resident : "discarded_by"
+    cms_Page }o--|o residents_Resident : "updated_by"
     cms_CmsImage }o--|o residents_Resident : "uploaded_by"
     cms_PageRedirect }o--|| cms_Page : "page"
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
+    cms_Publication }o--|o residents_Resident : "triggered_by"
     ak_AkEntry }o--|| residents_Resident : "resident"
     ak_AkEntry }o--|o residents_Resident : "created_by"
     ak_AkMonthlyCharge }o--|o residents_Resident : "updated_by"
@@ -951,9 +1146,12 @@ erDiagram
     opslagstavle_Notice }o--|o residents_Resident : "pinned_by"
     opslagstavle_Notice }o--|o events_Event : "event"
     opslagstavle_NoticeComment }o--|| opslagstavle_Notice : "notice"
+    opslagstavle_NoticeComment }o--|o opslagstavle_NoticeComment : "parent"
     opslagstavle_NoticeComment }o--|| residents_Resident : "author"
     opslagstavle_NoticeReaction }o--|| opslagstavle_Notice : "notice"
     opslagstavle_NoticeReaction }o--|| residents_Resident : "author"
+    opslagstavle_NoticeCommentReaction }o--|| opslagstavle_NoticeComment : "comment"
+    opslagstavle_NoticeCommentReaction }o--|| residents_Resident : "author"
     opslagstavle_NoticeImage }o--|o opslagstavle_Notice : "notice"
     opslagstavle_NoticeImage }o--|o residents_Resident : "uploaded_by"
     events_Event }o--|| residents_Resident : "organiser"
@@ -964,18 +1162,16 @@ erDiagram
     events_Rsvp }o--|| events_Event : "event"
     events_Rsvp }o--|| residents_Resident : "resident"
     events_EventComment }o--|| events_Event : "event"
+    events_EventComment }o--|o events_EventComment : "parent"
     events_EventComment }o--|| residents_Resident : "author"
-    events_CalendarFeedToken ||--|| residents_Resident : "resident"
+    events_EventCommentReaction }o--|| events_EventComment : "comment"
+    events_EventCommentReaction }o--|| residents_Resident : "author"
+    calendars_CalendarSubscription ||--|| residents_Resident : "resident"
     reparationer_RepairTask }o--|| residents_Resident : "reported_by"
     reparationer_RepairComment }o--|| reparationer_RepairTask : "task"
     reparationer_RepairComment }o--|| residents_Resident : "author"
-    arkiv_ArchiveFolder }o--|o arkiv_ArchiveFolder : "parent"
-    arkiv_ArchiveFolder }o--|o core_Workgroup : "workgroup"
-    arkiv_ArchiveFolder }o--|o core_Workgroup : "effective_workgroup"
-    arkiv_ArchiveFolder }o--|o residents_Resident : "created_by"
-    arkiv_ArchiveFile }o--|| arkiv_ArchiveFolder : "folder"
-    arkiv_ArchiveFile }o--|o residents_Resident : "uploaded_by"
-    arkiv_ArchiveFile }o--|o residents_Resident : "deleted_by"
+    reparationer_RepairImage }o--|| reparationer_RepairTask : "task"
+    reparationer_RepairImage }o--|o reparationer_RepairComment : "comment"
     photo_album_Album }o--|o photo_album_Album : "parent"
     photo_album_Album }o--o{ photo_album_Tag : "tags"
     photo_album_Media }o--|| photo_album_Album : "album"
@@ -986,6 +1182,9 @@ erDiagram
     photo_album_AlbumDownload }o--|o photo_album_Album : "album"
     photo_album_AlbumDownload }o--|| residents_Resident : "requested_by"
     photo_album_AlbumImport }o--|| residents_Resident : "requested_by"
+    photo_album_AlbumMerge }o--|| photo_album_Album : "target"
+    photo_album_AlbumMerge }o--|o photo_album_Album : "source"
+    photo_album_AlbumMerge }o--|| residents_Resident : "requested_by"
     photo_album_MediaView }o--|| photo_album_Media : "media"
     photo_album_MediaView }o--|| residents_Resident : "resident"
     photo_album_FeaturedMedia }o--|| photo_album_Media : "media"
@@ -1021,6 +1220,12 @@ erDiagram
     gahkflix_ChangeRequest }o--|| residents_Resident : "requested_by"
     gahkflix_ChangeVote }o--|| gahkflix_ChangeRequest : "request"
     gahkflix_ChangeVote }o--|| residents_Resident : "voter"
+    gahkflix_VideoEvent }o--|| gahkflix_Video : "video"
+    gahkflix_VideoEvent }o--|o residents_Resident : "actor"
+    gahkflix_VideoEvent }o--|o gahkflix_ChangeRequest : "request"
+    regnskab_EconomicLedgerEntry }o--|| residents_Resident : "resident"
+    regnskab_AlumneregningSend }o--|| residents_Resident : "resident"
+    regnskab_AlumneregningSend }o--|o core_OutgoingMail : "mail"
 ```
 
 ## admissions
@@ -1046,6 +1251,7 @@ erDiagram
         datetime received_at
         int discarded_by_id FK
         datetime discarded_at
+        string external_id
     }
 
     residents_Resident { }
@@ -1092,49 +1298,68 @@ erDiagram
     ak_AkMonthlyCharge }o--|o residents_Resident : "updated_by"
 ```
 
-## arkiv
+## audit
 
 ```mermaid
 erDiagram
-    arkiv_ArchiveFolder {
+    audit_AuditEvent {
         int id PK
-        int parent_id FK
-        string name
-        int workgroup_id FK
-        int effective_workgroup_id FK
-        int created_by_id FK
-        datetime created_at
-        datetime locked_at
-        datetime unlocked_until
-        datetime deleted_at
+        datetime at
+        string action
+        int actor_id FK
+        string actor_name
+        string source
+        string correlation_id
+        string ip
+        json details
+        bool unclaimed
     }
 
-    arkiv_ArchiveFile {
+    audit_AuditEntity {
         int id PK
-        int folder_id FK
+        int event_id FK
+        string kind
+        int entity_id
         string name
-        string sha256
-        string size
-        string content_type
-        int uploaded_by_id FK
-        datetime uploaded_at
-        datetime deleted_at
-        int deleted_by_id FK
-        bool has_thumbnail
-        bool has_preview
+        string operation
+        string role
     }
 
-    core_Workgroup { }
+    audit_AuditChange {
+        int id PK
+        int entity_id FK
+        string field
+        json before
+        json after
+        bool redacted
+    }
 
     residents_Resident { }
 
-    arkiv_ArchiveFolder }o--|o arkiv_ArchiveFolder : "parent"
-    arkiv_ArchiveFolder }o--|o core_Workgroup : "workgroup"
-    arkiv_ArchiveFolder }o--|o core_Workgroup : "effective_workgroup"
-    arkiv_ArchiveFolder }o--|o residents_Resident : "created_by"
-    arkiv_ArchiveFile }o--|| arkiv_ArchiveFolder : "folder"
-    arkiv_ArchiveFile }o--|o residents_Resident : "uploaded_by"
-    arkiv_ArchiveFile }o--|o residents_Resident : "deleted_by"
+    audit_AuditEvent }o--|o residents_Resident : "actor"
+    audit_AuditEntity }o--|| audit_AuditEvent : "event"
+    audit_AuditChange }o--|| audit_AuditEntity : "entity"
+```
+
+## calendars
+
+```mermaid
+erDiagram
+    calendars_CalendarSubscription {
+        int id PK
+        int resident_id FK
+        string token
+        datetime created_at
+        datetime rotated_at
+        string events
+        bool include_birthdays
+        datetime last_used_at
+        int fetch_count
+    }
+
+    residents_Resident { }
+
+    calendars_CalendarSubscription ||--|| residents_Resident : "resident"
 ```
 
 ## cms
@@ -1148,6 +1373,9 @@ erDiagram
         string header
         text body
         string background_image
+        string description
+        datetime updated_at
+        int updated_by_id FK
     }
 
     cms_NewsItem {
@@ -1177,6 +1405,10 @@ erDiagram
         string caption
         datetime uploaded_at
         int uploaded_by_id FK
+        string sha256
+        string content_type
+        int size
+        string legacy_path
     }
 
     cms_PageRedirect {
@@ -1194,18 +1426,61 @@ erDiagram
         string header
         text body
         string background_image
+        string description
         datetime created_at
         int created_by_id FK
         string note
     }
 
+    cms_MenuItem {
+        int id PK
+        string label
+        string url
+        int order
+    }
+
+    cms_SiteSettings {
+        int id PK
+        string default_background
+    }
+
+    cms_Publication {
+        int id PK
+        datetime started_at
+        datetime finished_at
+        string revision
+        string reason
+        int triggered_by_id FK
+        string status
+        text error
+        int pages_written
+        int images_uploaded
+    }
+
+    cms_GahkWebSync {
+        int id PK
+        datetime status_checked_at
+        string remote_version
+        string remote_revision
+        datetime outbox_pulled_at
+        int rejected_applications
+        text last_error
+        datetime last_error_at
+        datetime update_checked_at
+        string update_available_version
+        string update_result
+        text update_error
+    }
+
     residents_Resident { }
 
+    cms_Page }o--|o residents_Resident : "updated_by"
     cms_CmsImage }o--|o residents_Resident : "uploaded_by"
     cms_PageRedirect }o--|| cms_Page : "page"
     cms_PageRedirect }o--|o residents_Resident : "created_by"
     cms_PageVersion }o--|o cms_Page : "page"
     cms_PageVersion }o--|o residents_Resident : "created_by"
+    cms_Publication }o--|o residents_Resident : "triggered_by"
 ```
 
 ## core
@@ -1265,6 +1540,12 @@ erDiagram
         text keyword_arguments
         json lines
         int omitted
+        float progress
+        string progress_step
+        datetime progressed_at
+        string peak_memory
+        string peak_program
+        string peak_program_memory
     }
 
     core_PushDeliveryDay {
@@ -1282,9 +1563,34 @@ erDiagram
         datetime beat_at
     }
 
+    core_OutgoingMail {
+        int id PK
+        datetime created_at
+        text subject
+        text recipients
+        json payload
+        string kind
+        string status
+        int attempts
+        datetime next_attempt_at
+        datetime last_attempt_at
+        datetime expires_at
+        datetime sent_at
+        text error
+    }
+
+    core_SentForm {
+        int id PK
+        int resident_id FK
+        string token
+        string landed
+        datetime created_at
+    }
+
     residents_Resident { }
 
     core_PushSubscription }o--|| residents_Resident : "user"
+    core_SentForm }o--|| residents_Resident : "resident"
 ```
 
 ## den_hurtige
@@ -1373,19 +1679,19 @@ erDiagram
     events_EventComment {
         int id PK
         int event_id FK
+        int parent_id FK
         int author_id FK
         text body
         string image
         datetime created_at
     }
 
-    events_CalendarFeedToken {
+    events_EventCommentReaction {
         int id PK
-        int resident_id FK
-        string token
+        int comment_id FK
+        int author_id FK
+        string emoji
         datetime created_at
-        datetime rotated_at
-        datetime last_used_at
     }
 
     residents_Resident { }
@@ -1398,8 +1704,10 @@ erDiagram
     events_Rsvp }o--|| events_Event : "event"
     events_Rsvp }o--|| residents_Resident : "resident"
     events_EventComment }o--|| events_Event : "event"
+    events_EventComment }o--|o events_EventComment : "parent"
     events_EventComment }o--|| residents_Resident : "author"
-    events_CalendarFeedToken ||--|| residents_Resident : "resident"
+    events_EventCommentReaction }o--|| events_EventComment : "comment"
+    events_EventCommentReaction }o--|| residents_Resident : "author"
 ```
 
 ## gahkflix
@@ -1427,11 +1735,18 @@ erDiagram
         int uploaded_by_id FK
         datetime created_at
         datetime published_at
-        date recorded_on
-        bool recorded_on_manual
+        date released_on
+        string release_precision
+        string release_source
+        datetime premiere_at
+        string premiere_blur
+        bool cast_preview
+        datetime announced_at
+        datetime draft_since
         int series_id FK
         int season
         int episode
+        int part
         int file_id FK
         string thumbnail
         string banner
@@ -1466,6 +1781,8 @@ erDiagram
         int width
         int height
         datetime recorded_at
+        string date_guess
+        string date_guess_source
         string full_hd
         string hd
         int full_hd_size
@@ -1516,7 +1833,11 @@ erDiagram
         int id PK
         int video_id FK
         int resident_id FK
+        datetime opened_at
         datetime viewed_at
+        datetime active_at
+        float watched
+        bool finished
     }
 
     gahkflix_ChangeRequest {
@@ -1540,6 +1861,16 @@ erDiagram
         bool approve
         string comment
         datetime created_at
+    }
+
+    gahkflix_VideoEvent {
+        int id PK
+        int video_id FK
+        string kind
+        int actor_id FK
+        datetime created_at
+        json changes
+        int request_id FK
     }
 
     residents_Resident { }
@@ -1567,6 +1898,9 @@ erDiagram
     gahkflix_ChangeRequest }o--|| residents_Resident : "requested_by"
     gahkflix_ChangeVote }o--|| gahkflix_ChangeRequest : "request"
     gahkflix_ChangeVote }o--|| residents_Resident : "voter"
+    gahkflix_VideoEvent }o--|| gahkflix_Video : "video"
+    gahkflix_VideoEvent }o--|o residents_Resident : "actor"
+    gahkflix_VideoEvent }o--|o gahkflix_ChangeRequest : "request"
 ```
 
 ## kitchen
@@ -1657,6 +1991,7 @@ erDiagram
         datetime updated_at
         datetime expires_at
         datetime seen_at
+        datetime done_at
     }
 
     notifications_NotificationPreference {
@@ -1800,6 +2135,7 @@ erDiagram
         int id PK
         string author_embedsgruppe
         int notice_id FK
+        int parent_id FK
         int author_id FK
         text body
         string image
@@ -1809,6 +2145,14 @@ erDiagram
     opslagstavle_NoticeReaction {
         int id PK
         int notice_id FK
+        int author_id FK
+        string emoji
+        datetime created_at
+    }
+
+    opslagstavle_NoticeCommentReaction {
+        int id PK
+        int comment_id FK
         int author_id FK
         string emoji
         datetime created_at
@@ -1831,9 +2175,12 @@ erDiagram
     opslagstavle_Notice }o--|o residents_Resident : "pinned_by"
     opslagstavle_Notice }o--|o events_Event : "event"
     opslagstavle_NoticeComment }o--|| opslagstavle_Notice : "notice"
+    opslagstavle_NoticeComment }o--|o opslagstavle_NoticeComment : "parent"
     opslagstavle_NoticeComment }o--|| residents_Resident : "author"
     opslagstavle_NoticeReaction }o--|| opslagstavle_Notice : "notice"
     opslagstavle_NoticeReaction }o--|| residents_Resident : "author"
+    opslagstavle_NoticeCommentReaction }o--|| opslagstavle_NoticeComment : "comment"
+    opslagstavle_NoticeCommentReaction }o--|| residents_Resident : "author"
     opslagstavle_NoticeImage }o--|o opslagstavle_Notice : "notice"
     opslagstavle_NoticeImage }o--|o residents_Resident : "uploaded_by"
 ```
@@ -1873,6 +2220,7 @@ erDiagram
         string thumbnail
         string sidecar
         string content_type
+        bool is_raw
         string derivative_state
         int derivative_attempts
         datetime derivative_started_at
@@ -1934,6 +2282,23 @@ erDiagram
         datetime completed_at
     }
 
+    photo_album_AlbumMerge {
+        int id PK
+        int target_id FK
+        int source_id FK
+        string source_path
+        int requested_by_id FK
+        string task_id
+        string state
+        json result
+        string error
+        json progress
+        datetime progressed_at
+        datetime created_at
+        datetime completed_at
+        datetime notice_closed_at
+    }
+
     photo_album_MediaView {
         int id PK
         int media_id FK
@@ -1971,9 +2336,57 @@ erDiagram
     photo_album_AlbumDownload }o--|o photo_album_Album : "album"
     photo_album_AlbumDownload }o--|| residents_Resident : "requested_by"
     photo_album_AlbumImport }o--|| residents_Resident : "requested_by"
+    photo_album_AlbumMerge }o--|| photo_album_Album : "target"
+    photo_album_AlbumMerge }o--|o photo_album_Album : "source"
+    photo_album_AlbumMerge }o--|| residents_Resident : "requested_by"
     photo_album_MediaView }o--|| photo_album_Media : "media"
     photo_album_MediaView }o--|| residents_Resident : "resident"
     photo_album_FeaturedMedia }o--|| photo_album_Media : "media"
+```
+
+## regnskab
+
+```mermaid
+erDiagram
+    regnskab_EconomicLedgerEntry {
+        int id PK
+        int resident_id FK
+        int entry_number
+        bool is_draft
+        date date
+        string text
+        decimal amount
+        string entry_type
+        int voucher_number
+        date due_date
+        datetime synced_at
+    }
+
+    regnskab_AlumneregningSettings {
+        int id PK
+        text message_template
+        string followup_pdf
+        datetime updated_at
+    }
+
+    regnskab_AlumneregningSend {
+        int id PK
+        int resident_id FK
+        date date_from
+        date date_to
+        string outcome
+        text detail
+        datetime sent_at
+        int mail_id FK
+    }
+
+    core_OutgoingMail { }
+
+    residents_Resident { }
+
+    regnskab_EconomicLedgerEntry }o--|| residents_Resident : "resident"
+    regnskab_AlumneregningSend }o--|| residents_Resident : "resident"
+    regnskab_AlumneregningSend }o--|o core_OutgoingMail : "mail"
 ```
 
 ## reparationer
@@ -1990,6 +2403,7 @@ erDiagram
         int reported_by_id FK
         datetime created_at
         datetime updated_at
+        datetime status_changed_at
         datetime archived_at
     }
 
@@ -2001,11 +2415,21 @@ erDiagram
         datetime created_at
     }
 
+    reparationer_RepairImage {
+        int id PK
+        int task_id FK
+        int comment_id FK
+        string file
+        datetime uploaded_at
+    }
+
     residents_Resident { }
 
     reparationer_RepairTask }o--|| residents_Resident : "reported_by"
     reparationer_RepairComment }o--|| reparationer_RepairTask : "task"
     reparationer_RepairComment }o--|| residents_Resident : "author"
+    reparationer_RepairImage }o--|| reparationer_RepairTask : "task"
+    reparationer_RepairImage }o--|o reparationer_RepairComment : "comment"
 ```
 
 ## residents
@@ -2027,6 +2451,7 @@ erDiagram
         string study
         int sponsor_id FK
         string fylgje_raw
+        int economic_account_number
         string profile_picture
         string profile_thumbnail
         text bio
@@ -2034,6 +2459,7 @@ erDiagram
         string instagram_handle
         bool is_active
         bool is_staff
+        bool is_kitchen
         datetime date_joined
     }
 
@@ -2171,11 +2597,11 @@ erDiagram
         int count
     }
 
-    stats_VisitTally {
+    stats_PageViewDay {
         int id PK
-        string ip_hash
-        int count
-        datetime first_seen
-        datetime last_seen
+        date date
+        string path
+        int views
+        int visitors
     }
 ```

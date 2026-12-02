@@ -4,6 +4,7 @@ Schema/decisions: see ../02-schema-etl.md. Target DB is PostgreSQL (via DATABASE
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
@@ -23,15 +24,41 @@ ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").sp
 # without this, every form POST (login included) fails CSRF in prod.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # Full https origins that may POST (scheme required, comma-separated), e.g.
-# "https://gahk.dk,https://www.gahk.dk". Set in the environment for prod.
+# "https://intern.gahk.dk". Set in the environment for prod.
 CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o]
 SESSION_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_DOMAIN = ".gahk.dk" if not DEBUG else None
 CSRF_COOKIE_SECURE = not DEBUG
+# Host-only cookies (no Domain attribute): the intranet's session must reach intern.gahk.dk and
+# nothing else. It used to be ".gahk.dk", shared with the public site — which now runs on separate,
+# less trusted webhosting that must never see an intranet session. New names as well, because a
+# browser keeps the old ".gahk.dk" `sessionid` until it expires and would otherwise send two cookies
+# of the same name to intern.gahk.dk.
+# In production the names carry the __Host- prefix: the browser then accepts them only host-only,
+# Secure and on Path=/, so a compromised gahk.dk cannot plant a ".gahk.dk" cookie of the same name
+# that intern would read (it is same-site). Development serves plain http, where a __Host- cookie
+# (which must be Secure) would be refused, so it keeps the bare names.
+SESSION_COOKIE_DOMAIN = None
+SESSION_COOKIE_NAME = "intern_sessionid" if DEBUG else "__Host-intern_sessionid"
+CSRF_COOKIE_NAME = "intern_csrftoken" if DEBUG else "__Host-intern_csrftoken"
+# When this browser last changed something here, so a page brought back by Back can tell it is out of
+# date (core.back_navigation). Not a secret: it holds a time and nothing else.
+LAST_WRITE_COOKIE_NAME = "intern_last_write" if DEBUG else "__Host-intern_last_write"
 
-# Absolute base for links in mail sent off the request thread, where there is no request to
-# call build_absolute_uri on (residents.tasks).
-SITE_URL = os.environ.get("SITE_URL", "http://localhost:8000" if DEBUG else "https://gahk.dk")
+# Absolute base of THIS site, for links that leave the request: mail sent off the request thread
+# (residents.tasks, core.admin_summary), push payloads opened by a service worker, calendar exports.
+SITE_URL = os.environ.get("SITE_URL", "http://localhost:8000" if DEBUG else "https://intern.gahk.dk")
+# The public site (gahk_web, separate hosting) — where "Til GAHK-forsiden" goes.
+PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://gahk.dk")
+# Where cms.tasks reaches gahk.dk's sync API (/api/*), and the key both ends sign requests with
+# (gahk.dk's config.ini `[sync] key`). Empty key: syncing is off — every gahk.dk task logs and does
+# nothing, and the Hjemmeside editor still saves. In dev the default points at gahk_web's devserver.
+GAHK_WEB_URL = os.environ.get("GAHK_WEB_URL", "http://127.0.0.1:8810" if DEBUG else "https://gahk.dk")
+GAHK_WEB_KEY = os.environ.get("GAHK_WEB_KEY", "")
+# The non-secret "gahk_editor=1" cookie intern keeps on a CMS editor's browser (cms.middleware), so
+# gahk.dk can show its "Rediger siden" link (it only links here; intern still checks the role).
+# Shared with gahk.dk through the parent domain; host-only in development, where the two run on
+# different ports.
+EDITOR_HINT_COOKIE_DOMAIN = os.environ.get("EDITOR_HINT_COOKIE_DOMAIN", "" if DEBUG else ".gahk.dk") or None
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -42,6 +69,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django_celery_beat",
     # GAHK domains
+    "audit",
     "core",
     "residents",
     "admissions",
@@ -53,12 +81,14 @@ INSTALLED_APPS = [
     "den_hurtige",
     "opslagstavle",
     "events",
+    "calendars",
     "reparationer",
-    "arkiv",
     "photo_album",
     "kitchen",
     "notifications",
     "gahkflix",
+    "regnskab",
+    "search",
 ]
 
 MIDDLEWARE = [
@@ -70,9 +100,17 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Each request is one source of audit events: its resident, its address (audit.trail).
+    "audit.middleware.AuditContext",
+    # The "gahk_editor" hint cookie for gahk.dk's "Rediger siden" (EDITOR_HINT_COOKIE_DOMAIN).
+    # Needs the user; set or deleted only when its state changes, never on static files or media.
+    "cms.middleware.EditorHintCookie",
+    "core.middleware.KitchenAccountGate",
     "django.contrib.messages.middleware.MessageMiddleware",
+    # Stamps each page with its request time and sets the last-write cookie; see core/back_navigation.py.
+    "core.back_navigation.LastWriteCookie",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "stats.middleware.FrontPageVisitCounterMiddleware",
+    # No visit counter: gahk.dk counts its own visits, and cms.tasks.sync_gahk_web pulls the totals.
     # DEBUG only: presigned URLs follow the host the page was opened on, so a phone on the LAN works.
     "core.middleware.PresignForRequestHost",
 ]
@@ -110,6 +148,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.navigation",
+                "core.back_navigation.rendered",
                 "notifications.context_processors.notifications",
             ],
         },
@@ -162,6 +201,12 @@ AUTH_PASSWORD_VALIDATORS = [
 # Password-reset links expire after 2 hours (F-014 decision, 2026-06).
 PASSWORD_RESET_TIMEOUT = 7200
 
+# The audit trail (audit.trail). A registered model written outside trail.event() is recorded as an
+# "unclaimed" event; from a request or a job that is a missing event(), logged as a warning — except
+# under these paths, where unclaimed is how writes are recorded: the Django admin has no events of its
+# own, so each of its saves becomes "<kind>.updated" with the admin's resident and every field.
+AUDIT_UNCLAIMED_PATHS = ("/django-admin/",)
+
 LANGUAGE_CODE = "da"
 TIME_ZONE = "Europe/Copenhagen"
 USE_I18N = True
@@ -198,7 +243,7 @@ CELERY_RESULT_EXPIRES = None
 CELERY_WORKER_REDIRECT_STDOUTS_LEVEL = "INFO"
 # The default ceiling for a scheduled job: generous for a sweep, and short enough that a wedged one
 # does not hold a worker slot all night. The two photo-album jobs legitimately run longer and set
-# their own limits at the task — see photo_album/tasks.py::MEDIA_TASK_TIME_LIMIT.
+# their own limits at the task — see photo_album/tasks.py::ENCODE_TASK_TIME_LIMIT.
 #
 # Redelivery from the two settings above does NOT re-run a lost download or import: by then its row
 # is BUILDING under the message's own task id, which the task takes as its worker having died and
@@ -224,15 +269,25 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 HEALTH_PROCESSES = [p for p in os.environ.get("HEALTH_PROCESSES", "default,media,beat").split(",") if p]
 
 CELERY_TASK_ROUTES = {
+    # To the worker whose /tmp holds the job directories it clears (core.job_directories).
+    "core.tasks.remove_abandoned_job_directories": {"queue": "media"},
     "photo_album.tasks.build_media_derivatives": {"queue": "media"},
     "photo_album.tasks.build_album_download": {"queue": "media"},
     "photo_album.tasks.process_album_import": {"queue": "media"},
+    "photo_album.tasks.process_album_merge": {"queue": "media"},
     "photo_album.tasks.backfill_media_hashes": {"queue": "media"},
     "photo_album.tasks.reencode_enlarged_video": {"queue": "media"},
     "photo_album.tasks.settle_media_dates": {"queue": "media"},
     "photo_album.tasks.measure_photo_album_storage": {"queue": "media"},
     "gahkflix.tasks.process_video_file": {"queue": "media"},
     "gahkflix.tasks.redraw_frames": {"queue": "media"},
+    # Explicitly the default queue: small HTTP exchanges with gahk.dk that an editor is waiting on,
+    # which must not sit behind an hour of video encoding on "media". (A publish may read and send
+    # a few images; the first one imports the legacy images once, which is the heaviest it gets.)
+    "cms.tasks.publish_gahk_web": {"queue": "celery"},
+    "cms.tasks.sync_gahk_web": {"queue": "celery"},
+    "cms.tasks.rebuild_gahk_web": {"queue": "celery"},
+    "cms.tasks.nudge_gahk_web_update": {"queue": "celery"},
 }
 
 # A local migration client uses this bearer token to submit album ZIP imports as the non-login
@@ -243,6 +298,24 @@ PHOTO_ALBUM_SYSTEM_IMPORT_EMAIL = os.environ.get("PHOTO_ALBUM_SYSTEM_IMPORT_EMAI
 # (YYYY-MM-DD). Blank means the command's own default, 2026-10-01; a date in the future is refused.
 PHOTO_ALBUM_DELETE_PROTECTED_FROM = os.environ.get("PHOTO_ALBUM_DELETE_PROTECTED_FROM", "")
 CELERY_BEAT_SCHEDULE = {
+    # gahk.dk (cms.tasks): every 2 minutes, compare content revisions (republish on a mismatch) and
+    # pull the optagelse applications and visit counts waiting on the webhost. Often, because an
+    # application waits there until this runs, and the webhost holds no durable copy of it.
+    "sync-gahk-web": {
+        "task": "cms.tasks.sync_gahk_web",
+        "schedule": crontab(minute="*/2"),
+    },
+    # 00:05, just after midnight: gahk.dk re-renders, so "kommende begivenheder" drops yesterday's.
+    "rebuild-gahk-web": {
+        "task": "cms.tasks.rebuild_gahk_web",
+        "schedule": crontab(minute=5, hour=0),
+    },
+    # The webhost's ONLY update trigger: there is no cron job there, by decision. Odd minutes, so it
+    # never coincides with the 2-minute sync above.
+    "nudge-gahk-web-update": {
+        "task": "cms.tasks.nudge_gahk_web_update",
+        "schedule": crontab(minute="1-59/15"),
+    },
     "purge-expired-applications": {
         "task": "admissions.tasks.purge_expired_applications",
         "schedule": crontab(minute=20, hour=3),
@@ -265,6 +338,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "events.tasks.purge_expired_events",
         "schedule": crontab(minute=0, hour=4),
     },
+    # 04:15: an upload finished but never submitted — 04:10 is the AK assessment on the 1st.
+    "purge-orphaned-photo-album-import-archives": {
+        "task": "photo_album.tasks.purge_orphaned_import_archives",
+        "schedule": crontab(minute=15, hour=4),
+    },
     "purge-expired-photo-album-downloads": {
         "task": "photo_album.tasks.purge_expired_downloads",
         "schedule": crontab(minute=20, hour=4),
@@ -282,6 +360,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ak.tasks.apply_monthly_assessment",
         "schedule": crontab(minute=10, hour=4, day_of_month=1),
     },
+    # Each mail queues its own delivery, and a run the rate limit stops schedules the next; this
+    # only sends what is left if one of those messages was lost (core.mail), and gives up on mail
+    # whose lifetime has run out.
+    "deliver-mail": {
+        "task": "core.tasks.deliver_mail",
+        "schedule": crontab(minute="*/5"),
+    },
     # Every quarter of an hour, matching JOB_STALLED_AFTER: what it clears is a download the
     # resident is still watching a spinner for, so the gap between "the worker died" and "the page
     # says so" is the thing being minimised. Off the hour, like everything else here.
@@ -294,10 +379,23 @@ CELERY_BEAT_SCHEDULE = {
         "task": "photo_album.tasks.fail_stalled_imports",
         "schedule": crontab(minute="10-59/15"),
     },
+    # And for album merges, which the album page is waiting on.
+    "fail-stalled-photo-album-merges": {
+        "task": "photo_album.tasks.fail_stalled_merges",
+        "schedule": crontab(minute="7-59/15"),
+    },
     # Sends again a GAHKFlix encode whose worker stopped reporting (gahkflix.tasks.recover_stalled).
     "recover-stalled-gahkflix-encodes": {
         "task": "gahkflix.tasks.recover_stalled",
         "schedule": crontab(minute="13-59/15"),
+    },
+    # Lines up each GAHKFlix premiere of the next 20 minutes to be announced on its minute, and
+    # announces any that came out unannounced (gahkflix.services.announce_premieres). Not every
+    # minute: that is 1440 jobs a day on the worker-jobs page for a handful of premieres a year.
+    # Free quarter-hour minutes, off the */15 sweeps above and the 2-minute gahk.dk sync.
+    "gahkflix-announce-premieres": {
+        "task": "gahkflix.tasks.announce_premieres",
+        "schedule": crontab(minute="3-59/15"),
     },
     # GAHKFlix's bin and expired requests after 30 days, unpublished drafts after 90, and stored files
     # nothing refers to (gahkflix.services.sweep_orphans).
@@ -315,6 +413,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "gahkflix.tasks.warn_expiring_drafts",
         "schedule": crontab(minute=15, hour=10),
     },
+    # Daily, after the draft warnings: a draft with a premiere ahead is not published yet, and will
+    # have no premiere unless it is (gahkflix.services.warn_unpublished_premieres).
+    "gahkflix-warn-unpublished-premieres": {
+        "task": "gahkflix.tasks.warn_unpublished_premieres",
+        "schedule": crontab(minute=20, hour=10),
+    },
     "purge-worker-job-logs": {
         "task": "core.tasks.purge_worker_job_logs",
         "schedule": crontab(minute=40, hour=4),
@@ -324,6 +428,12 @@ CELERY_BEAT_SCHEDULE = {
     "close-lost-worker-jobs": {
         "task": "core.tasks.close_lost_jobs",
         "schedule": crontab(minute=35),
+    },
+    # Hourly: the backstop for the sweep each new worker process does as it starts. On "media" it
+    # waits behind a running encode, which is fine: that encode's own directory is the one in use.
+    "remove-abandoned-job-directories": {
+        "task": "core.tasks.remove_abandoned_job_directories",
+        "schedule": crontab(minute=25),
     },
     "purge-worker-job-results": {
         "task": "core.tasks.purge_worker_job_results",
@@ -335,6 +445,16 @@ CELERY_BEAT_SCHEDULE = {
     "purge-delivered-broker-messages": {
         "task": "core.tasks.purge_delivered_broker_messages",
         "schedule": crontab(minute=50, hour=4),
+    },
+    # 03:10: the audit trail's retention, a year for logins and reset requests and five years for the
+    # rest (audit migration 0002).
+    "purge-expired-audit-events": {
+        "task": "audit.tasks.purge_expired",
+        "schedule": crontab(minute=10, hour=3),
+    },
+    "purge-outgoing-mail": {
+        "task": "core.tasks.purge_outgoing_mail",
+        "schedule": crontab(minute=55, hour=4),
     },
     "process-photo-album-media": {
         "task": "photo_album.tasks.process_pending_media",
@@ -369,9 +489,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "oelkaelder.tasks.send_monthly_statements",
         "schedule": crontab(minute=10, hour=6, day_of_month=1),
     },
-    "send-admin-dummy-notification": {
-        "task": "core.tasks.send_admin_dummy_notification",
-        "schedule": crontab(minute=0, hour="8,16"),
+    # The month that just ended, to everyone with Django-admin access. In the day, after the night's
+    # sweeps and the AK charge: people read it.
+    "email-admin-monthly-summary": {
+        "task": "core.tasks.send_admin_monthly_summary",
+        "schedule": crontab(minute=5, hour=9, day_of_month=1),
     },
     # Points are booked when a shift ends, so this runs often; it is one query when nothing is due.
     # Two minutes past the quarter, clear of the other quarter-hourly jobs (5 and 10 past).
@@ -514,14 +636,28 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 # Secrets (WiFi/calendar/SMTP) come from the environment (.env / vault), never source. (F-013)
-LOGIN_URL = "/intern/admin/login"
+LOGIN_URL = "login"
 # A stale form (often a PWA's restored login page) explained instead of a bare 403 (residents.auth).
 CSRF_FAILURE_VIEW = "residents.auth.csrf_failure"
-LOGIN_REDIRECT_URL = "/intern/"
-LOGOUT_REDIRECT_URL = "/intern/admin/login"
+LOGIN_REDIRECT_URL = "dashboard"
+LOGOUT_REDIRECT_URL = "login"
 
-# Email — defaults to the console backend in dev (prints instead of sending). SMTP from env in prod.
-EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+# Email (core.mail, #397). Two backends, and the names are on purpose:
+#   * the SETTING EMAIL_BACKEND is the outbox, always: every send_mail, ours or a third-party app's, is
+#     stored as an OutgoingMail and sent from there. core.checks warns if anything replaces it.
+#   * the ENV VAR EMAIL_BACKEND keeps meaning what it says to whoever sets it — where mail actually
+#     goes — and becomes MAIL_DELIVERY_BACKEND, what the outbox sends through. Unset (dev), that is
+#     the console backend, which prints each mail in the log of the process that sends it.
+EMAIL_BACKEND = "core.mail.OutboxBackend"
+MAIL_DELIVERY_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+# one.com refuses the account after ~25 mails in 5 minutes. Only bulk mail (core.mail.Kind.BULK:
+# alumneregninger, ølkælder overviews) is held to this, counting every mail sent in the window; a
+# password reset or a welcome mail goes out at once, in the room this leaves below one.com's limit.
+MAIL_RATE_LIMIT = int(os.environ.get("MAIL_RATE_LIMIT", "10"))
+MAIL_RATE_WINDOW = timedelta(minutes=5)
+# Seconds before a send gives up on a mail server that does not answer. Django's default is to wait
+# for ever, and a hung send holds the outbox's lock: every mail would wait for the job's time limit.
+EMAIL_TIMEOUT = 30
 EMAIL_HOST = os.environ.get("SMTP_HOST", "")
 EMAIL_HOST_USER = os.environ.get("SMTP_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
@@ -529,33 +665,42 @@ EMAIL_PORT = int(os.environ.get("SMTP_PORT", "587"))
 # Port 465 = implicit TLS/SMTPS (e.g. one.com's send.one.com); 587 = STARTTLS. Django forbids both.
 EMAIL_USE_SSL = EMAIL_PORT == 465
 EMAIL_USE_TLS = not EMAIL_USE_SSL
-# Sender addresses. one.com rejects any From the SMTP_USER account is not itself or an alias of
-# ("550 5.7.1 [M9] User [x] not authorized to send on behalf of <y>"), so every *_FROM_EMAIL below
-# must be aliased onto SMTP_USER in the one.com control panel — otherwise nothing is delivered.
-# Verify each one after changing SMTP_USER:  manage.py sendtestemail you@example.com
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "autosvar@gahk.dk")
-# Sender for the ølkælder debt-warning mails (legacy used bierkeller@gahk.dk).
-OELKAELDER_FROM_EMAIL = os.environ.get("OELKAELDER_FROM_EMAIL", "bierkeller@gahk.dk")
-# Recipient (not a sender) — where the admissions committee notifications go.
+# Every mail goes out from MAIL_SENDER, a mailbox used for nothing but sending: SMTP_USER itself (one.com
+# refuses any From that is not the account or an alias of it, "550 5.7.1 [M9]"). A mail shows whose it
+# is by the name in front of the address (core.mail.sender) and sends replies to that group's own
+# address (Reply-To); a mail without one gets DEFAULT_REPLY_TO (core.mail.queue).
+# Check after changing the account:  manage.py check_mail_server you@example.com
+MAIL_SENDER = os.environ.get("MAIL_SENDER", "besked@gahk.dk")
+DEFAULT_FROM_EMAIL = f"GAHK Intern <{MAIL_SENDER}>"
+DEFAULT_REPLY_TO = os.environ.get("DEFAULT_REPLY_TO", "noreply@gahk.dk")
+# The groups' own addresses, where replies to their mails go. The alumneregning PDF also gives
+# REGNSKAB_EMAIL as the address for questions.
 INDSTILLING_EMAIL = os.environ.get("INDSTILLING_EMAIL", "indstillingen@gahk.dk")
+OELKAELDER_EMAIL = os.environ.get("OELKAELDER_EMAIL", "bierkeller@gahk.dk")
+REGNSKAB_EMAIL = os.environ.get("REGNSKAB_EMAIL", "regnskab@gahk.dk")
 # Ølkælder bank account shown on the member's saldo page (where to transfer money to top up).
 OELKAELDER_BANK_REG = os.environ.get("OELKAELDER_BANK_REG", "9070")
 OELKAELDER_BANK_ACCOUNT = os.environ.get("OELKAELDER_BANK_ACCOUNT", "1642635456")
 
-# Front-page visit counter: server-side secret for HMAC-hashing visitor IPs (F-002/F-011).
-VISIT_COUNTER_HMAC_KEY = os.environ.get("VISIT_COUNTER_HMAC_KEY", "dev-hmac-key")
+# e-conomic REST API (regnskab.economic) — account balances for alumneregninger.
+ECONOMIC_APP_SECRET_TOKEN = os.environ.get("ECONOMIC_APP_SECRET_TOKEN", "demo" if DEBUG else "")
+ECONOMIC_AGREEMENT_GRANT_TOKEN = os.environ.get("ECONOMIC_AGREEMENT_GRANT_TOKEN", "demo" if DEBUG else "")
 
-# Cloudflare Turnstile on the public application forms (F-001). Unset in dev → the check is skipped.
-TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
-TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
+# Alumneregning mails (regnskab.alumneregning); replies go to REGNSKAB_EMAIL above.
+# Off, alumneregninger are written to the console instead of mailed, whatever EMAIL_BACKEND says: a
+# local .env with real SMTP must not bill real (or seeded @gahk.dk) addresses from a dev machine.
+ALUMNEREGNING_SEND_MAIL = os.environ.get("ALUMNEREGNING_SEND_MAIL", "0" if DEBUG else "1") == "1"
+ALUMNEREGNING_BANK_REG = os.environ.get("ALUMNEREGNING_BANK_REG", "9070")
+ALUMNEREGNING_BANK_ACCOUNT = os.environ.get("ALUMNEREGNING_BANK_ACCOUNT", "1642410853")
 
 # Ølkælder till is an open kiosk on the GAHK LAN (F-003): purchases allowed without per-user login,
 # but only from these source IPs (as seen by the server). In DEBUG the gate is open for testing.
 OELKAELDER_KIOSK_IPS = [ip for ip in os.environ.get("OELKAELDER_KIOSK_IPS", "").split(",") if ip]
 
-# GAHK Wiki — standalone MediaWiki, served at /wiki/ in prod (legacy path). Point WIKI_URL at the
-# preview container (e.g. http://localhost:8899) during local development.
-WIKI_URL = os.environ.get("WIKI_URL", "/wiki/")
+# GAHK Wiki — standalone MediaWiki on its own host (wiki-deploy/), with its own login. An absolute
+# URL, so the sidebar treats it as an external link: a new tab, and outside the installed app's scope.
+# Point WIKI_URL at a local wiki container (e.g. http://localhost:8899/) to try one.
+WIKI_URL = os.environ.get("WIKI_URL", "https://wiki.gahk.dk/")
 
 # Where residents report bugs / request features. Defaults to the project's GitHub issue chooser;
 # override FEEDBACK_URL if the repo moves or a different tracker is used.
@@ -614,7 +759,8 @@ LOGGING = {
     },
 }
 
-# CMS image uploads (editors add pictures from the admin instead of committing them to the repo).
+# Website image uploads (the Hjemmeside image library; cms.services.upload_image). Checked before
+# the image is downscaled to 2400 px, so it caps what an editor may send, not what is stored.
 CMS_IMAGE_MAX_MB = int(os.environ.get("CMS_IMAGE_MAX_MB", "5"))
 
 # Opslagstavlen image uploads (inserted into a post's Markdown from the compose toolbar). Its own
@@ -626,6 +772,9 @@ NOTICE_IMAGE_MAX_MB = int(os.environ.get("NOTICE_IMAGE_MAX_MB", "5"))
 # feature caps its own uploads, so an ops change for one cannot silently change what residents may
 # post to another.
 EVENT_IMAGE_MAX_MB = int(os.environ.get("EVENT_IMAGE_MAX_MB", "5"))
+
+# Photos on a Reparationer ticket or note. Its own setting for the same reason as the ones above.
+REPAIR_IMAGE_MAX_MB = int(os.environ.get("REPAIR_IMAGE_MAX_MB", "5"))
 
 # The ceiling for an ANIMATED image, which cuts across the per-feature caps above rather than
 # joining them, because what it answers is a question about the FORMAT.
@@ -663,8 +812,11 @@ PROFILE_PICTURE_MAX_MB = int(os.environ.get("PROFILE_PICTURE_MAX_MB", "5"))
 # modern phone photo legitimately arrives at 10-15 MB, and a clip from the same phone is an order of
 # magnitude larger again. Its own settings for the same reason the *_MAX_MB above are separate —
 # each feature caps its own uploads, so an ops change for one cannot silently change another.
+# A camera RAW file is a third: a 45-megapixel sensor's data is 50-120 MB. The import script's
+# videos have no ceiling at all (photo_album.uploads.size_limit).
 PHOTO_ALBUM_IMAGE_MAX_MB = int(os.environ.get("PHOTO_ALBUM_IMAGE_MAX_MB", "50"))
-PHOTO_ALBUM_VIDEO_MAX_MB = int(os.environ.get("PHOTO_ALBUM_VIDEO_MAX_MB", "1000"))
+PHOTO_ALBUM_RAW_MAX_MB = int(os.environ.get("PHOTO_ALBUM_RAW_MAX_MB", "200"))
+PHOTO_ALBUM_VIDEO_MAX_MB = int(os.environ.get("PHOTO_ALBUM_VIDEO_MAX_MB", "3072"))
 
 # A local copy of the album's thumbnails and HD images (photo_album.cache), so the grid does not
 # bounce every tile off S3. Empty turns it off; production sets it to a volume so a redeploy starts
@@ -673,10 +825,10 @@ PHOTO_ALBUM_CACHE_DIR = os.environ.get("PHOTO_ALBUM_CACHE_DIR", "")
 PHOTO_ALBUM_CACHE_THUMBNAIL_MB = int(os.environ.get("PHOTO_ALBUM_CACHE_THUMBNAIL_MB", "2048"))
 PHOTO_ALBUM_CACHE_HD_MB = int(os.environ.get("PHOTO_ALBUM_CACHE_HD_MB", "3072"))
 
-# The same kind of local copy for Den Hurtige's and opslagstavlen's image attachments (core.media,
-# core.disk_cache). It defaults to the photo album's directory, so the production volume and the
-# dev setups already configured for that one work for this too; the copies go in a subdirectory of
-# their own. Empty turns it off.
+# The same kind of local copy for Den Hurtige's and opslagstavlen's image attachments and for the
+# profile thumbnails every avatar draws (core.media, core.disk_cache). It defaults to the photo
+# album's directory, so the production volume and the dev setups already configured for that one
+# work for this too; the copies go in a subdirectory of their own. Empty turns it off.
 MEDIA_CACHE_DIR = os.environ.get("MEDIA_CACHE_DIR", PHOTO_ALBUM_CACHE_DIR)
 MEDIA_CACHE_ATTACHMENTS_MB = int(os.environ.get("MEDIA_CACHE_ATTACHMENTS_MB", "2048"))
 # Only images people are still looking at are copied; an ARCHIVED one is served by a redirect to

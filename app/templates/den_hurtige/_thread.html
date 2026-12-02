@@ -1,3 +1,4 @@
+{% load send_once %}
 {% comment %}
   The thread side panel: swapped into #js-thread, which is a SIBLING of #js-feed, never inside it.
   That placement is the whole design:
@@ -123,7 +124,7 @@
           hx-post="{% url 'den_hurtige:create_comment' post.pk %}"
           hx-target="#js-replies-{{ post.pk }}" hx-swap="innerHTML"
           hx-on::after-request="if (event.detail.successful) this.reset()">
-      {% csrf_token %}
+      {% csrf_token %}{% send_token %}
       <label class="reply-attach" for="id_reply_image_{{ post.pk }}" title="Vedhæft billede">
         <span aria-hidden="true">📎</span>
         <span class="sr-only">Vedhæft billede til svar</span>
@@ -137,7 +138,7 @@
       {% endcomment %}
       <label class="sr-only" for="id_comment_{{ post.pk }}">Svar</label>
       <input type="text" id="id_comment_{{ post.pk }}" name="content"
-             maxlength="{{ max_content_chars }}" placeholder="Svar…" enterkeyhint="send">
+             maxlength="{{ max_content_chars }}" placeholder="Svar…" enterkeyhint="send" data-mentionable>
       <button type="submit" class="composer-send" title="Send" aria-label="Send">&uarr;</button>
       {% comment %}
         Feedback that the photo attached, and the only way to take it back off. A hidden file input

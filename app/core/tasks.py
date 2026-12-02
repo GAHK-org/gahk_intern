@@ -7,6 +7,7 @@ from typing import Any
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.core.mail import send_mail
 from django.db import connection
 from django.db.models import F, Subquery, Window
@@ -14,7 +15,10 @@ from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from config.celery import app as celery_app
-from residents.models import Resident, active_period
+from residents.admin_access import approvers
+
+from . import admin_summary
+from . import mail as outbox
 
 # How long a delivered broker message is kept before being swept.
 #
@@ -32,8 +36,9 @@ from residents.models import Resident, active_period
 BROKER_MESSAGE_RETENTION = datetime.timedelta(days=1)
 
 # How long a SUCCESSFUL job is kept on the worker-jobs page: its result (celery_taskmeta) and its
-# log (core/worker_logs.py) alike.
-WORKER_JOB_RETENTION = datetime.timedelta(days=30)
+# log (core/worker_logs.py) alike. Longer than any month, so the monthly summary on the 1st
+# (core.admin_summary) still counts the whole of a 31-day month, even sent a few days late.
+WORKER_JOB_RETENTION = datetime.timedelta(days=35)
 
 # Any other job — failed, revoked, or stuck as started by a worker that died — is one somebody may
 # need to look into, so it is kept far longer, and only a pile of the same goes: per task and status,
@@ -76,29 +81,74 @@ def task_time_limit(task_name: str) -> datetime.timedelta:
     return datetime.timedelta(seconds=getattr(task, "time_limit", None) or settings.CELERY_TASK_TIME_LIMIT)
 
 
+class MailNotDelivered(Exception):
+    """Raised by deliver_mail so a run that failed or gave up on a mail, or found the mail server down
+    for a while, shows as failed."""
+
+
+# Set while a deliver_mail is scheduled to pick up where the rate limit stopped one, so the many runs
+# a batch of mails queues don't each schedule another.
+_RESUME_SCHEDULED = "core.tasks.deliver_mail.resume_scheduled"
+
+
+def _mails(mails: list[Any]) -> str:
+    return ", ".join(f"{mail.recipients} ({mail.error})" for mail in mails)
+
+
 @shared_task
-def send_admin_dummy_notification() -> int:
-    """Send the temporary twice-daily worker notification to current administrators."""
-    year, month = active_period()
-    recipients = set(
-        Resident.objects.filter(
-            is_active=True,
-            role_assignments__role="administrator",
-            role_assignments__year=year,
-            role_assignments__month=month,
-        ).values_list("email", flat=True)
-    )
-    recipients.update(
-        Resident.objects.filter(is_active=True, is_superuser=True).values_list("email", flat=True)
-    )
+def deliver_mail() -> int:
+    """Send the queued mail that is due (core.mail.deliver), and schedule the next run when the rate
+    limit or a wait stops it short. Queued by each mail as it is stored, and every 5 minutes by Beat
+    in case one of those was lost. Fails when a mail failed or expired, or when the server has been
+    down long enough to hold mail up (core.mail.SERVER_DOWN_REPORT_AFTER) — not for every run in
+    between. Returns how many went out."""
+    result = outbox.deliver()
+    if result.resume_in is not None and result.resume_in > datetime.timedelta(0):
+        seconds = result.resume_in.total_seconds()
+        if cache.add(_RESUME_SCHEDULED, True, timeout=int(seconds) + 1):
+            deliver_mail.apply_async(countdown=seconds)
+    server_down = bool(result.server_error) and outbox.held_up_by_server(timezone.now())
+    if result.failed or result.expired or server_down:
+        raise MailNotDelivered(
+            f"{result.sent} sendt. "
+            + (f"{len(result.failed)} fejlede: {_mails(result.failed)}. " if result.failed else "")
+            + (f"{len(result.expired)} udløb: {_mails(result.expired)}. " if result.expired else "")
+            + (
+                f"Mailserveren har ikke svaret i over en halv time: {result.server_error}"
+                if server_down
+                else ""
+            )
+        )
+    return result.sent
+
+
+@shared_task
+def purge_outgoing_mail() -> tuple[int, int]:
+    """core.mail.purge: empty failed mails past their lifetime, delete old ones. Daily."""
+    return outbox.purge()
+
+
+@shared_task
+def remove_abandoned_job_directories() -> str:
+    """Hourly, on the "media" queue, whose worker runs the jobs that use them: delete the job
+    directories in /tmp that a killed job left (core.job_directories). Mostly a backstop: a new
+    worker process does the same as it starts, which is when a killed job's replacement begins."""
+    from .job_directories import remove_abandoned_job_directories as remove
+
+    removed = remove()
+    return f"Removed {removed.directories} abandoned job directories ({removed.bytes:,} bytes)."
+
+
+@shared_task
+def send_admin_monthly_summary() -> int:
+    """Mail everyone with Django-admin access the summary of the month that just ended
+    (core.admin_summary). Returns how many mails were sent: one, or none without recipients."""
+    recipients = sorted(approvers().values_list("email", flat=True))
     if not recipients:
+        logger.warning("Nobody has Django-admin access to send the monthly summary to.")
         return 0
-    return send_mail(
-        "Celery-testnotifikation",
-        "Dette er den planlagte testnotifikation fra Celery-worker'en.",
-        settings.DEFAULT_FROM_EMAIL,
-        sorted(recipients),
-    )
+    subject, body = admin_summary.compose()
+    return send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, recipients)
 
 
 @shared_task

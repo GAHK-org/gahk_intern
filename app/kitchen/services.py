@@ -24,7 +24,7 @@ from .models import KitchenAssignment, KitchenMonthlyState, KitchenPointEntry, K
 
 logger = logging.getLogger(__name__)
 
-MARKET_URL = "/intern/koekkenvagter/"
+MARKET_URL = "/koekkenvagter/"
 
 MONTHLY_CHARGE = 4
 CALENDAR_MONTHS_AHEAD = 3

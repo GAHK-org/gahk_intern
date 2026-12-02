@@ -4,17 +4,20 @@ import filecmp
 import hashlib
 import logging
 import re
+import shutil
 import struct
 import subprocess  # nosec B404
+import tempfile
+import time
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -30,13 +33,18 @@ from django.template.defaultfilters import filesizeformat
 from django.utils import timezone
 from PIL import ExifTags, Image, ImageFile, ImageOps, ImageSequence, IptcImagePlugin
 
+from core.job_directories import job_directory
+from core.job_progress import stage
 from residents.models import Resident
 
+from . import file_metadata, raw
 from .models import (
     MAX_ALBUM_DEPTH,
     MEDIA_VIEW_DEDUPE_WINDOW,
     PURGE_AFTER,
     Album,
+    AlbumImport,
+    AlbumImportState,
     DateSource,
     DerivativeState,
     FileTimeSource,
@@ -54,8 +62,10 @@ from .uploads import (
     check_media_content,
     check_media_upload,
     content_type_for,
+    is_raw,
     is_video,
     parse_video_creation_time,
+    size_limit,
 )
 
 logger = logging.getLogger(__name__)
@@ -125,22 +135,32 @@ def backfill_hashes(*, limit: int = 0, until: datetime | None = None) -> HashBac
     for media in (queue[:limit] if limit else queue).iterator():
         if until is not None and timezone.now() >= until:
             break
-        digest = hashlib.sha256()
-        size = 0
         try:
-            with media.original.open("rb") as original:
-                while chunk := original.read(1024 * 1024):
-                    digest.update(chunk)
-                    size += len(chunk)
+            hash_original(media)
         except OSError as exc:
             result.unreadable.append(f"{media.pk} ({media.original.name}): {exc}")
-            logger.warning("Could not read media %s (%s) to hash it: %s", media.pk, media.original.name, exc)
-            Media.objects.filter(pk=media.pk).update(hash_failed_at=timezone.now())
             continue
-        Media.objects.filter(pk=media.pk).update(sha256=digest.hexdigest(), size=size, hash_failed_at=None)
         result.hashed += 1
     result.remaining = missing.count()
     return result
+
+
+def hash_original(media: Media) -> None:
+    """Read `media`'s stored original to record its SHA-256 and size. Raises OSError if it cannot,
+    after noting when (`hash_failed_at`)."""
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with media.original.open("rb") as original:
+            while chunk := original.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+    except OSError as exc:
+        logger.warning("Could not read media %s (%s) to hash it: %s", media.pk, media.original.name, exc)
+        Media.objects.filter(pk=media.pk).update(hash_failed_at=timezone.now())
+        raise
+    media.sha256, media.size, media.hash_failed_at = digest.hexdigest(), size, None
+    Media.objects.filter(pk=media.pk).update(sha256=media.sha256, size=size, hash_failed_at=None)
 
 
 @dataclass
@@ -193,6 +213,7 @@ def store_upload(
     sha256: str | None = None,
     stored: tuple[str, UUID] | None = None,
     sidecar: bytes = b"",
+    locked_ok: bool = False,
 ) -> UploadOutcome:
     """Store an original and queue its derivatives after the database transaction commits.
 
@@ -203,8 +224,11 @@ def store_upload(
 
     With `stored`, (key, uuid), the original is already at that key, sent straight to the bucket
     (photo_album.direct_upload): `uploaded_file` is a local copy to read, and is not stored again.
+
+    `locked_ok` is for an import adding to an album locked by one of the import script's own albums,
+    which its plan found it may add to (_plan_import).
     """
-    if album.is_locked():
+    if album.is_locked() and not locked_ok:
         raise ValueError("Albummet er låst.")
     filename = normalize_name(Path(uploaded_file.name or "upload").name)
     sha256 = sha256 or file_sha256(uploaded_file)
@@ -227,6 +251,7 @@ def store_upload(
         approved_by=resident if status == MediaStatus.APPROVED else None,
         approved_at=timezone.now() if status == MediaStatus.APPROVED else None,
         content_type=content_type_for(filename) or getattr(uploaded_file, "content_type", "") or "",
+        is_raw=is_raw(uploaded_file),
         metadata=extract_metadata(uploaded_file),
         captured_at=extract_captured_at(uploaded_file),
         file_modified_at=file_modified_at,
@@ -243,7 +268,10 @@ def store_upload(
     media.save()
     from .tasks import queue_derivatives
 
-    transaction.on_commit(lambda: queue_derivatives(media))
+    # Robust: a job that cannot be queued is logged, not raised. The upload is committed by then, and
+    # the item simply waits as PENDING for the nightly `process_pending_media` to queue it. Raised,
+    # it broke whatever committed it — and an import took it for its own failure (_store_import).
+    transaction.on_commit(lambda: queue_derivatives(media), robust=True)
     return UploadOutcome(media=media, also_in=also_in)
 
 
@@ -292,9 +320,15 @@ def create_album(*, name: str, folder: str = "", parent: Album | None = None) ->
     return album
 
 
-def rename_album(album: Album, name: str) -> None:
-    """Rename an album. Its storage keys and its path are made of ids, so nothing else moves."""
-    if album.is_locked():
+def rename_album(album: Album, name: str, *, by: Resident) -> None:
+    """Rename an album. Its storage keys and its path are made of ids, so nothing else moves.
+
+    A locked album keeps its name, with one exception decided here rather than by the caller: the
+    import script may rename an album it imported itself. It locks every album on arrival so the
+    archive is not edited by accident, and correcting a name it gave one is no accident (the
+    script's --rename-albums). The caller only says who is renaming.
+    """
+    if album.is_locked() and not imported_by_import_script(album, by):
         raise ValidationError("Albummet er låst og kan ikke omdøbes.")
     album.name = normalize_name(name.strip())
     album.full_clean(exclude=["path"])
@@ -304,6 +338,26 @@ def rename_album(album: Album, name: str) -> None:
             album.save(update_fields=["name"])
     except IntegrityError as exc:
         raise ValidationError({"name": "Der findes allerede et album med det navn."}) from exc
+
+
+def is_import_script(resident: Resident) -> bool:
+    """The resident the import script acts as (views._token_import_resident): nobody logs in as it."""
+    return resident.email == settings.PHOTO_ALBUM_SYSTEM_IMPORT_EMAIL
+
+
+def imported_by_import_script(album: Album, resident: Resident) -> bool:
+    """Whether `resident` is the import script and one of its imports made `album`: created it while
+    it ran. An album made on the site stays the site's, even once the script has added to it, or an
+    album merge (merge.py) has put it in an import's `album_ids` in place of the one merged in."""
+    if not is_import_script(resident):
+        return False
+    return AlbumImport.objects.filter(
+        requested_by=resident,
+        state=AlbumImportState.READY,
+        album_ids__contains=[album.pk],
+        created_at__lte=album.created_at,
+        completed_at__gte=album.created_at,
+    ).exists()
 
 
 # --- Tags ---------------------------------------------------------------------------------------
@@ -495,6 +549,8 @@ class _ImportPlan:
     skipped: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     existing_root: Album | None = None  # the album a merging import adds to
+    # The locked albums it may add to all the same: the import script's own (imported_by_import_script).
+    exempt: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -557,11 +613,12 @@ def _plan_import(
     *,
     merge: bool = False,
     root_name: str = "",
+    limit_video_size: bool = True,
+    resident: Resident | None = None,
     progress: Progress = no_progress,
 ) -> _ImportPlan:
     """Pass one: read, check and extract everything, collecting EVERY reason to refuse the import."""
     plan = _ImportPlan(root_name=normalize_name(root_name or Path(archive_name or "album.zip").stem))
-    maximum_bytes = max(settings.PHOTO_ALBUM_IMAGE_MAX_MB, settings.PHOTO_ALBUM_VIDEO_MAX_MB) * 1024 * 1024
     candidates: list[tuple[zipfile.ZipInfo, str, PurePosixPath]] = []
     # Member name -> its AppleDouble sidecar (the sidecar's own member name, and its bytes). Kept
     # with that file; listed as skipped, below, only when the file is not imported.
@@ -643,7 +700,7 @@ def _plan_import(
                 plan.errors.append(f'Mappen "{folder_name}": {" ".join(exc.messages)}')
 
         upload = SimpleNamespace(name=path.name, content_type="", size=member.file_size)
-        if error := check_media_upload(upload):
+        if error := check_media_upload(upload, limit_video_size=limit_video_size):
             plan.errors.append(f"{name}: {error}")
             continue
         target = workdir / f"{index}{Path(path.name).suffix.lower()}"
@@ -652,7 +709,8 @@ def _plan_import(
                 zip_archive,
                 member,
                 target,
-                maximum_bytes,
+                # A file with no limit may still be no larger than its header says.
+                size_limit(path.name, limit_video_size=limit_video_size) or member.file_size,
                 partial(progress, "checking", index, len(candidates)),
             )
         except (OSError, RuntimeError, zipfile.BadZipFile, EOFError) as exc:
@@ -695,11 +753,17 @@ def _plan_import(
     if plan.existing_root is not None:
         # A locked album takes nothing new, and the import does not lift the lock for it: someone
         # unlocks it on purpose first. Checked where each file would land, so a locked sub-album the
-        # archive does not touch is no reason to refuse it.
+        # archive does not touch is no reason to refuse it. The import script may add to an album
+        # one of its own imports made, which it locked itself (as it may rename one):
+        # the rest of a big album it sends in parts, files fixed since, and files new in Dropbox.
         locked: dict[int, Album] = {}
         for folders in {item.folders for item in plan.files}:
             locking = _existing_album(plan.existing_root, folders).locking_album()
-            if locking is not None:
+            if locking is None or locking.pk in plan.exempt:
+                continue
+            if resident is not None and imported_by_import_script(locking, resident):
+                plan.exempt.add(locking.pk)
+            else:
                 locked[locking.pk] = locking
         plan.errors.extend(
             f'Albummet "{album.name}" er låst. Lås det op, før der tilføjes flere filer.'
@@ -726,26 +790,36 @@ def import_zip_album(
     so a refused import leaves nothing behind. Archive paths are never extracted as paths.
 
     With `lock`, the new album is locked in the same transaction, once its last file is stored —
-    so it is never visible unlocked. The Dropbox import uses it for albums that are history.
+    so it is never visible unlocked. The Dropbox import uses it for albums that are history. An
+    album locked already keeps the time of its lock, so adding to it does not move the six months
+    Fotogruppen has to lift it.
 
     With `merge`, a root album of the same name in the folder is not a reason to refuse: the archive
     is added to it, its folders to the sub-albums of the same names (created where missing). Only
     new files are stored — one with the same name AND the same bytes already in that album is left
     out; one that merely shares a name is a different photo and is kept beside it. A locked album
-    is still refused. The Dropbox import uses it to send what an earlier attempt left out.
+    is still refused, unless one of the import script's imports made it (imported_by_import_script). The
+    Dropbox import uses it to send what an earlier attempt left out, the parts of an album too big
+    for one archive, and files new in Dropbox.
 
     With `root_name`, that is the root album's name and the archive's paths are relative to it: the
     import does not descend through single folders. A retry of a few files from one sub-album would
     otherwise be named after that sub-album rather than merged into the album it belongs to.
+
+    A video from the import script may be of any size (uploads.size_limit); from anyone else, it is
+    held to PHOTO_ALBUM_VIDEO_MAX_MB as an upload is.
 
     `progress` is told how far each pass has got, as ("checking" | "storing", done, total).
 
     Returns the albums (root first), the log of files deliberately left out and how many were
     stored. Raises ValidationError carrying every error when the import is refused.
     """
-    archive.seek(0)  # an S3 file is downloaded here, which reports no progress of its own
+    # An S3 file is downloaded here, which reports no progress of its own: the watchdog
+    # (core.job_progress) starts watching at the report below, so the download's time is not held
+    # against the import.
+    archive.seek(0)
     progress("reading", 0, 0)
-    with TemporaryDirectory(prefix="photo-album-import-") as directory:
+    with job_directory("photo-album-import") as directory:
         try:
             with zipfile.ZipFile(archive) as zip_archive:
                 plan = _plan_import(
@@ -755,6 +829,8 @@ def import_zip_album(
                     Path(directory),
                     merge=merge,
                     root_name=root_name,
+                    limit_video_size=not is_import_script(resident),
+                    resident=resident,
                     progress=progress,
                 )
         except zipfile.BadZipFile as exc:
@@ -775,16 +851,43 @@ def _store_import(
     lock: bool = False,
     progress: Progress = no_progress,
 ) -> tuple[list[Album], int]:
-    """Pass two: create the albums and store the files, all or nothing."""
+    """Pass two: create the albums and store the files, all or nothing.
+
+    The files written are deleted again only if the transaction did NOT commit. Django runs the
+    on_commit callbacks inside `atomic().__exit__`, after the COMMIT, so an error raised by one of
+    them came out of this block just like a failed import: once, a derivative job that could not be
+    queued (a broker connection shared across a fork) had the files of a committed import deleted —
+    albums and media rows in place, every original gone.
+    """
     written: list[str] = []
     added = 0
     albums: dict[tuple[str, ...], Album] = {}
+    committed = False
+
+    def mark_committed() -> None:
+        nonlocal committed
+        committed = True
+
+    # Album pk -> whether it is locked by an album the import may add to all the same (plan.exempt).
+    # Any other lock still stops the import, set after its plan was made too.
+    exempt: dict[int, bool] = {}
+
+    def locked_ok(album: Album) -> bool:
+        if album.pk not in exempt:
+            locking = album.locking_album()
+            exempt[album.pk] = locking is not None and locking.pk in plan.exempt
+        return exempt[album.pk]
+
     try:
         with transaction.atomic():
+            # First of this transaction's callbacks, so it has run before any other can raise.
+            transaction.on_commit(mark_committed)
             root = plan.existing_root
             if root is None:
                 root = Album(folder=folder, name=plan.root_name)
                 root.save()
+            else:  # read minutes ago, before pass one: a lock since then still stops the import
+                root.refresh_from_db()
             albums[()] = root
             files = sorted(plan.files, key=lambda item: (len(item.folders), item.folders, item.member))
             for index, item in enumerate(files):
@@ -812,6 +915,7 @@ def _store_import(
                         file_time_source=item.modified_from,
                         sha256=item.sha256,
                         sidecar=item.sidecar,
+                        locked_ok=locked_ok(album),
                     )
                 if outcome.duplicate is not None:
                     plan.skipped.append(f"{item.member}: findes allerede i albummet (ignoreret)")
@@ -827,10 +931,14 @@ def _store_import(
                         name for name in (outcome.media.original.name, outcome.media.sidecar.name) if name
                     )
             settle_dates(root)
-            if lock:
+            # Locked as it is done, unless it is locked already: a later import keeps the time of
+            # its lock, from which Fotogruppen has six months to lift it.
+            if lock and root.manually_locked_at is None:
                 root.manually_locked_at = timezone.now()
                 root.save(update_fields=["manually_locked_at"])
     except Exception:
+        if committed:
+            raise
         from .storage import get_photo_album_storage
 
         storage = get_photo_album_storage()
@@ -869,6 +977,39 @@ def is_video_media(media: Media) -> bool:
     return is_video(media) or is_video(media.original)
 
 
+# What a video encode needs free on the disk under /tmp, beyond three times the original: the original
+# downloaded from the bucket (opening it spills it to a temp file, PhotoAlbumS3Storage), its copy in
+# the job's directory, and the viewer copy, at most the original's size but for a rare overshoot the
+# reserve absorbs. The reserve is otherwise for everything else on the server's one disk, the databases included: a job that
+# fills the disk takes them down with it.
+ENCODE_DISK_RESERVE = 2 * 1024**3
+ENCODE_DISK_FACTOR = 3
+
+
+class NotEnoughDiskSpace(Exception):
+    """A video was not encoded because the disk has too little room for it. Nothing was counted."""
+
+
+def check_encode_disk_space(media: Media) -> None:
+    """Raise NotEnoughDiskSpace when encoding this video now could fill the disk.
+
+    An original of unknown size is let through: the encode itself then decides, as before.
+    """
+    size = media.size
+    if size is None:
+        try:
+            size = media.original.size
+        except Exception:  # the build reports a missing original better than this can
+            return
+    needed = ENCODE_DISK_FACTOR * size + ENCODE_DISK_RESERVE
+    free = shutil.disk_usage(tempfile.gettempdir()).free
+    if free < needed:
+        raise NotEnoughDiskSpace(
+            f"{media.display_name_and_size} needs {filesizeformat(needed)} free to be encoded; "
+            f"there is {filesizeformat(free)}."
+        )
+
+
 def build_derivatives(media: Media) -> bool:
     """Build stored image or video derivatives. Returns whether they are now available.
 
@@ -883,6 +1024,9 @@ def build_derivatives(media: Media) -> bool:
     The attempt is counted BEFORE the work, not after: a worker killed mid-encode (out of memory,
     the hard time limit) saves nothing afterwards, and a video that kills its worker every time
     used to stay "Mediet behandles" forever instead of ending FAILED after MAX_DERIVATIVE_ATTEMPTS.
+
+    A video the disk has no room for raises NotEnoughDiskSpace before that, and is left PENDING with
+    no attempt counted: a full disk says nothing about the file, and it should not use up the tries.
     """
     filename = media.display_name or "upload"
     if media.derivative_attempts >= MAX_DERIVATIVE_ATTEMPTS:
@@ -895,12 +1039,26 @@ def build_derivatives(media: Media) -> bool:
             media.derivative_attempts,
         )
         return False
+    video = is_video_media(media)
+    if video:
+        check_encode_disk_space(media)
     media.derivative_attempts += 1
     media.save(update_fields=["derivative_attempts"])
-    video = is_video_media(media)
     with media.original.open("rb") as original:
         source = File(original, name=filename)
-        variants = video_variants(source, filename) if video else image_variants(source, filename)
+        if video:
+            # Stored inside the block: the copies are files in the encode's directory until it ends.
+            with video_variants(source, filename) as variants:
+                return _finish_derivatives(media, variants, filename, video=True)
+        variants = image_variants(source, filename)
+    return _finish_derivatives(media, variants, filename)
+
+
+def _finish_derivatives(
+    media: Media, variants: "Variants | None", filename: str, *, video: bool = False
+) -> bool:
+    """Store what build_derivatives made, or count a source that could not be decoded. A video's
+    storing is reported as the last step of its progress (an image reports none)."""
     if variants is None:
         media.derivative_state = (
             DerivativeState.FAILED
@@ -917,7 +1075,11 @@ def build_derivatives(media: Media) -> bool:
         )
         media.save(update_fields=["derivative_state", "derivative_attempts"])
         return False
+    if video:
+        STORE_STAGE(0.0)
     _store_variants(media, variants)
+    if video:
+        STORE_STAGE(1.0)
     return True
 
 
@@ -950,8 +1112,11 @@ def pending_derivatives() -> "QuerySet[Media]":
 
 @dataclass
 class Variants:
-    high_definition: ContentFile
-    thumbnail: ContentFile
+    """The viewer copy and the grid thumbnail of one item: in memory for a photo, open files on disk
+    for a video (video_variants)."""
+
+    high_definition: File
+    thumbnail: File
     captured_at: datetime | None = None
 
 
@@ -963,25 +1128,42 @@ def image_variants(uploaded_file: File, filename: str) -> Variants | None:
     """Build the viewer and grid JPEGs for one image, or None if it cannot be decoded.
 
     An animated GIF keeps its animation in the viewer: its high-definition variant is a GIF, not a
-    JPEG of the first frame. The grid thumbnail is still a JPEG of the first frame.
+    JPEG of the first frame. The grid thumbnail is still a JPEG of the first frame. A RAW file is
+    decoded by LibRaw (raw.decode).
+
+    The viewer JPEG carries the original's EXIF, IPTC and XMP (file_metadata.copy_metadata), as it
+    is what "Komprimeret (HD)" downloads. The thumbnail does not: nobody downloads it, and a camera's
+    metadata can weigh more than the thumbnail itself.
     """
     try:
         uploaded_file.seek(0)
-        with Image.open(uploaded_file) as source:
-            if source.format == "GIF" and getattr(source, "is_animated", False):
-                high_definition = _animated_gif_variant(source, uploaded_file, filename, HIGH_DEFINITION_SIZE)
-                source.seek(0)
-                first_frame = source.convert("RGB")
-                return Variants(high_definition, _jpeg_variant(first_frame, filename, THUMBNAIL_SIZE))
-            # The colour profile only means something for an RGB source. A CMYK or greyscale profile
-            # attached to the RGB JPEG we write would make browsers render it in nonsense colours.
-            icc_profile = source.info.get("icc_profile") if source.mode in {"RGB", "RGBA", "RGBX"} else None
-            # Let libjpeg decode at a reduced scale where it can: a 48-megapixel phone photo is
-            # decoded at an eighth of the work, and is still larger than the viewer size.
-            source.draft("RGB", (HIGH_DEFINITION_SIZE, HIGH_DEFINITION_SIZE))
-            image = ImageOps.exif_transpose(source).convert("RGB")
+        if is_raw(uploaded_file):
+            original = uploaded_file.read()
+            # LibRaw's picture is sRGB, which is what a JPEG without a colour profile is taken to be.
+            image, icc_profile = raw.decode(original, HIGH_DEFINITION_SIZE), None
+        else:
+            with Image.open(uploaded_file) as source:
+                if source.format == "GIF" and getattr(source, "is_animated", False):
+                    high_definition = _animated_gif_variant(
+                        source, uploaded_file, filename, HIGH_DEFINITION_SIZE
+                    )
+                    source.seek(0)
+                    first_frame = source.convert("RGB")
+                    return Variants(high_definition, _jpeg_variant(first_frame, filename, THUMBNAIL_SIZE))
+                # The colour profile only means something for an RGB source. A CMYK or greyscale
+                # profile attached to the RGB JPEG we write would make browsers render it in nonsense
+                # colours.
+                icc_profile = (
+                    source.info.get("icc_profile") if source.mode in {"RGB", "RGBA", "RGBX"} else None
+                )
+                # Let libjpeg decode at a reduced scale where it can: a 48-megapixel phone photo is
+                # decoded at an eighth of the work, and is still larger than the viewer size.
+                source.draft("RGB", (HIGH_DEFINITION_SIZE, HIGH_DEFINITION_SIZE))
+                image = ImageOps.exif_transpose(source).convert("RGB")
+            uploaded_file.seek(0)
+            original = uploaded_file.read()
         return Variants(
-            _jpeg_variant(image, filename, HIGH_DEFINITION_SIZE, icc_profile),
+            _jpeg_variant(image, filename, HIGH_DEFINITION_SIZE, icc_profile, metadata_from=original),
             _jpeg_variant(image, filename, THUMBNAIL_SIZE, icc_profile),
         )
     except (ImportError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
@@ -991,8 +1173,15 @@ def image_variants(uploaded_file: File, filename: str) -> Variants | None:
 
 
 def _jpeg_variant(
-    image: Image.Image, filename: str, maximum_dimension: int, icc_profile: bytes | None = None
+    image: Image.Image,
+    filename: str,
+    maximum_dimension: int,
+    icc_profile: bytes | None = None,
+    *,
+    metadata_from: bytes | None = None,
 ) -> ContentFile:
+    """`image` as a JPEG of at most `maximum_dimension` pixels, with the metadata of the file
+    `metadata_from` when given."""
     variant = image.copy()
     variant.thumbnail((maximum_dimension, maximum_dimension))
     output = BytesIO()
@@ -1000,7 +1189,10 @@ def _jpeg_variant(
     if icc_profile:
         options["icc_profile"] = icc_profile
     variant.save(output, **options)
-    return ContentFile(output.getvalue(), name=f"{Path(filename).stem}.jpg")
+    data = output.getvalue()
+    if metadata_from is not None:
+        data = file_metadata.copy_metadata(metadata_from, data, variant.size)
+    return ContentFile(data, name=f"{Path(filename).stem}.jpg")
 
 
 def _animated_gif_variant(
@@ -1028,22 +1220,38 @@ def _animated_gif_variant(
     return ContentFile(output.getvalue(), name=name)
 
 
-def video_variants(uploaded_file: File, filename: str) -> Variants | None:
-    """Transcode a video to a viewer-sized MP4 and extract a grid-sized JPEG frame."""
-    try:
-        with TemporaryDirectory(prefix="photo-album-") as directory:
-            source = _copy_to_disk(uploaded_file, Path(directory), filename)
-            return _encode_video(_ffmpeg(), source, Path(directory), filename)
-    except ImportError:
-        return None
-    except subprocess.CalledProcessError as exc:
-        logger.warning("Could not convert %s: %s", filename, ffmpeg_failure(exc))
-        return None
-    except OSError as exc:
-        logger.warning("Could not convert %s: %s", filename, exc)
-        return None
-    finally:
-        uploaded_file.seek(0)
+@contextmanager
+def video_variants(uploaded_file: File, filename: str) -> Iterator[Variants | None]:
+    """Transcode a video to a viewer-sized MP4 and extract a grid-sized JPEG frame; None if it
+    cannot be converted.
+
+    The two are files in the encode's directory, open for the length of the `with` block and
+    deleted when it ends, so they must be stored inside it. Stored from disk, not from memory: a
+    long film's MP4 is over a gigabyte, and reading one in whole after a three-hour encode is what
+    ran the server out of memory on 2026-11-15.
+    """
+    with ExitStack() as stack:
+        try:
+            directory = Path(stack.enter_context(job_directory("photo-album-video")))
+            source = _copy_to_disk(uploaded_file, directory, filename, progress=COPY_STAGE)
+            encoded: EncodedVideo | None = _encode_video(_ffmpeg(), source, directory, filename)
+        except ImportError:
+            encoded = None
+        except subprocess.CalledProcessError as exc:
+            logger.warning("Could not convert %s: %s", filename, ffmpeg_failure(exc))
+            encoded = None
+        except OSError as exc:
+            logger.warning("Could not convert %s: %s", filename, exc)
+            encoded = None
+        finally:
+            uploaded_file.seek(0)
+        # Outside the try: an error while the caller stores the files is the caller's, not a
+        # video that could not be converted.
+        if encoded is None:
+            yield None
+        else:
+            with encoded.opened(filename) as variants:
+                yield variants
 
 
 def _ffmpeg() -> str:
@@ -1052,12 +1260,30 @@ def _ffmpeg() -> str:
     return str(imageio_ffmpeg.get_ffmpeg_exe())
 
 
-def _copy_to_disk(uploaded_file: File, directory: Path, filename: str) -> Path:
+# How a video's conversion reports its progress (core.job_progress), as parts of the whole job. The
+# encode is nearly all of it; the first chunk read from the bucket downloads the whole original
+# (PhotoAlbumS3Storage), which reports nothing until it is done.
+COPY_STAGE = stage(0.0, 0.10, "Henter originalen")
+ENCODE_STAGE = stage(0.10, 0.95, "Konverterer")
+FINISH_STAGE = stage(0.95, 0.98, "Undertekster og miniature")
+STORE_STAGE = stage(0.98, 1.0, "Gemmer versionerne")
+
+
+def _copy_to_disk(
+    uploaded_file: File, directory: Path, filename: str, progress: Callable[[float], None] = lambda _: None
+) -> Path:
     source = directory / f"source{Path(filename).suffix or '.upload'}"
     uploaded_file.seek(0)
+    size = getattr(uploaded_file, "size", None) or 0
+    copied = 0
+    progress(0.0)
     with source.open("wb") as target:
         for chunk in uploaded_file.chunks():
             target.write(chunk)
+            copied += len(chunk)
+            if size:
+                progress(copied / size)
+    progress(1.0)
     return source
 
 
@@ -1071,6 +1297,25 @@ HIGH_DEFINITION_VIDEO_SCALE = (
     ":force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
 )
 
+# The video's own metadata — when and where it was recorded, the camera — carried into its copy.
+# ffmpeg copies a little of it by itself, but leaves out the recording time (`creation_time`, which
+# only an explicit -map_metadata keeps) and everything an iPhone writes as a QuickTime key
+# (com.apple.quicktime.location.ISO6709, .make, .model, .creationdate), which an MP4 only holds with
+# use_metadata_tags. That also writes the source's container brands as keys of their own, so those
+# three are dropped: the MP4 has its own.
+KEEP_VIDEO_METADATA = (
+    "-map_metadata",
+    "0",
+    "-metadata",
+    "major_brand=",
+    "-metadata",
+    "minor_version=",
+    "-metadata",
+    "compatible_brands=",
+    "-movflags",
+    "+faststart+use_metadata_tags",
+)
+
 # Subtitle formats that are text, so can be carried into the MP4 as its own text format (mov_text).
 # Picture-based ones — DVD, Blu-ray, DVB — cannot become text; they stay in the original only.
 TEXT_SUBTITLE_CODECS = frozenset(
@@ -1078,6 +1323,7 @@ TEXT_SUBTITLE_CODECS = frozenset(
 )
 _STREAM = re.compile(r"^\s*Stream #0:(\d+)\S*: (Video|Audio|Subtitle): (\w+)(.*)$", re.MULTILINE)
 _DIMENSIONS = re.compile(r", (\d{2,5})x(\d{2,5})\b")
+_DURATION = re.compile(r"Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
 
 
 @dataclass
@@ -1092,6 +1338,14 @@ class VideoProbe:
         for match in _STREAM.finditer(self.text):
             if match.group(2) == "Video" and (size := _DIMENSIONS.search(match.group(4))):
                 return int(size.group(1)), int(size.group(2))
+        return None
+
+    @property
+    def duration(self) -> float | None:
+        """The length in seconds, or None when ffmpeg could not tell ("Duration: N/A")."""
+        if match := _DURATION.search(self.text):
+            seconds = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
+            return seconds or None
         return None
 
     @property
@@ -1122,13 +1376,34 @@ def probe_video(ffmpeg: str, path: str, data: bytes | None = None) -> VideoProbe
     return VideoProbe(result.stderr.decode("utf-8", errors="replace"))
 
 
-def _encode_video(ffmpeg: str, source: Path, directory: Path, filename: str) -> Variants:
-    """The viewer MP4 and the grid JPEG for a video on disk. Raises CalledProcessError."""
+@dataclass
+class EncodedVideo:
+    """What _encode_video wrote: the viewer MP4 and the grid JPEG, as files in its directory."""
+
+    high_definition: Path
+    thumbnail: Path
+    captured_at: datetime | None
+
+    @contextmanager
+    def opened(self, filename: str) -> Iterator[Variants]:
+        """The two files as Variants to store, read from disk in parts as they are uploaded."""
+        stem = Path(filename).stem
+        with self.high_definition.open("rb") as video, self.thumbnail.open("rb") as thumbnail:
+            yield Variants(
+                File(video, name=f"{stem}.mp4"), File(thumbnail, name=f"{stem}.jpg"), self.captured_at
+            )
+
+
+def _encode_video(ffmpeg: str, source: Path, directory: Path, filename: str) -> EncodedVideo:
+    """Write the viewer MP4 and the grid JPEG for a video on disk to `directory`. Raises
+    CalledProcessError."""
     probe = probe_video(ffmpeg, str(source))
     high_definition = directory / "high-definition.mp4"
     thumbnail = directory / "thumbnail.jpg"
-    _run_ffmpeg(
+    _run_ffmpeg_with_progress(
         ffmpeg,
+        probe.duration,
+        _EncodeLog(filename, probe.duration, ENCODE_STAGE),
         "-i",
         str(source),
         # ffmpeg picks the streams: the best video, and of the audio the stream with the most
@@ -1147,10 +1422,10 @@ def _encode_video(ffmpeg: str, source: Path, directory: Path, filename: str) -> 
         "23",
         "-c:a",
         "aac",
-        "-movflags",
-        "+faststart",
+        *KEEP_VIDEO_METADATA,
         str(high_definition),
     )
+    FINISH_STAGE(0.0)
     _add_text_subtitles(ffmpeg, source, high_definition, probe, filename)
     _run_ffmpeg(
         ffmpeg,
@@ -1162,11 +1437,7 @@ def _encode_video(ffmpeg: str, source: Path, directory: Path, filename: str) -> 
         f"scale={THUMBNAIL_SIZE}:{THUMBNAIL_SIZE}:force_original_aspect_ratio=decrease",
         str(thumbnail),
     )
-    return Variants(
-        ContentFile(high_definition.read_bytes(), name=f"{Path(filename).stem}.mp4"),
-        ContentFile(thumbnail.read_bytes(), name=f"{Path(filename).stem}.jpg"),
-        _video_creation_time(probe.text),
-    )
+    return EncodedVideo(high_definition, thumbnail, _video_creation_time(probe.text))
 
 
 def _add_text_subtitles(
@@ -1200,8 +1471,7 @@ def _add_text_subtitles(
             "copy",
             "-c:s",
             "mov_text",
-            "-movflags",
-            "+faststart",
+            *KEEP_VIDEO_METADATA,
             str(with_subtitles),
         )
     except subprocess.CalledProcessError as exc:
@@ -1237,23 +1507,27 @@ def shrink_enlarged_video(media: Media) -> str:
     Returns what it did, for the job log. The item is left exactly as it was — still READY, its old
     copy still served — unless the new copy is made: when the copy turns out not to be enlarged,
     when the original is not smaller than HIGH_DEFINITION_SIZE, and when ffmpeg fails (raises
-    CalledProcessError).
+    CalledProcessError) or the disk has no room for the encode (raises NotEnoughDiskSpace).
     """
     name = media.display_name
     copy = stored_video_dimensions(media.high_definition)
     if copy is not None and max(copy) < HIGH_DEFINITION_SIZE:
         return f"{name}: its copy is {copy[0]}x{copy[1]}, not enlarged; left as it is."
+    check_encode_disk_space(media)
     ffmpeg = _ffmpeg()
-    with media.original.open("rb") as original, TemporaryDirectory(prefix="photo-album-") as directory:
-        source = _copy_to_disk(File(original, name=name), Path(directory), name)
+    with media.original.open("rb") as original, job_directory("photo-album-video") as directory:
+        source = _copy_to_disk(File(original, name=name), Path(directory), name, progress=COPY_STAGE)
         dimensions = probe_video(ffmpeg, str(source)).dimensions
         if dimensions is None:
             return f"{name}: ffmpeg could not tell the original's size; left as it is."
         if max(dimensions) >= HIGH_DEFINITION_SIZE:
             return f"{name}: the original is {dimensions[0]}x{dimensions[1]}, so its copy is not enlarged; left as it is."
         old_size = media.high_definition.size
-        variants = _encode_video(ffmpeg, source, Path(directory), name)
-    _store_variants(media, variants)
+        encoded = _encode_video(ffmpeg, source, Path(directory), name)
+        # Inside the block, from disk: the directory and the files in it go when it ends.
+        STORE_STAGE(0.0)
+        with encoded.opened(name) as variants:
+            _store_variants(media, variants)
     return (
         f"{name}: re-encoded at its own {dimensions[0]}x{dimensions[1]} instead of "
         f"{f'{copy[0]}x{copy[1]}' if copy else 'enlarged'}; the copy went from "
@@ -1296,6 +1570,77 @@ def _run_ffmpeg(executable: str, *arguments: str) -> None:
     )
 
 
+def _run_ffmpeg_with_progress(
+    executable: str, duration: float | None, on_progress: Callable[[float], None], *arguments: str
+) -> None:
+    """As `_run_ffmpeg`, telling `on_progress` how far through the video it is (0 to 1): from
+    ffmpeg's `-progress` report, its position in the output against the video's `duration`.
+
+    ffmpeg is killed if this is left by an exception — the watchdog's or the time limit's
+    SoftTimeLimitExceeded included — rather than left encoding for nobody.
+    """
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(  # noqa: S603  # nosec B603
+            [
+                executable,
+                "-y",
+                "-hide_banner",
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-progress",
+                "pipe:1",
+                *arguments,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        )
+        try:
+            for raw in process.stdout or ():  # never None: PIPE was asked for
+                key, _, value = raw.decode("utf-8", errors="replace").strip().partition("=")
+                if key == "out_time_us" and duration and value.isdigit():  # "N/A" before the first frame
+                    on_progress(int(value) / 1_000_000 / duration)
+            returncode = process.wait()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        if returncode:
+            errors.seek(0)
+            said = errors.read().decode("utf-8", errors="replace")
+            raise subprocess.CalledProcessError(returncode, process.args, stderr=said)
+
+
+class _EncodeLog:
+    """Passes an encode's progress on to `progress`, and logs a line at each tenth of the way, which
+    the worker-jobs page shows as the job runs."""
+
+    def __init__(self, filename: str, duration: float | None, progress: Callable[[float], None]) -> None:
+        self.filename, self.duration, self.progress = filename, duration, progress
+        self.logged = 0
+        self.started = time.monotonic()
+
+    def __call__(self, fraction: float) -> None:
+        self.progress(fraction)
+        tenth = min(10, int(fraction * 10))
+        if tenth > self.logged:
+            self.logged = tenth
+            elapsed = time.monotonic() - self.started
+            logger.info(
+                "Encoding %s: %d%% (%s of %s) after %s.",
+                self.filename,
+                tenth * 10,
+                _clock(fraction * (self.duration or 0)),
+                _clock(self.duration or 0),
+                _clock(elapsed),
+            )
+
+
+def _clock(seconds: float) -> str:
+    whole = int(seconds)
+    return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
+
+
 def ffmpeg_failure(exc: subprocess.CalledProcessError) -> str:
     """Why ffmpeg failed, in one line: the signal that stopped it, or the last thing it said."""
     if exc.returncode < 0:
@@ -1307,11 +1652,19 @@ def ffmpeg_failure(exc: subprocess.CalledProcessError) -> str:
     return f"ffmpeg exited with {exc.returncode}: {said or 'no message'}"
 
 
+def _open_for_metadata(uploaded_file: File) -> ImageFile.ImageFile:
+    """Pillow's view of a file, for its metadata. Pillow cannot open a RAW file, so it is given a
+    JPEG carrying the RAW file's metadata instead (file_metadata.carrier)."""
+    uploaded_file.seek(0)
+    if is_raw(uploaded_file):
+        return Image.open(BytesIO(file_metadata.carrier(uploaded_file.read())))
+    return Image.open(uploaded_file)
+
+
 def extract_metadata(uploaded_file: File) -> dict[str, str]:
     """Read EXIF when Pillow is available; unsupported files remain valid uploads."""
     try:
-        uploaded_file.seek(0)
-        exif = Image.open(uploaded_file).getexif()
+        exif = _open_for_metadata(uploaded_file).getexif()
         values = {
             ExifTags.TAGS.get(key, str(key)): value
             for key, value in {**dict(exif.items()), **_exif_ifd(exif)}.items()
@@ -1339,8 +1692,7 @@ def extract_captured_at(uploaded_file: File) -> datetime | None:
     and Picasa), and where some editors leave it after dropping the EXIF block.
     """
     try:
-        uploaded_file.seek(0)
-        with Image.open(uploaded_file) as image:
+        with _open_for_metadata(uploaded_file) as image:
             return _exif_captured_at(image.getexif()) or _xmp_captured_at(image) or _iptc_captured_at(image)
     except (ImportError, OSError, TypeError, ValueError):
         return None
@@ -1489,8 +1841,8 @@ def settle_dates(album: Album) -> int:
     a camera or a scanner numbered them in. An album where none has a date takes the middle date of
     its parent album's items (then the grandparent's, and so on). Failing that, the item keeps its
     upload time if that falls in the folder's year — this year's album, uploaded this year — and
-    otherwise goes to the start of the year. In "Andet", which has no year, it keeps its upload
-    time. Every approximation is marked as one in `Media.date_source`.
+    otherwise goes to the start of the year. In NO_YEAR_FOLDER, which has no year, it keeps its
+    upload time. Every approximation is marked as one in `Media.date_source`.
 
     Only dates inside the album's year are approximated from: a capture date outside it is still
     that item's own date, but a camera whose clock reset to 2001 must not pull its neighbours along.
