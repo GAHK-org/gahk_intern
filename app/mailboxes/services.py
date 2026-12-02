@@ -143,7 +143,7 @@ def _promote(mailbox: Mailbox) -> None:
 
 
 def _clear_pending(mailbox: Mailbox) -> None:
-    mailbox.pending_password_encrypted = ""
+    mailbox.pending_password_encrypted = ""  # nosec B105 — clearing the field, not a password
     mailbox.pending_since = None
     mailbox.pending_by = None
 
