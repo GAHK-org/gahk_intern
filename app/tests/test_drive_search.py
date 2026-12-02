@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import WorkerJobLog, Workgroup
-from drive import search, services, sharing, zips
+from drive import access, search, services, sharing, zips
 from drive.access import Viewer
 from drive.models import File, Folder, ZipDownload
 from drive.operations import Selection
@@ -87,6 +87,31 @@ def test_search_finds_names_the_resident_can_open_and_says_where(
     # Not by another group, nor by Inspektionen while the period is running: not even the name.
     assert _names(search.search(_viewer(people["kitchen"]), "budget")) == []
     assert _names(search.search(_viewer(people["inspector"]), "budget")) == []
+
+
+def _site_search(resident: Resident, q: str) -> dict[str, list[str]]:
+    """The top bar's search (search.sources): each section's key and its hits' titles."""
+    sections = _client(resident).get(reverse("search:results"), {"q": q}).context["sections"]
+    return {section.key: [hit.title for hit in section.hits] for section in sections}
+
+
+def test_the_site_search_asks_drive_who_may_open_what(
+    people: dict[str, Resident], group: Workgroup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = _client(people["member"])
+    winter = _period_folder(group, WINTER)
+    _upload(member, winter, "Budget 2027.xlsx", b"x")
+    _folder(member, winter, "Budgetmøder")
+
+    assert _site_search(people["member"], "budget")["drive"] == ["Budgetmøder", "Budget 2027.xlsx"]
+    # In a folder the reader cannot open, a file is not found, not even its name: another group's,
+    # nor by Inspektionen while the period is running.
+    assert "drive" not in _site_search(people["kitchen"], "budget")
+    assert "drive" not in _site_search(people["inspector"], "budget")
+
+    # Kept out by Drive's rollout gate: no Drive section at all.
+    monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR,))
+    assert "drive" not in _site_search(people["member"], "budget")
 
 
 def test_search_finds_a_file_shared_with_the_resident(people: dict[str, Resident], group: Workgroup) -> None:
