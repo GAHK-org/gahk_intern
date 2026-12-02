@@ -1352,6 +1352,13 @@ def upload_begin(request: HttpRequest, pk: int) -> JsonResponse:
     return JsonResponse({"direct": True, **(upload or {})})
 
 
+def _discard(key: str) -> None:
+    """Remove a direct upload that is not to be stored — unless a stored item's original is that
+    very key, as it is when a commit that went through is sent again."""
+    if not Media.objects.filter(original=key).exists():
+        direct_upload.delete(key)
+
+
 @login_required
 @require_POST
 def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
@@ -1375,8 +1382,12 @@ def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
     except ValidationError as exc:
         return _upload_errors(*exc.messages)
     if upload["album"] != album.pk:
-        direct_upload.delete(upload["key"])
+        _discard(upload["key"])
         return _upload_errors("Filen blev sendt til et andet album.")
+    if Media.objects.filter(uuid=upload["uuid"]).exists():
+        # The same ticket committed again — a retry, a double submit: it is stored already, and its
+        # key is that item's original, which must stay where it is.
+        return JsonResponse({"uploaded": 1, "skipped": [], "warnings": []}, status=201)
     resident = current_resident(request)
     skipped: list[str] = []
     warnings: list[str] = []
@@ -1385,7 +1396,7 @@ def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
         received = _Downloaded(local, name=upload["name"])
         received.content_type = content_type_for(upload["name"])
         if error := check_media_upload(received) or check_media_content(received):
-            direct_upload.delete(upload["key"])
+            _discard(upload["key"])
             return _upload_errors(error)
         try:
             outcome = services.store_upload(
@@ -1399,13 +1410,13 @@ def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
                 stored=(upload["key"], UUID(upload["uuid"])),
             )
         except ValueError as exc:  # locked since it was begun
-            direct_upload.delete(upload["key"])
+            _discard(upload["key"])
             return _upload_errors(str(exc), status=409)
     stored = _noted(outcome, upload["name"], album, resident, skipped, warnings)
     if stored:
         services.settle_dates(album)  # as `upload` does
     else:
-        direct_upload.delete(upload["key"])
+        _discard(upload["key"])
     return JsonResponse({"uploaded": int(stored), "skipped": skipped, "warnings": warnings}, status=201)
 
 
