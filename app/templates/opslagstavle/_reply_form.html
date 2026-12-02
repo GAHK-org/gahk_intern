@@ -1,3 +1,4 @@
+{% load send_once %}
 {% comment %}
   The reply box at the end of one thread, hidden until a "Svar" in it is pressed
   (frontend/src/comments.ts). `thread` is the top-level comment, `action` the app's create_comment
@@ -10,7 +11,7 @@
 {% endcomment %}
 <form method="post" enctype="multipart/form-data" data-morph-skip hidden
       id="svar-{{ thread.pk }}" action="{{ action }}" class="comment-form comment-reply-form">
-  {% csrf_token %}
+  {% csrf_token %}{% send_token %}
   <input type="hidden" name="parent" value="{{ thread.pk }}">
   <label class="sr-only" for="id_reply_body_{{ thread.pk }}">Svar til {{ thread.author.full_name }}</label>
   <textarea id="id_reply_body_{{ thread.pk }}" name="body" rows="2" maxlength="{{ max_comment_chars }}"

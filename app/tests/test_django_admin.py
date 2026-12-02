@@ -27,7 +27,6 @@ EXCEPTIONS = {
     "den_hurtige.quickcomment": (False, False, True),
     "events.event": (False, False, True),
     "events.eventcomment": (False, False, True),
-    "events.calendarfeedtoken": (False, False, True),
     "django_celery_beat.periodictask": (False, True, False),  # enabled only
 }
 # Admin actions are writes too. Every one besides Django's own delete_selected (which follows the
