@@ -13,9 +13,9 @@ from django.urls import reverse
 from access.api import ADMINISTRATOR, KITCHEN, RESIDENT, Stage, holders, real_roles, roles_of_many, sync
 from access.models import Grant
 from access.stages import from_months
+from calendars.models import CalendarSubscription
 from core.clock import current_date
 from core.models import Room, Workgroup
-from events.models import CalendarFeedToken
 from notifications import services as notifications
 from notifications.models import Notification
 from residents.models import Account, Residency, Role, active_period
@@ -216,8 +216,8 @@ def test_nobody_is_told_about_a_page_they_cannot_open(house: dict[str, Account])
 
 def test_the_calendar_feed_empties_with_begivenheder(house: dict[str, Account]) -> None:
     assert not house["over_a_year"].has_perm("access.events_view")
-    token = CalendarFeedToken.objects.create(resident=house["over_a_year"])
-    response = Client().get(f"/kalender/{token.token}.ics")
+    subscription = CalendarSubscription.for_resident(house["over_a_year"])
+    response = Client().get(f"/calendar/feed/{subscription.token}.ics")
     assert response.status_code == 200 and b"VEVENT" not in response.content
 
 
