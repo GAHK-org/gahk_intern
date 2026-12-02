@@ -207,8 +207,8 @@ def report(head: Path, base: Path) -> tuple[str, int, int, list[str]]:
         lines += [
             (
                 f"The tests saw {reported_only_new} runtime finding(s) the base did not. They do "
-                "not fail this check: tests this PR adds may only have revealed crossings that "
-                "were already there. If this PR wrote them, fix them."
+                "not count as new: tests this PR adds may only have revealed crossings that were "
+                "already there. If this PR wrote them, fix them."
             ),
             "",
         ]
