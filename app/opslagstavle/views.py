@@ -22,12 +22,16 @@ from django.db import transaction
 from django.db.models import Max, Prefetch
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from core.back_navigation import not_a_write
+from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.emoji import EMOJI_SHORTLIST
 from core.markdown import embed_references, image_sources, render_markdown
 from core.reactions import CREATED, apply_toggle, reaction_rows
+from core.send_once import send_once
 from core.uploads import attached_image, validate_image_upload
 from residents.permissions import current_resident, is_kitchen
 
@@ -45,10 +49,12 @@ from .forms import NoticeCommentForm, NoticeForm, ReactionForm
 from .images import sync_images
 from .models import (
     MAX_BODY_CHARS,
+    MAX_COMMENT_CHARS,
     MAX_PINNED,
     Category,
     Notice,
     NoticeComment,
+    NoticeCommentReaction,
     NoticeImage,
     NoticeQuerySet,
     NoticeReaction,
@@ -191,14 +197,18 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
 
 def _detail_context(request: HttpRequest, pk: int) -> dict[str, object]:
     """Everything the detail page draws, shared with `live_detail` so the two cannot differ."""
-    notice = get_object_or_404(_list_queryset(request).prefetch_related("comments__author"), pk=pk)
+    notice = get_object_or_404(_list_queryset(request), pk=pk)
     _decorate([notice], request)
-    comments = list(notice.comments.all())
+    # Two queries for the whole thread (comments with authors, reactions with theirs), grouped into
+    # top-level comments and their replies in Python. See core.comment_threads.
+    comments = list(comments_with_reactions(notice.comments.all(), NoticeCommentReaction))
     for comment in comments:
-        comment.can_delete = can_delete_comment(request, comment)  # type: ignore[attr-defined]
+        comment.can_delete = can_delete_comment(request, comment)
     return {
         "notice": notice,
-        "comments": comments,
+        "comments": threads(comments, current_resident(request).pk),
+        "comment_count": len(comments),
+        "max_comment_chars": MAX_COMMENT_CHARS,
         "comment_form": NoticeCommentForm(),
         "can_moderate": can_moderate(request),
         "events_allowed": events_allowed(request),
@@ -289,11 +299,16 @@ def create(request: HttpRequest) -> HttpResponse:
     if shared:
         form.fields["body"].widget.attrs["autofocus"] = True
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
+        with send_once(request) as send:
+            # The same send arriving twice (a second press during a slow send, a retry) is saved
+            # once, and the copy goes where the first went (core.send_once).
+            if send.repeated:
+                return redirect(send.landed or "opslagstavle:board")
             notice = form.save(commit=False)
             notice.author = current_resident(request)
             notice.save()
             sync_images(notice)
+            send.landed = reverse("opslagstavle:detail", args=[notice.pk])
         mentioned = services.notify_mentions_in_notice(notice)
         services.notify_new_notice(notice, skip=mentioned)
         live.notice_created(notice)
@@ -418,14 +433,21 @@ def create_comment(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.error(request, "Skriv en kommentar, eller vedhæft et billede.")
         return redirect("opslagstavle:detail", pk=notice.pk)
 
-    comment.notice = notice
-    comment.author = current_resident(request)
-    if image is not None:
-        comment.image = image
-    comment.save()
+    with send_once(request) as send:
+        # The same send, arriving twice (core.send_once): the copy goes to the comment the first
+        # saved, a reply mid-thread included.
+        if send.repeated:
+            return redirect(send.landed or reverse("opslagstavle:detail", args=[notice.pk]))
+        comment.notice = notice
+        comment.author = current_resident(request)
+        comment.parent = reply_parent(request, notice.comments.all())
+        if image is not None:
+            comment.image = image
+        comment.save()
+        send.landed = services.comment_url(comment)
     services.notify_new_comment(comment)
     live.notice_changed(notice.pk)
-    return redirect("opslagstavle:detail", pk=notice.pk)
+    return HttpResponseRedirect(send.landed)
 
 
 @require_POST
@@ -468,13 +490,46 @@ def toggle_reaction(request: HttpRequest, pk: int) -> HttpResponse:
         request,
         "opslagstavle/_reactions.html",
         {
-            "notice": notice,
+            "item": notice,
             "reactions": reaction_rows(notice.reactions.select_related("author"), resident.pk),
             "quick_emoji": EMOJI_SHORTLIST,
         },
     )
 
 
+@require_POST
+@access_required
+def toggle_comment_reaction(request: HttpRequest, pk: int) -> HttpResponse:
+    """toggle_reaction for a comment: same row, same rules. Reached through the posts this reader
+    may see, so the kitchen account cannot react under somebody else's post. A NEW reaction tells
+    the comment's author (services.notify_comment_reaction)."""
+    comment = get_object_or_404(
+        NoticeComment.objects.select_related("notice", "author").filter(notice__in=_visible(request)),
+        pk=pk,
+    )
+    resident = current_resident(request)
+    form = ReactionForm(request.POST)
+    if form.is_valid():
+        emoji = form.cleaned_data["emoji"]
+        if (
+            apply_toggle(NoticeCommentReaction.objects, author=resident, emoji=emoji, comment=comment)
+            == CREATED
+        ):
+            services.notify_comment_reaction(comment, resident, emoji)
+        live.notice_changed(comment.notice_id)
+    # Re-read after the write, for the reason toggle_reaction gives.
+    return render(
+        request,
+        "opslagstavle/_reactions.html",
+        {
+            "item": comment,
+            "reactions": reaction_rows(comment.reactions.select_related("author"), resident.pk),
+            "quick_emoji": EMOJI_SHORTLIST,
+        },
+    )
+
+
+@not_a_write  # renders the draft, stores nothing
 @require_POST
 @access_required
 def preview(request: HttpRequest) -> HttpResponse:
@@ -492,6 +547,7 @@ def preview(request: HttpRequest) -> HttpResponse:
     return render(request, "opslagstavle/_preview.html", {"html": render_markdown(body, embeds=widgets)})
 
 
+@not_a_write  # renders the draft's embeds, stores nothing
 @require_POST
 @access_required
 def embedded(request: HttpRequest) -> HttpResponse:

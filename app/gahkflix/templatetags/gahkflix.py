@@ -33,7 +33,8 @@ def picture_url(video: Video | None, kind: str = "thumbnail", *, as_premiere: bo
 @register.simple_tag(takes_context=True)
 def can_open(context: dict[str, Any], video: Video) -> bool:
     """Whether this reader may open the video's page: an upcoming premiere's card is a link for its
-    uploader and the administrators, and only a card for everybody else."""
+    uploader, the administrators and (access.can_preview_as_cast) its cast, and only a card for
+    everybody else."""
     request = context.get("request")
     return request is not None and access.can_see(request, video)
 
