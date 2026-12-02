@@ -40,7 +40,7 @@ Features decide **who** is told and **with what wording**; they call
 | GAHKFlix | `gahkflix.new` — a video is published | Normal | yes |
 | GAHKFlix | `gahkflix.cast` — you are credited in a published video | Normal | yes |
 | GAHKFlix | `gahkflix.uploads` — your upload is processed or failed; your request was decided; your unpublished drafts | Normal | yes |
-| GAHKFlix | `gahkflix.approvals` — a late edit or a deletion awaits an administrator | Høj | yes |
+| GAHKFlix | `gahkflix.approvals` — a late edit or a deletion awaits an administrator (**a call for action**, see below) | Høj | yes |
 | GAHKFlix | `gahkflix.drafts` — for administrators: unpublished drafts, weekly and the day before one is deleted | Normal | yes |
 | System | `system` — about the site itself: downtime, new features | Normal | **always** |
 | Generelt | `general` — **the catch-all**: everything without a category of its own, from a notice about your own application to an announcement to the whole kollegium | Normal | **always** |
@@ -76,6 +76,31 @@ GAHKFlix's `gahkflix.uploads`, `gahkflix.approvals` and `gahkflix.drafts` can **
 in-app either (`in_app_optional = False`), like System and Generelt: they are about something the
 resident has to act on. Their push and vibration can be turned off. `gahkflix.new` and
 `gahkflix.cast` can be turned off like any other category.
+
+### Information or a call for action
+
+Almost every notification is **information**: it tells the resident something, and they tick it off
+(Markér som færdig) when they have read it. A few are **calls for action**: they ask the resident to
+*do* something, and are only dealt with when that is done. A category says which
+(`Category.requires_action`); today only `gahkflix.approvals` is one — another administrator's
+request waiting for a vote.
+
+A call for action:
+
+- has **no Markér som færdig**: a tick on "X vil slette Y" reads as approving it. In its place, where
+  Høj or Kritisk would show their level word, it says **Kræver handling**. It keeps Markér som
+  læst;
+- **stays in the dropdown, read or not, until it is dealt with** — like a read Kritisk one;
+- is marked done by its feature (`notifications.services.resolve`), for every recipient at once,
+  when the matter is decided. It then sits in Færdige as **Afgjort**, with no way back to Aktuelle;
+- lives as long as the matter can stay open (its `expires_at`), not the default seven days.
+
+A hand-made post to the done or back-from-done endpoint changes nothing for such a row.
+
+For `gahkflix.approvals`: an administrator who votes has their own copy marked done (the others are
+still asked); every copy is marked done when the request closes — approved, rejected, withdrawn,
+expired, or because its video was deleted or its series was deleted. It lives as long as the
+request may stay open (30 days).
 
 ## Importance
 
@@ -147,7 +172,7 @@ the **10** first active in-app notifications still to deal with — unseen first
 then most recent. Its heading and a "Se alle" link both lead to the page; "Se alle" stays at the
 bottom of the panel while the list scrolls.
 
-- A read notification leaves the dropdown, unless it is Kritisk.
+- A read notification leaves the dropdown, unless it is Kritisk or a call for action.
 - A done notification leaves the dropdown, Kritisk too.
 
 ### The notifications page — `/notifikationer/`
@@ -185,7 +210,8 @@ read button.
   intern.gahk.dk does not serve (an `/intern/…` path there is a 404).
 - Each notification, in the dropdown and on the page, has its own small buttons: **Markér som
   læst** (only while unseen) and **Markér som færdig**. On the Færdige tab it has **Flyt tilbage
-  til aktuelle** instead. There is no "mark all".
+  til aktuelle** instead. There is no "mark all". A call for action has neither Markér som færdig
+  nor the way back: see "Information or a call for action".
 - Done implies seen: marking an unread notification done marks it read too. Moving it back
   leaves it read, so only a Kritisk one returns to the dropdown.
 - A grouped notification that gains another actor is news again: unseen, and out of Færdige.
@@ -321,3 +347,7 @@ is silent — sent from a single background thread, however many recipients ther
 - **Read leaves the dropdown, done leaves it for good.** The dropdown is for what is still to deal
   with. Kritisk stays after reading, so it cannot slip away by a misclick; done is the explicit
   "dealt with" that removes even that, and it keeps the notification findable on its own tab.
+- **A call for action cannot be ticked off.** The tick sat next to "X vil slette Y" and read as
+  "approve". Its feature marks it done when the matter is decided, so it is done exactly when there
+  is nothing left to do. A category-level flag rather than a per-row one: whether a notification asks
+  for action follows from what it is about, and a category keeps the sender and the list agreeing.

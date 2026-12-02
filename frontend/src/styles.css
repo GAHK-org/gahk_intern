@@ -2552,6 +2552,10 @@
   .notif-level { display:inline-block; font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
     color:var(--brass-ink); margin-right:6px; }
   .notif-imp-4 .notif-level { color:var(--neg); }
+  /* A call for action says so in place of the level word, as a chip: it is the one row the resident
+     cannot tick off, so it must not look like the ones they can. */
+  .notif-level.notif-call { padding:1px 6px; border:1px solid var(--warn-line); border-radius:6px;
+    background:var(--warn-bg); color:var(--brass-ink); }
 
   .notif-tabs { display:flex; gap:4px; margin:0 0 14px; border-bottom:1px solid var(--border); }
   .notif-tab { padding:8px 14px; margin-bottom:-1px; border-bottom:2px solid transparent; font-weight:600;

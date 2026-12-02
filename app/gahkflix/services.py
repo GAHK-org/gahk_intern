@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -1175,6 +1176,14 @@ def _close(change: ChangeRequest, state: str, note: str = "") -> None:
     change.save(update_fields=["state", "decided_at", "note"])
     if state != ChangeRequest.State.APPROVED:
         _delete_keys(_pending_pictures(change.changes))
+    transaction.on_commit(lambda: notify.request_settled(change))
+
+
+def settle_open_requests(target: Video | Series) -> None:
+    """The open requests about `target` are about to go with it (the rows cascade): their calls for
+    action are answered too, or they would wait in every administrator's dropdown for nothing."""
+    for change in list(target.change_requests.filter(state=ChangeRequest.State.OPEN)):
+        transaction.on_commit(partial(notify.request_settled, change))
 
 
 def vote(change: ChangeRequest, voter: Resident, *, approve: bool, comment: str = "") -> ChangeRequest:
@@ -1204,6 +1213,9 @@ def vote(change: ChangeRequest, voter: Resident, *, approve: bool, comment: str 
             _close(change, ChangeRequest.State.APPROVED, " ".join(notes))
         if not change.is_open:
             _tell_requester(change)
+        else:
+            # This administrator has had their say; the others are still asked.
+            transaction.on_commit(lambda: notify.request_settled(change, voter))
     return change
 
 
@@ -1276,6 +1288,7 @@ def delete_permanently(video: Video) -> None:
     keys += [frame.image.name for frame in video.frames.all()]
     for change in video.change_requests.filter(state=ChangeRequest.State.OPEN):
         keys += _pending_pictures(change.changes)
+    settle_open_requests(video)
     for changes in video.events.filter(kind=VideoEvent.Kind.EDITED).values_list("changes", flat=True):
         keys += _event_pictures(changes)
     with transaction.atomic():

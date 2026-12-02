@@ -1837,6 +1837,82 @@ def test_one_rejection_closes_a_deletion_request(admin: Resident, admin2: Reside
     assert change.state == ChangeRequest.State.REJECTED and not video.is_binned
 
 
+def _approvals(resident: Resident) -> list[tuple[bool, bool]]:
+    """(done, seen) of each of the resident's approval notifications."""
+    return [(n.is_done, n.is_seen) for n in notified(resident, categories.GAHKFLIX_APPROVALS)]
+
+
+def test_an_approval_notification_is_done_once_the_request_is_decided(
+    admin: Resident,
+    admin2: Resident,
+    admin3: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    """A call for action: nobody can tick it off, so it is closed for them. A voter's own copy when
+    they vote, everybody's when the request closes — and it lives as long as the request may."""
+    video = make_video(admin2, days_old=60)
+    with django_capture_on_commit_callbacks(execute=True):
+        change = services.request_deletion(video, admin, "Dublet")
+    row = notified(admin2, categories.GAHKFLIX_APPROVALS)[0]
+    assert row.requires_action
+    assert row.expires_at == change.expires_at
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.vote(change, admin2, approve=True)
+    assert _approvals(admin2) == [(True, True)]
+    assert _approvals(admin3) == [(False, False)], "still asked: one approval of two"
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.vote(change, admin3, approve=True)
+    assert _approvals(admin3) == [(True, True)]
+
+
+@pytest.mark.parametrize("how", ["reject", "withdraw", "expire", "delete_video"])
+def test_every_way_a_request_ends_resolves_its_approval_notifications(
+    admin: Resident,
+    admin2: Resident,
+    admin3: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+    how: str,
+) -> None:
+    video = make_video(admin2, days_old=60)
+    with django_capture_on_commit_callbacks(execute=True):
+        change = services.request_deletion(video, admin, "Dublet")
+    assert _approvals(admin3) == [(False, False)]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        if how == "reject":
+            services.vote(change, admin2, approve=False)
+        elif how == "withdraw":
+            services.withdraw(change)
+        elif how == "expire":
+            services.expire_requests(now=timezone.now() + timedelta(days=31))
+        else:
+            services.delete_permanently(video)
+
+    assert _approvals(admin2) == [(True, True)]
+    assert _approvals(admin3) == [(True, True)]
+
+
+def test_deleting_a_series_resolves_the_approvals_about_it(
+    open_gate: None,
+    admin: Resident,
+    admin2: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    series = Series.objects.create(title="Revyen", created_by=admin2)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.propose(series, {"title": "Revyen 2026"}, admin)
+    assert _approvals(admin2) == [(False, False)]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client_for(admin2).post(reverse("gahkflix:series_delete", args=[series.pk]))
+
+    assert response.status_code == 302
+    assert not Series.objects.filter(pk=series.pk).exists()
+    assert _approvals(admin2) == [(True, True)]
+
+
 def test_a_draft_is_deleted_outright(
     admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
