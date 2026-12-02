@@ -13,9 +13,11 @@ from django.urls import reverse
 from PIL import Image
 
 from cms import services
-from cms.models import CmsImage, ContentChange, Page
+from cms.models import CmsImage, Page
 from cms.snapshot import build_snapshot, preview_request
 from residents.models import Resident
+
+from .audit_support import changes, events
 
 FIELDS = {
     "intro": "<p>Velkommen til optagelsen.</p>",
@@ -86,8 +88,10 @@ def test_saving_cleans_each_text_by_its_kind_and_logs_it_per_text(
     assert admissions.fields["criteria"] == "<h2>Husleje</h2><p>6.000 kr.</p>"
     assert admissions.fields["quote"] == "To linjer"
     assert admissions.fields["intro"] == FIELDS["intro"]  # not sent: kept
-    change = ContentChange.objects.latest("pk")
-    assert set(change.changes) == {"fields.criteria", "fields.quote"}
+    event = events("cms.page.updated", kind="cms.page", entity_id=admissions.pk).last()
+    assert event is not None
+    before, after = changes(event)["fields"]
+    assert {name for name in after if before.get(name) != after[name]} == {"criteria", "quote"}
     assert admissions.versions.first().fields == admissions.fields
 
 
@@ -127,7 +131,7 @@ def test_restoring_brings_the_texts_back_but_not_from_before_they_existed(
     admissions.refresh_from_db()
     assert admissions.fields["quote_by"] == "Første"
 
-    # The version kept from before the page had fields (cms migration 0012) has none.
+    # The version kept from before the page had fields (cms migration 0014) has none.
     old = admissions.versions.create(slug="optagelse", header="Optagelse", body="<p>Gammel tekst</p>")
     result = services.restore_version(admissions, old, editor)
     admissions.refresh_from_db()

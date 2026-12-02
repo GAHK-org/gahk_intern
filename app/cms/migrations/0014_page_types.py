@@ -98,7 +98,7 @@ def make_ordinary_page(apps, schema_editor) -> None:  # noqa: ANN001
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("cms", "0011_delete_legacy_image_failure"),
+        ("cms", "0013_delete_contentchange"),
     ]
 
     operations = [

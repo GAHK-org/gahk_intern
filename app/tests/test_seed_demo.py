@@ -172,14 +172,21 @@ def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     assert uploads.exists()
     assert services.unseen_count(beboer.pk) - uploads.visible().unseen().count() == 4
     assert mine.visible().filter(importance=Importance.KRITISK).exists()
-    assert mine.visible().filter(seen_at__isnull=False).count() == 2
+    assert mine.visible().filter(seen_at__isnull=False).count() == 4
+    assert mine.visible().done().count() == 2
+    # Kritisk: one read but not done, which the dropdown keeps; one done, which it drops.
+    kritisk = mine.visible().filter(importance=Importance.KRITISK)
+    assert kritisk.in_dropdown().filter(seen_at__isnull=False).exists()
+    assert kritisk.done().exists() and not kritisk.done().in_dropdown().exists()
+    done = list(mine.visible().done().order_by("-done_at"))
+    assert done[0].created_at < done[1].created_at, "Færdige sorts by when it was done, not by age"
     assert any(len(n.actors) == 2 for n in mine)  # "Mette og Jonas svarede"
     assert services.purge_expired() == 5  # one long-expired row per documented login
     assert beboer.notification_preferences.filter(push=False).exists()
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)  # still idempotent
     again = Notification.objects.filter(recipient__email="beboer@gahk.dk")
-    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 7
+    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 9
 
 
 @pytest.mark.django_db
@@ -253,6 +260,68 @@ def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa
     assert "Ældre" in page, "more than one page of history"
     assert "mislykket login" in page
     assert "Uden handling" in client.get("/admin/audit?unclaimed=1").content.decode()
+
+
+@pytest.mark.django_db
+def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits(settings: Any) -> None:  # noqa: ANN401
+    """The content is seeded unaudited, so the change log needs its own history: every type and
+    person its filters offer, text diffs, a rename, a restore, and a change made outside the editor."""
+    from datetime import timedelta
+
+    from django.test import Client
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from audit.models import AuditEntity
+    from cms.models import Page, PageVersion
+    from cms.views import LOG_KINDS
+
+    settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    cms_events = AuditEvent.objects.filter(
+        pk__in=AuditEntity.objects.filter(kind__startswith="cms.").values("event_id")
+    )
+
+    for key, (_label, kinds) in LOG_KINDS.items():
+        assert AuditEntity.objects.filter(kind__in=kinds).exists(), f"nothing for the {key} filter"
+    assert {
+        "cms.page.created",
+        "cms.page.updated",
+        "cms.page.restored",
+        "cms.news.created",
+        "cms.news.deleted",
+        "cms.event.created",
+        "cms.event.updated",
+        "cms.event.deleted",
+        "cms.image.uploaded",
+        "cms.image.updated",
+        "cms.menu.updated",
+        "cms.redirect.created",
+        "cms.settings.updated",
+        "cms.site.published",
+        "cms.site.update_requested",
+    } <= set(cms_events.values_list("action", flat=True))
+    assert cms_events.exclude(actor=None).values("actor").distinct().count() >= 3
+    assert cms_events.filter(actor=None, unclaimed=True, source="system").exists(), (
+        "System, outside the editor"
+    )
+    assert "version_from" in cms_events.get(action="cms.page.restored").details
+
+    # The editor's bookkeeping is dated with the trail: versions weeks old, and the newest save hours
+    # old, so a page's editor has a recent "saved by" to show.
+    now = timezone.now()
+    assert PageVersion.objects.filter(created_at__lt=now - timedelta(days=7)).exists()
+    newest = cms_events.filter(action="cms.page.updated").order_by("-at").first()
+    assert now - timedelta(days=1) < newest.at < now
+    assert Page.objects.get(slug="arkiv/gamle-sider").redirects.filter(old_path="arkiv/gammel-side").exists()
+
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    log = reverse("cms:change_log")
+    page = client.get(log).content.decode()
+    assert "Gendannede siden" in page and "Uden for editoren" in page
+    assert "Ændrede menuen" in client.get(f"{log}?type=menu").content.decode()
+    assert "Rettede nyheden" in client.get(f"{log}?person=system").content.decode()
 
 
 @pytest.mark.django_db
@@ -374,26 +443,32 @@ def test_the_seeded_mails_carry_their_groups_sender_and_reply_to(settings: objec
 
 @pytest.mark.django_db
 def test_seed_demo_gives_the_admissions_page_its_texts_and_history() -> None:
-    """/optagelse is a typed page with every text filled in, and the history cms 0012 leaves on a real
-    database plus one edit: a version from before the texts (restoring it warns), and a change to an
-    HTML text and a plain one, which the history and the change log show per text."""
+    """/optagelse is a typed page with every text filled in, and the history cms 0014 leaves on a real
+    database plus the editors' changes since (cms.demo): a version from before the texts (restoring
+    it warns), and a change to an HTML text and a plain one, which the history and the change log
+    show per text."""
     from django.test import Client
     from django.urls import reverse
 
-    from cms.models import ContentChange, Page
+    from cms.models import Page
     from cms.page_types import page_type_of
     from cms.services import restore_version
 
+    from .audit_support import changes, events
+
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     page = Page.objects.get(slug="optagelse")
-    oldest, migrated, edited = page.versions.order_by("created_at", "id")
+    oldest, migrated, *edited = page.versions.order_by("created_at", "id")
 
     assert page_type_of(page) is not None and page.body == ""
     assert set(page.fields) == {f.name for f in page_type_of(page).fields} and all(page.fields.values())
     assert not oldest.fields and oldest.body, "a version from before the page had texts"
-    assert migrated.fields != edited.fields == page.fields
-    change = ContentChange.objects.get(kind=ContentChange.Kind.PAGE, object_id=page.pk)
-    assert {"fields.criteria", "fields.quote"} <= set(change.changes)
+    assert edited and migrated.fields != edited[-1].fields == page.fields
+    changed = set()
+    for event in events("cms.page.updated", kind="cms.page", entity_id=page.pk):
+        before, after = changes(event).get("fields", [{}, {}])
+        changed |= {name for name in after if (before or {}).get(name) != after[name]}
+    assert {"criteria", "quote"} <= changed
 
     editor = Resident.objects.get(email="formand@gahk.dk")
     client = Client()
@@ -402,6 +477,8 @@ def test_seed_demo_gives_the_admissions_page_its_texts_and_history() -> None:
         "Før siden fik faste felter"
         in client.get(reverse("cms:page_history", args=[page.pk])).content.decode()
     )
+    log = client.get(reverse("cms:change_log") + "?type=page").content.decode()
+    assert "Citat" in log and "Boksen" in log, "the change log names each text"
     assert restore_version(page, oldest, editor).warnings, "restoring it leaves the texts, with a warning"
 
 

@@ -39,11 +39,12 @@ from ak.services import apply_monthly_charge
 from audit import trail
 from audit.demo import seed as seed_audit_trail
 from audit.models import AuditChange, AuditEntity, AuditEvent
-from cms.models import ContentChange, NewsItem, Page, PageVersion, PylonEvent
+from cms.demo import history as cms_history
 
 # CmsEvent, never Event: the internal events app has one of the same name, and both are seeded
 # here. See events.models on the three-way collision.
 from cms.models import Event as CmsEvent
+from cms.models import NewsItem, Page, PageVersion, PylonEvent
 from core.demo import seed as seed_mail
 from core.models import Cleaning, OutgoingMail, Room, WorkerJobLog, Workgroup
 from core.worker_jobs_demo import seed as seed_worker_jobs
@@ -153,7 +154,6 @@ WIPE_ORDER: list[type[models.Model]] = [
     Application,
     RoleAssignment,
     Residency,
-    ContentChange,
     PageVersion,
     Page,
     NewsItem,
@@ -227,7 +227,7 @@ class Command(BaseCommand):
             with trail.unaudited():
                 residents = self._seed_data(opts)
             # Then, on purpose and audited, the weeks of history before today, for the audit page.
-            seed_audit_trail(residents, self.now, self.rng)
+            seed_audit_trail(residents, self.now, self.rng, cms_history)
 
         self._report(residents)
 
@@ -723,16 +723,14 @@ class Command(BaseCommand):
     def _seed_admissions_page(self) -> None:
         """/optagelse, the admissions page type (cms.page_types): its texts are fields, not a body.
 
-        With the history the migration (cms 0012) leaves on a real database, plus one edit since:
+        With the history the migration (cms 0014) leaves on a real database:
           * "Før siden fik faste felter": the page as one body, no fields. Restoring it leaves the
             fields alone with a warning, which only such a version shows;
-          * "Faste felter som den gamle optagelsesside": the first fields;
-          * an editor's change to the rent (HTML text) and the quote (plain text), so the history and
-            the change log each show a text diff and a before -> after.
-        Written with the services' own snapshot and change-log helpers, not save_page, which would
-        queue a publish to gahk.dk.
+          * "Faste felter som den gamle optagelsesside": the first fields.
+        The editors' changes since (an HTML text and a plain one, so the history and the change log
+        each show a text diff and a before -> after) are part of the made-up history, cms.demo.
         """
-        from cms.services import audit_state, field_changes, page_state, record_change, snapshot_page
+        from cms.services import snapshot_page
 
         old_body = (
             '<p>Sådan søger du ind.</p><ul><li><a href="/optagelse/ansoeg">Anmod om rundvisning</a></li>'
@@ -758,36 +756,12 @@ class Command(BaseCommand):
                 "fields": {},
             },
         )
-        migrated_at = self.now - timedelta(days=12)
+        migrated_at = self.now - timedelta(days=40)
         versions = [snapshot_page(page, None, note="Før siden fik faste felter")]
         page.page_type, page.fields, page.body = "admissions", first_fields, ""
+        page.save()
         versions.append(snapshot_page(page, None, note="Faste felter som den gamle optagelsesside"))
         PageVersion.objects.filter(pk__in=[v.pk for v in versions]).update(created_at=migrated_at)
-
-        editor = Resident.objects.filter(email="formand@gahk.dk").first()
-        edited_at = self.now - timedelta(days=2)
-        before = page_state(page)
-        page.fields = {
-            **first_fields,
-            "criteria": first_fields["criteria"].replace("5.616 kr.", "5.790 kr."),
-            "quote": (
-                "«Valget mellem dem, der kan komme i betragtning, skal træffes under hensyn til de "
-                "pågældendes vidnesbyrd, flid, begavelse og trang.»"
-            ),
-        }
-        page.updated_at, page.updated_by = edited_at, editor
-        page.save()
-        edit = snapshot_page(page, editor, note="Redigeret")
-        PageVersion.objects.filter(pk=edit.pk).update(created_at=edited_at)
-        change = record_change(
-            action=ContentChange.Action.UPDATE,
-            kind=ContentChange.Kind.PAGE,
-            object_id=page.pk,
-            label=page.header,
-            changes=field_changes(audit_state(before), audit_state(page_state(page))),
-            by=editor,
-        )
-        ContentChange.objects.filter(pk=change.pk).update(at=edited_at)
 
     # ------------------------------------------------------ room conditions
     def _seed_room_conditions(self, rooms: list[Room], residents: list[Resident]) -> None:
