@@ -711,9 +711,12 @@ function initTagEditor(): void {
 // Digits only, and a dropdown under each field of what the series already has: its seasons, and the
 // episodes of the season chosen, each titled. Free numbers — the next one, and any gaps — can be
 // picked; taken ones are shown but cannot. Typing any number is still allowed: an earlier season or
-// episode is as good as the next.
+// episode is as good as the next. Episode 0 is the season's trailer; an episode already in parts
+// (1.I, 1.II) can still be picked, for another part (the "Del" select beside it). Most episodes are in
+// one piece, so "Del" is shown only when it is needed: the number is taken in the season, or the
+// video already has a part, or the editor asks for it ("Del afsnittet op i dele").
 
-type EpisodeNumber = { season: number | null; episode: number | null; title: string };
+type EpisodeNumber = { season: number | null; episode: number | null; part: number | null; title: string };
 type NumberOption = { value: number; label: string; tag: string; taken: boolean };
 
 function numberOptions(
@@ -722,31 +725,55 @@ function numberOptions(
   season: number | null,
 ): NumberOption[] {
   if (kind === "season") {
-    const counts = new Map<number, number>();
-    for (const row of rows) if (row.season) counts.set(row.season, (counts.get(row.season) ?? 0) + 1);
+    // Episodes, as the series' card counts them: one in parts is one, and a trailer (0) is none.
+    const episodesOf = new Map<number, Set<number | string>>();
+    rows.forEach((row, index) => {
+      if (!row.season) return;
+      const episodes = episodesOf.get(row.season) ?? new Set();
+      if (row.episode !== 0) episodes.add(row.episode ?? `unnumbered-${index}`);
+      episodesOf.set(row.season, episodes);
+    });
+    const counts = new Map([...episodesOf].map(([season, episodes]) => [season, episodes.size]));
     const seasons = [...counts.keys()].sort((a, b) => a - b);
     const next = (seasons.at(-1) ?? 0) + 1;
     return [
       ...seasons.map((value) => ({
         value,
         label: `Sæson ${value}`,
-        tag: `${counts.get(value)} afsnit`,
+        tag: counts.get(value) ? `${counts.get(value)} afsnit` : "kun trailer",
         taken: false,
       })),
       { value: next, label: `Sæson ${next}`, tag: seasons.length ? "ny" : "første", taken: false },
     ];
   }
-  const episodes = new Map<number, string>();
-  for (const row of rows) if (row.episode && row.season === season) episodes.set(row.episode, row.title);
-  const highest = Math.max(0, ...episodes.keys());
+  // Each number's episode in one piece, and its parts as "I: title".
+  const whole = new Map<number, string>();
+  const parts = new Map<number, [number, string][]>();
+  for (const row of rows) {
+    if (row.episode === null || row.season !== season) continue;
+    if (row.part) {
+      const list = parts.get(row.episode) ?? [];
+      list.push([row.part, row.title]);
+      parts.set(row.episode, list);
+    } else whole.set(row.episode, row.title);
+  }
+  const highest = Math.max(0, ...whole.keys(), ...parts.keys());
   const options: NumberOption[] = [];
-  for (let value = 1; value <= highest + 1; value++) {
-    const title = episodes.get(value);
-    if (title !== undefined) options.push({ value, label: `Afsnit ${value} · ${title}`, tag: "findes", taken: true });
-    else options.push({ value, label: `Afsnit ${value}`, tag: value > highest ? "næste" : "ledigt", taken: false });
+  for (let value = 0; value <= highest + 1; value++) {
+    const name = value === 0 ? "Trailer (afsnit 0)" : `Afsnit ${value}`;
+    const title = whole.get(value);
+    const inParts = parts
+      .get(value)
+      ?.sort((a, b) => a[0] - b[0])
+      .map(([part, partTitle]) => `${ROMAN[part - 1]}: ${partTitle}`);
+    if (title !== undefined) options.push({ value, label: `${name} · ${title}`, tag: "findes", taken: true });
+    else if (inParts) options.push({ value, label: `${name} · ${inParts.join(", ")}`, tag: "i dele", taken: false });
+    else options.push({ value, label: name, tag: value > highest ? "næste" : "ledigt", taken: false });
   }
   return options;
 }
+
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
 function initNumberPickers(): void {
   const row = document.querySelector<HTMLElement>("[data-flix-numbers]");
@@ -758,8 +785,36 @@ function initNumberPickers(): void {
     episode: row.querySelector<HTMLInputElement>('[data-flix-number="episode"]')!,
   };
 
+  const part = row.querySelector<HTMLElement>("[data-flix-part]");
+  const partSelect = part?.querySelector("select");
+  const partHelp = document.querySelector<HTMLElement>("[data-flix-part-help]");
+  const showPart = () => {
+    if (!part || !partSelect) return;
+    const season = inputs.season.value ? Number(inputs.season.value) : null;
+    const episode = inputs.episode.value ? Number(inputs.episode.value) : null;
+    const taken =
+      episode !== null &&
+      (numbers[series?.value ?? ""] ?? []).some((other) => other.season === season && other.episode === episode);
+    const visible = revealed || partSelect.value !== "" || taken;
+    part.hidden = !visible;
+    if (partHelp) partHelp.hidden = !visible;
+    // An episode in one piece can still be split up: the first part of it is given here.
+    if (reveal) reveal.hidden = visible || episode === null;
+  };
+  const reveal = document.querySelector<HTMLButtonElement>("[data-flix-part-reveal]");
+  let revealed = false;
+  reveal?.addEventListener("click", () => {
+    revealed = true;
+    showPart();
+    partSelect?.focus();
+  });
+  showPart();
+  series?.addEventListener("change", showPart);
+  partSelect?.addEventListener("change", showPart);
+
   for (const kind of ["season", "episode"] as const) {
     const input = inputs[kind];
+    input.addEventListener("input", showPart);
     const list = row.querySelector<HTMLUListElement>(`[data-numbers-for="${kind}"]`)!;
     const show = () => {
       list.replaceChildren();
@@ -786,6 +841,7 @@ function initNumberPickers(): void {
               event.preventDefault(); // keep the focus, so the list does not close before the click
               input.value = String(option.value);
               list.hidden = true;
+              showPart();
             });
           }
           list.append(item);
@@ -1170,6 +1226,15 @@ function speedLabel(rate: number): string {
   return rate === 1 ? "Normal" : `${String(rate).replace(".", ",")}×`;
 }
 
+/**
+ * A path on this site ("/gahkflix/…"), not "//other.host" or "javascript:…". The player's links and
+ * subtitle files come from its JSON config, which the server builds with reverse(); this check keeps
+ * anything else in that config out of a link, a <track> or the address bar (CodeQL js/xss-through-dom).
+ */
+function isSafePath(url: string | null | undefined): url is string {
+  return typeof url === "string" && /^\/(?![/\\])/.test(url);
+}
+
 function jsonUrl(url: string): string {
   const target = new URL(url, window.location.href);
   target.searchParams.set("format", "json");
@@ -1181,6 +1246,18 @@ async function fetchFilm(url: string): Promise<FilmConfig> {
   if (!response.ok) throw new Error(await errorOf(response, "Videoen kunne ikke hentes."));
   return (await response.json()) as FilmConfig;
 }
+
+/** Running as the installed app (display "standalone" in the manifest), not in a browser tab. */
+function inInstalledApp(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches;
+}
+
+/** A phone or a tablet: where fullscreen should turn the screen to the film's own shape. */
+function onTouchScreen(): boolean {
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+
+type LockableOrientation = ScreenOrientation & { lock?: (orientation: "landscape" | "portrait") => Promise<void> };
 
 type WebkitVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
@@ -1212,14 +1289,14 @@ class Player {
   private volume: HTMLInputElement;
   private time: HTMLElement;
   private qualityBar: HTMLElement;
-  private qualityGroup: HTMLElement;
   private speeds: HTMLElement;
-  private captionsWrap: HTMLElement;
+  private captionsButton: HTMLButtonElement;
   private captionsMenu: HTMLElement;
   private captions: HTMLElement;
   private pip: HTMLButtonElement;
   private fullscreen: HTMLButtonElement;
   private flash: HTMLElement;
+  private center: HTMLButtonElement;
   private spinner: HTMLElement;
 
   private stillWatching = false;
@@ -1248,6 +1325,9 @@ class Player {
   private lastPointer = "mouse";
   private scrubbing = false;
   private closed = false;
+  // The installed app plays fullscreen: asked for with the first click or tap that browsers accept
+  // it from, and not again once it has been left.
+  private wantsFullscreen = inInstalledApp() && document.fullscreenEnabled;
   private listeners = new AbortController();
 
   constructor(
@@ -1278,14 +1358,14 @@ class Player {
     this.volume = find("[data-flix-volume]");
     this.time = find("[data-flix-time]");
     this.qualityBar = find("[data-flix-quality]");
-    this.qualityGroup = find("[data-flix-quality-group]");
     this.speeds = find("[data-flix-speeds]");
-    this.captionsWrap = find("[data-flix-captions-wrap]");
+    this.captionsButton = find("[data-flix-captions-button]");
     this.captionsMenu = find('[data-flix-menu="captions"]');
     this.captions = find("[data-flix-captions]");
     this.pip = find("[data-flix-pip]");
     this.fullscreen = find("[data-flix-fullscreen]");
     this.flash = find("[data-flix-flash]");
+    this.center = find("[data-flix-center]");
     this.spinner = find("[data-flix-spinner]");
     this.pip.hidden = !document.pictureInPictureEnabled;
     this.speeds.replaceChildren(...SPEEDS.map((rate) => this.menuItem(speedLabel(rate), "speed", String(rate))));
@@ -1298,6 +1378,8 @@ class Player {
     this.phase = "intro";
     this.filmWanted = false;
     this.controls.hidden = true;
+    this.center.hidden = true;
+    this.autoFullscreen();
     this.closeMenus();
     this.next.hidden = true;
     this.errorBox.hidden = true;
@@ -1327,19 +1409,29 @@ class Player {
     this.root.querySelector("[data-flix-title]")!.textContent = film.title;
     this.root.querySelector("[data-flix-subtitle]")!.textContent = film.subtitle;
     document.title = `${film.subtitle || film.title} – GAHKFlix`;
-    if (!this.overlay) this.back.href = film.backUrl;
+    if (!this.overlay && isSafePath(film.backUrl)) this.back.href = film.backUrl;
     const qualities = Object.keys(film.streams);
+    // As chosen last time; else the best there is (the server lists them best first).
     this.quality = stored(QUALITY_KEY) ?? "";
-    if (!qualities.includes(this.quality)) {
-      const narrow = window.matchMedia("(max-width: 900px)").matches;
-      this.quality = narrow && qualities.includes("hd") ? "hd" : qualities[0];
-    }
+    if (!qualities.includes(this.quality)) this.quality = qualities[0];
+    // Every quality the service makes, best first; what this video lacks (a small original has no
+    // Full HD) shows greyed out rather than leaving the choice looking missing.
+    const known = [...new Set([...Object.keys(film.qualityLabels), ...qualities])];
     this.qualityBar.replaceChildren(
-      ...qualities.map((quality) => this.menuItem(film.qualityLabels[quality] ?? quality, "quality", quality)),
+      ...known.map((quality) => {
+        const item = this.menuItem(film.qualityLabels[quality] ?? quality, "quality", quality);
+        if (!qualities.includes(quality)) {
+          item.disabled = true;
+          const note = document.createElement("small");
+          note.textContent = "Ikke tilgængelig";
+          item.append(note);
+        }
+        return item;
+      }),
     );
-    this.qualityGroup.hidden = qualities.length < 2;
     this.setTracks(film.subtitles ?? []);
-    this.next.href = film.next?.url ?? "#";
+    const nextUrl = film.next?.url;
+    this.next.href = isSafePath(nextUrl) ? nextUrl : "#";
     this.next.textContent = "Næste afsnit ▸";
     if (this.filmWanted) this.startFilm();
   }
@@ -1354,6 +1446,7 @@ class Player {
     this.phase = "film";
     this.skip.hidden = true;
     this.controls.hidden = false;
+    this.center.hidden = false;
     this.load(this.filmTime, true);
     this.showTrack();
   }
@@ -1425,6 +1518,7 @@ class Player {
     for (const old of this.video.querySelectorAll("track")) old.remove();
     this.captions.replaceChildren();
     for (const track of tracks) {
+      if (!isSafePath(track.url)) continue;
       const element = document.createElement("track");
       element.kind = "subtitles";
       element.label = track.label;
@@ -1436,11 +1530,20 @@ class Player {
       element.track.addEventListener("cuechange", () => this.drawCues());
     }
     const choosable = tracks.filter((track) => !track.forced);
-    this.captionsWrap.hidden = choosable.length === 0;
-    this.captionsMenu.replaceChildren(
-      this.menuItem("Fra", "subtitles", ""),
-      ...choosable.map((track) => this.menuItem(track.label, "subtitles", String(track.id))),
-    );
+    const none = choosable.length === 0;
+    this.captionsButton.classList.toggle("is-unavailable", none);
+    this.captionsButton.setAttribute("aria-label", none ? "Undertekster (ingen til denne video)" : "Undertekster");
+    if (none) {
+      const note = document.createElement("p");
+      note.className = "flix-popup-note";
+      note.textContent = "Ingen undertekster til denne video";
+      this.captionsMenu.replaceChildren(note);
+    } else {
+      this.captionsMenu.replaceChildren(
+        this.menuItem("Fra", "subtitles", ""),
+        ...choosable.map((track) => this.menuItem(track.label, "subtitles", String(track.id))),
+      );
+    }
     // As chosen last time, by language; else the track the file marks as its default.
     const wanted = stored(SUBTITLES_KEY);
     this.track =
@@ -1595,22 +1698,52 @@ class Player {
     } else {
       this.video.pause();
     }
-    if (flash && this.phase === "film") this.showFlash(this.video.paused ? "pause" : "play");
+    // Pausing brings up the play button in the middle, which says it already.
+    if (flash && this.phase === "film" && !this.video.paused) this.showFlash("play");
   }
 
   private toggleFullscreen(): void {
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => undefined);
-    } else if (document.fullscreenEnabled && this.root.requestFullscreen) {
-      void this.root.requestFullscreen().catch(() => undefined);
+    } else if (document.fullscreenEnabled) {
+      void this.enterFullscreen();
     } else {
       // An iPhone: only the video itself, in the system's player.
       this.video.webkitEnterFullscreen?.();
     }
   }
 
+  private enterFullscreen(): Promise<boolean> {
+    return this.root
+      .requestFullscreen({ navigationUI: "hide" })
+      .then(() => {
+        this.turnScreen();
+        return true;
+      })
+      .catch(() => false);
+  }
+
+  /** The installed app goes fullscreen at once. Only from inside a click or a tap: a browser turns
+   * down anything else, and then the next one tries again. */
+  private autoFullscreen(): void {
+    if (!this.wantsFullscreen || document.fullscreenElement || this.closed) return;
+    void this.enterFullscreen().then((entered) => {
+      if (entered) this.wantsFullscreen = false;
+    });
+  }
+
+  /** Fullscreen on a phone turns to the film's shape, so nobody has to turn the phone to see it big;
+   * the installed app is held upright otherwise (the manifest's orientation). Wide until the film's
+   * size is known: the intro is. */
+  private turnScreen(): void {
+    const orientation = screen.orientation as LockableOrientation | undefined;
+    if (!orientation?.lock || document.fullscreenElement !== this.root || !onTouchScreen()) return;
+    const { videoWidth, videoHeight } = this.video;
+    orientation.lock(videoHeight > videoWidth ? "portrait" : "landscape").catch(() => undefined);
+  }
+
   private toggleSubtitles(): void {
-    if (this.captionsWrap.hidden) return;
+    if (this.captionsButton.classList.contains("is-unavailable")) return;
     this.chooseTrack(this.track ? null : this.lastTrack);
   }
 
@@ -1707,7 +1840,7 @@ class Player {
   /** The next video, in the same element, after the intro again. */
   private async playNext(): Promise<void> {
     const next = this.film?.next;
-    if (!next) return;
+    if (!next || !isSafePath(next.url)) return;
     // Saved first, so the film that just ended counts as watched when the next one picks its own successor.
     const saved = this.savePosition();
     this.playIntro();
@@ -1724,7 +1857,10 @@ class Player {
   /** Away from the player: back where "Afspil" was clicked, or to the video's page. */
   leave(): void {
     if (this.overlay) history.back();
-    else window.location.href = this.film?.backUrl ?? this.back.href;
+    else {
+      const backUrl = this.film?.backUrl;
+      window.location.href = isSafePath(backUrl) ? backUrl : this.back.href;
+    }
   }
 
   close(): void {
@@ -1739,6 +1875,7 @@ class Player {
     this.video.removeAttribute("src");
     this.video.load();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    screen.orientation?.unlock?.();
     if (document.pictureInPictureElement === this.video) void document.exitPictureInPicture().catch(() => undefined);
     this.root.remove();
     body.classList.remove("flix-player-open");
@@ -1752,6 +1889,18 @@ class Player {
     this.start.addEventListener("click", () => {
       this.start.hidden = true;
       void video.play();
+    });
+    // A player opened straight from a link has had no click yet to go fullscreen with: the first one.
+    this.root.addEventListener(
+      "click",
+      (event) => {
+        if (!(event.target as HTMLElement).closest("[data-flix-back]")) this.autoFullscreen();
+      },
+      { capture: true },
+    );
+    this.center.addEventListener("click", () => {
+      this.togglePlay();
+      this.wake();
     });
     this.skip.addEventListener("click", () => this.startFilm());
     this.back.addEventListener("click", (event) => {
@@ -1802,9 +1951,15 @@ class Player {
     this.fullscreen.addEventListener("click", () => this.toggleFullscreen());
     document.addEventListener(
       "fullscreenchange",
-      () => this.root.classList.toggle("is-fullscreen", document.fullscreenElement === this.root),
+      () => {
+        const full = document.fullscreenElement === this.root;
+        this.root.classList.toggle("is-fullscreen", full);
+        if (!full) screen.orientation?.unlock?.();
+      },
       { signal },
     );
+    // The film's own shape is known now: a portrait one turns the screen back upright.
+    video.addEventListener("loadedmetadata", () => this.turnScreen());
     this.pip.addEventListener("click", () => {
       if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => undefined);
       else if (this.phase === "film") void video.requestPictureInPicture().catch(() => undefined);
@@ -1896,6 +2051,7 @@ class Player {
       this.root.classList.remove("is-paused");
       this.toggle.setAttribute("aria-label", "Pause");
       this.toggle.title = "Pause (k)";
+      this.center.setAttribute("aria-label", "Pause");
       this.hideUpNext();
       this.wake();
     });
@@ -1903,6 +2059,7 @@ class Player {
       this.root.classList.add("is-paused");
       this.toggle.setAttribute("aria-label", "Afspil");
       this.toggle.title = "Afspil (k)";
+      this.center.setAttribute("aria-label", "Afspil");
       this.wake();
     });
     // A spinner while the film waits for more of itself, unless that is over at once.
@@ -1990,7 +2147,15 @@ class Player {
       { signal },
     );
 
-    this.root.addEventListener("mousemove", () => this.wake(), { passive: true });
+    // A real mouse only: a phone sends a made-up mousemove with every tap, just before the click, and
+    // waking on that made the tap that should show the controls hide them again.
+    this.root.addEventListener(
+      "pointermove",
+      (event) => {
+        if (event.pointerType === "mouse") this.wake();
+      },
+      { passive: true },
+    );
     this.root.addEventListener("keydown", () => this.wake(), { passive: true });
     this.controls.addEventListener("pointerdown", () => this.wake(), { passive: true });
     this.wake();
@@ -2100,8 +2265,8 @@ if (body.classList.contains("flix")) {
   initDateGuess();
   initCastEditor();
   initTagEditor();
+  initDigitFields(); // first: the pickers' own input listeners then read the number already cleaned
   initNumberPickers();
-  initDigitFields();
   initNewSeries();
   initNewFrames();
   initScrubber();

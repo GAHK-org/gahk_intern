@@ -28,8 +28,8 @@ trail.register(
 trail.exempt(
     Notification,
     "delivery bookkeeping: a feature telling people something is part of that feature's own event, "
-    "and being read, regrouped and purged after its time is nobody's decision; an administrator's "
-    "message to everyone is its own event (notifications.broadcast.sent)",
+    "and being read, marked done or not done, regrouped and purged after its time is nobody's "
+    "decision; an administrator's message to everyone is its own event (notifications.broadcast.sent)",
 )
 
 trail.actions(

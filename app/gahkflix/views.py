@@ -14,7 +14,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Count, Prefetch, Q, QuerySet
+from django.db.models import Prefetch, Q, QuerySet
 from django.db.models.functions import Lower
 from django.http import (
     FileResponse,
@@ -41,6 +41,7 @@ from . import access, cache, dating, encoding, services
 from .forms import DeletionRequestForm, SeriesForm, VideoDetailsForm, VoteForm
 from .models import (
     MAX_DRAFTS,
+    PART_MAX,
     CastMember,
     ChangeRequest,
     FileState,
@@ -54,6 +55,7 @@ from .models import (
     VideoSubtitle,
     ViewEvent,
     key_of,
+    roman,
 )
 from .storage import STREAM_URL_TTL, get_video_storage, presigned_post, signed_url, stored_size
 from .templatetags.gahkflix import picture_url
@@ -161,7 +163,10 @@ def home(request: HttpRequest) -> HttpResponse:
 
 @access.access_required
 def series_list(request: HttpRequest) -> HttpResponse:
-    series = list(services.series_with_episodes().annotate(n=Count("videos", distinct=True)))
+    series = list(services.series_with_episodes())
+    counts = services.episode_counts(series)
+    for show in series:
+        show.n = counts.get(show.pk, 0)  # type: ignore[attr-defined]  # the card's "N afsnit"
     own_empty = Series.objects.filter(created_by=current_resident(request)).exclude(
         pk__in=[s.pk for s in series]
     )
@@ -431,6 +436,10 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
             "can_edit": access.can_edit(request, video),
             "can_restore": access.can_restore(request, video),
             "can_view_history": access.can_view_history(request, video),
+            "can_download": access.can_download(request, video),
+            # Opened before its premiere only because the reader is in it (the page says so).
+            "cast_preview": not access.can_edit(request, video)
+            and access.can_preview_as_cast(request, video),
         },
     )
 
@@ -549,7 +558,12 @@ def play(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 def _serve(
-    key: str, *, content_type: str, attachment: str = "", expire: int | None = None
+    key: str,
+    *,
+    content_type: str,
+    attachment: str = "",
+    expire: int | None = None,
+    cache_control: str = REDIRECT_CACHE_CONTROL,
 ) -> HttpResponseBase:
     parameters = {"ResponseContentType": content_type}
     if attachment:
@@ -557,7 +571,7 @@ def _serve(
     target = signed_url(key, expire=expire, parameters=parameters)
     if target is not None:
         response = HttpResponseRedirect(target)
-        response.headers["Cache-Control"] = REDIRECT_CACHE_CONTROL
+        response.headers["Cache-Control"] = cache_control
         response.headers["Vary"] = "Cookie"
         return response
     storage = get_video_storage()
@@ -567,7 +581,10 @@ def _serve(
         raise Http404("file not found") from exc
     if attachment:
         return FileResponse(handle, as_attachment=True, filename=attachment, content_type=content_type)
-    return FileResponse(handle, content_type=content_type)
+    served = FileResponse(handle, content_type=content_type)
+    if cache_control == "no-store":  # served from here (no bucket): not kept either
+        served.headers["Cache-Control"] = cache_control
+    return served
 
 
 @access.access_required
@@ -576,7 +593,12 @@ def stream(request: HttpRequest, pk: int, quality: str) -> HttpResponseBase:
     field = {"fullhd": "full_hd", "hd": "hd"}.get(quality)
     if video.file is None or field is None or not getattr(video.file, field):
         raise Http404("no such rendition")
-    return _serve(key_of(getattr(video.file, field)), content_type="video/mp4", expire=STREAM_URL_TTL)
+    return _serve(
+        key_of(getattr(video.file, field)),
+        content_type="video/mp4",
+        expire=STREAM_URL_TTL,
+        cache_control=_uncached_for_cast(request, video, REDIRECT_CACHE_CONTROL),
+    )
 
 
 @access.access_required
@@ -593,7 +615,7 @@ def subtitles(request: HttpRequest, pk: int, track: int) -> HttpResponseBase:
     except (FileNotFoundError, OSError) as exc:
         raise Http404("subtitle file not found") from exc
     response = HttpResponse(body, content_type="text/vtt; charset=utf-8")
-    response.headers["Cache-Control"] = "private, max-age=3600"
+    response.headers["Cache-Control"] = _uncached_for_cast(request, video, "private, max-age=3600")
     return response
 
 
@@ -609,7 +631,11 @@ def _download_name(title: str, label: str) -> str:
 
 @access.access_required
 def download(request: HttpRequest, pk: int, variant: str) -> HttpResponseBase:
+    """A rendition or the original, to keep. Not for the cast watching a premiere early
+    (access.can_download): they may stream it, as the page they may open says."""
     video = _visible_video(request, pk)
+    if not access.can_download(request, video):
+        raise Http404("no such download")
     if video.file is None or variant not in DOWNLOADS:
         raise Http404("no such download")
     field_name, label = DOWNLOADS[variant]
@@ -624,7 +650,13 @@ def download(request: HttpRequest, pk: int, variant: str) -> HttpResponseBase:
     return _serve(key_of(field), content_type=content_type, attachment=filename)
 
 
-def _picture_response(key: str) -> HttpResponseBase:
+def _uncached_for_cast(request: HttpRequest, video: Video, cache_control: str) -> str:
+    """`cache_control`, or no-store for a reader who sees the video only as its cast before the
+    premiere (access.sees_only_as_cast): turning that off holds from their next request."""
+    return "no-store" if access.sees_only_as_cast(request, video) else cache_control
+
+
+def _picture_response(key: str, cache_control: str = PICTURE_CACHE_CONTROL) -> HttpResponseBase:
     if not key:
         raise Http404("no picture")
     cached = cache.cached_picture(key)
@@ -635,17 +667,21 @@ def _picture_response(key: str) -> HttpResponseBase:
             pass
         else:
             response = HttpResponse(body, content_type=mimetypes.guess_type(key)[0] or "image/jpeg")
-            response.headers["Cache-Control"] = PICTURE_CACHE_CONTROL
+            response.headers["Cache-Control"] = cache_control
             response.headers["Vary"] = "Cookie"
             return response
-    return _serve(key, content_type="image/jpeg")
+    return _serve(
+        key,
+        content_type="image/jpeg",
+        cache_control=REDIRECT_CACHE_CONTROL if cache_control == PICTURE_CACHE_CONTROL else cache_control,
+    )
 
 
 def _premiere_response(video: Video, level: str, *, cacheable: bool) -> HttpResponseBase:
     """The thumbnail as an upcoming premiere shows it: blurred as `level` says."""
     key = key_of(video.thumbnail)
     if level == PremiereBlur.NONE:
-        return _picture_response(key)
+        return _picture_response(key, PICTURE_CACHE_CONTROL if cacheable else "no-store")
     if not key:
         raise Http404("no picture")
     data = None
@@ -677,9 +713,12 @@ def picture(request: HttpRequest, pk: int, kind: str) -> HttpResponseBase:
         raise Http404("no such picture")
     level = request.GET.get("premiere", "")
     if access.can_see(request, video):
+        cached = not access.sees_only_as_cast(request, video)
         if kind == "thumbnail" and level in PremiereBlur.values:
-            return _premiere_response(video, level, cacheable=True)
-        return _picture_response(key_of(getattr(video, kind)))
+            return _premiere_response(video, level, cacheable=cached)
+        return _picture_response(
+            key_of(getattr(video, kind)), PICTURE_CACHE_CONTROL if cached else "no-store"
+        )
     if kind == "thumbnail" and access.can_see_premiere(video):
         # A URL that names the blur it gets may be kept; any other must not outlive the premiere.
         return _premiere_response(video, video.premiere_blur, cacheable=level == video.premiere_blur)
@@ -871,7 +910,7 @@ def _episode_numbers(request: HttpRequest, video: Video) -> dict[str, list[dict[
     rows = (
         Video.objects.filter(series__isnull=False, deleted_at__isnull=True)
         .exclude(pk=video.pk)
-        .values("series_id", "season", "episode", "title", "published_at", "uploaded_by_id")
+        .values("series_id", "season", "episode", "part", "title", "published_at", "uploaded_by_id")
     )
     numbers: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
@@ -880,6 +919,7 @@ def _episode_numbers(request: HttpRequest, video: Video) -> dict[str, list[dict[
             {
                 "season": row["season"],
                 "episode": row["episode"],
+                "part": row["part"],
                 "title": row["title"] if visible else "Kladde",
             }
         )
@@ -1083,7 +1123,8 @@ def publish(request: HttpRequest, pk: int) -> HttpResponse:
         messages.success(
             request,
             f"{video.title} er udgivet og har premiere {video.premiere_label}. Indtil da kan alle se titlen, "
-            "tidspunktet og miniaturen, men kun du og administratorerne kan åbne den.",
+            "tidspunktet og miniaturen, men kun du og administratorerne"
+            f"{' og de medvirkende' if video.cast_may_preview else ''} kan åbne den.",
         )
     else:
         messages.success(request, f"{video.title} er udgivet.")
@@ -1365,9 +1406,11 @@ DETAIL_LABELS = {
     "released_on": "Udgivelsesdato",
     "premiere_at": "Premiere",
     "premiere_blur": "Miniature før premieren",
+    "cast_preview": "Medvirkende må se den før premieren",
     "series": "Serie",
     "season": "Sæson",
     "episode": "Afsnit",
+    "part": "Del",
     "cast": "Medvirkende",
     "tags": "Tags",
     **{kind: names[0] for kind, names in PICTURES.items()},
@@ -1390,6 +1433,12 @@ def _shown(key: str, value: Any, series_names: dict[int, str]) -> str:  # noqa: 
         return dating.premiere_label(dating.parse_premiere(value)) or str(value)
     if key == "premiere_blur":
         return PremiereBlur(value).label if value in PremiereBlur.values else str(value)
+    if key == "episode" and value == 0:
+        return "0 (trailer)"
+    if key == "part" and isinstance(value, int) and 1 <= value <= PART_MAX:
+        return roman(value)
+    if isinstance(value, bool):
+        return "Ja" if value else "Nej"
     return str(value)
 
 

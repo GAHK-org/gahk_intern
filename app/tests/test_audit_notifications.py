@@ -1,5 +1,5 @@
 """What notifications leave in the audit trail: a resident's settings, and an administrator's message
-to everyone. The notifications themselves, and reading them, leave nothing."""
+to everyone. The notifications themselves, and reading them or marking them done, leave nothing."""
 
 import datetime
 from collections.abc import Callable
@@ -80,7 +80,7 @@ def test_a_message_to_everyone_is_recorded_with_what_it_said(
     assert not sent.entities.exists()  # the notifications themselves are not in the trail
 
 
-def test_notifying_reading_and_purging_leave_no_trail(
+def test_notifying_reading_marking_done_and_purging_leave_no_trail(
     client: Client, make_resident: Callable[..., Resident]
 ) -> None:
     anna = make_resident(email="anna@gahk.dk")
@@ -89,7 +89,10 @@ def test_notifying_reading_and_purging_leave_no_trail(
     client.force_login(anna)
 
     client.get(reverse("notifications:open", args=[row.pk]))
-    client.post(reverse("notifications:mark_all_seen"))
+    for name in ("mark_seen", "mark_done", "mark_not_done"):
+        client.post(reverse(f"notifications:{name}", args=[row.pk]))
+    row.refresh_from_db()
+    assert row.seen_at is not None and row.done_at is None  # each button did its work
     Notification.objects.update(expires_at=timezone.now() - datetime.timedelta(days=60))
     assert tasks.purge_expired_notifications.apply().get() == 1
 

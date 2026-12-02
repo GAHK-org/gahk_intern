@@ -172,14 +172,21 @@ def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     assert uploads.exists()
     assert services.unseen_count(beboer.pk) - uploads.visible().unseen().count() == 4
     assert mine.visible().filter(importance=Importance.KRITISK).exists()
-    assert mine.visible().filter(seen_at__isnull=False).count() == 2
+    assert mine.visible().filter(seen_at__isnull=False).count() == 4
+    assert mine.visible().done().count() == 2
+    # Kritisk: one read but not done, which the dropdown keeps; one done, which it drops.
+    kritisk = mine.visible().filter(importance=Importance.KRITISK)
+    assert kritisk.in_dropdown().filter(seen_at__isnull=False).exists()
+    assert kritisk.done().exists() and not kritisk.done().in_dropdown().exists()
+    done = list(mine.visible().done().order_by("-done_at"))
+    assert done[0].created_at < done[1].created_at, "Færdige sorts by when it was done, not by age"
     assert any(len(n.actors) == 2 for n in mine)  # "Mette og Jonas svarede"
     assert services.purge_expired() == 5  # one long-expired row per documented login
     assert beboer.notification_preferences.filter(push=False).exists()
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)  # still idempotent
     again = Notification.objects.filter(recipient__email="beboer@gahk.dk")
-    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 7
+    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 9
 
 
 @pytest.mark.django_db
@@ -260,6 +267,7 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
     """The mail page needs a mail in every state, and seeding must send none of them (core.demo)."""
     from datetime import timedelta
 
+    from django.conf import settings as django_settings
     from django.core import mail as django_mail
     from django.utils import timezone
 
@@ -296,6 +304,11 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
     failed = list(mails.filter(status=Status.FAILED))
     assert any(outbox.can_send_again(m, now) for m in failed), "a failure to try Send igen on"
     assert any(not m.payload for m in failed), "an old failure the purge has emptied"
+    # Made as the sending code makes them: from the one sender, with a Reply-To and the automatic headers.
+    kept = [m.payload for m in mails.exclude(payload={})]
+    assert kept
+    assert all(p["from_email"].endswith(f"<{django_settings.MAIL_SENDER}>") for p in kept)
+    assert all(p["reply_to"] and p["headers"]["Auto-Submitted"] == "auto-generated" for p in kept)
 
     # Spread over time, so each period filter shows a different set.
     ages = [now - m.created_at for m in mails]
@@ -316,6 +329,54 @@ def test_seed_demo_leaves_no_mail_waiting_for_a_backend_that_really_sends(settin
 
     assert not OutgoingMail.objects.filter(status=OutgoingMail.Status.QUEUED).exists()
     assert OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exists()
+
+
+@pytest.mark.django_db
+def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
+    """`task seed` gives Administration → Mails something in every place: each status in the filter,
+    the bulk mails the rate limit holds back, the mails waiting again, a failure to send again — and
+    the admin summary's MAILS section a failure of last month."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    client = Client()
+    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+
+    page = client.get(reverse("siteadmin:mails")).content.decode()
+
+    for label in ("I kø", "Sendes", "Sendt", "Fejlet", "Udløbet", "Ukendt"):
+        assert label in page
+    assert "3 masseudsendelser venter" in page
+    assert "Prøves igen (2)" in page
+    failed = OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exclude(payload={}).first()
+    assert "Send igen" in client.get(reverse("siteadmin:mail_detail", args=[failed.pk])).content.decode()
+    # Last month's mail in the admin summary, a failure included.
+    from core.admin_summary import compose
+
+    assert "  Fejlet: 1" in compose()[1]
+
+
+@pytest.mark.django_db
+def test_the_seeded_mails_carry_their_groups_sender_and_reply_to(settings: object) -> None:
+    """Made by the code that sends them, the demo's mails go through core.mail's sender logic: the
+    ones still holding their content show the group's name, its Reply-To and the automatic headers."""
+    from core import mail as outbox
+    from core.models import OutgoingMail
+
+    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the outbox test above
+    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    kept = OutgoingMail.objects.exclude(payload={})
+
+    overview = kept.filter(subject__startswith="Ølkælderoversigt", status=OutgoingMail.Status.QUEUED).first()
+    assert overview.payload["from_email"] == f"GAHK Ølkælderen <{settings.MAIL_SENDER}>"  # type: ignore[attr-defined]
+    assert overview.payload["reply_to"] == [settings.OELKAELDER_EMAIL]  # type: ignore[attr-defined]
+    reset = kept.get(kind=OutgoingMail.Kind.INTERACTIVE)
+    assert reset.payload["reply_to"] == [settings.DEFAULT_REPLY_TO]  # type: ignore[attr-defined]
+    assert all(m.payload["headers"] == outbox.AUTOMATIC_HEADERS for m in kept)
 
 
 @pytest.mark.django_db
