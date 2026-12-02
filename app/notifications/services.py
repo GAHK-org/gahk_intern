@@ -22,8 +22,9 @@ so the dropdown is right the moment the request returns.
 
 import datetime
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from django.db import transaction
 from django.db.models import F, Q, QuerySet, Value
@@ -350,6 +351,146 @@ def notify_grouped(
             background=background,
         )
     return row
+
+
+# What a collected row is rendered from: its items, newest first → (title, body, url).
+Render = Callable[[list[dict[str, Any]]], tuple[str, str, str]]
+
+
+def notify_collected(
+    recipients: Recipients,
+    *,
+    category: str,
+    group_key: str,
+    item: dict[str, Any],
+    render: Render,
+    importance: Importance | None = None,
+    exclude: int | None = None,
+    background: bool = True,
+) -> int:
+    """Tell `recipients` about one more ITEM of a group — "Ny på GAHKFlix: A og B" — folding it into
+    each recipient's row for `group_key`. notify_grouped's fan-out sibling: there the row gathers who
+    did something, here it gathers the things themselves (`item`, a dict with at least an "id", kept
+    in `actors`), and the feature renders the row from them. Returns how many residents were told.
+
+    Each recipient's row holds only what THEY were told: the uploader excluded from one item may hold
+    the others, and someone who joined the audience midway starts with the item at hand. An item a
+    recipient's row already holds is skipped for them — no second push, no rewrite — so announcing
+    the same item twice (a retried job) changes nothing. An expired row is revived and starts over.
+    """
+    cat = categories.get(category)
+    level = Importance(importance or cat.importance)
+    now = current_datetime()
+    expires_at = _default_expiry(now)
+    ids = [rid for rid in _ids(recipients) if rid != exclude]
+    if not ids:
+        return 0
+
+    decisions = _decisions(ids, cat, level)
+    reachable = _with_devices(rid for rid, d in decisions.items() if d.push)
+    told: list[Notification] = []
+    # One push payload per distinct rendering: recipients holding the same items share it.
+    pushes: dict[tuple[str, str, str, bool], list[Notification]] = {}
+    with transaction.atomic():
+        existing = {
+            row.recipient_id: row
+            for row in Notification.objects.select_for_update().filter(
+                group_key=group_key, recipient_id__in=ids
+            )
+        }
+        new_rows: list[Notification] = []
+        for rid in ids:
+            decision = decisions[rid]
+            pushed = decision.push and rid in reachable
+            if not (decision.in_app or pushed):
+                continue
+            row = existing.get(rid)
+            live_row = row is not None and row.expires_at > now
+            previous = list(row.actors) if row is not None and live_row else []
+            if any(a.get("id") == item["id"] for a in previous):
+                continue
+            items = [item, *previous][:MAX_ACTORS]
+            title, body, url = render(items)
+            if row is None:
+                row = Notification(recipient_id=rid, group_key=group_key, created_at=now)
+                new_rows.append(row)
+            elif not live_row:
+                row.created_at = now
+            row.actors = items
+            row.category = cat.key
+            row.importance = level
+            row.title = title[:200]
+            row.body = body[:300]
+            row.url = url
+            row.in_app = decision.in_app
+            row.pushed = row.pushed or pushed
+            row.updated_at = now
+            row.expires_at = expires_at
+            # News again: unseen, and back out of the "Færdige" tab.
+            row.seen_at = None
+            row.done_at = None
+            told.append(row)
+            if pushed:
+                pushes.setdefault((row.title, row.body, url, decision.vibrate), []).append(row)
+        for (_title, _body, _url, _vibrate), rows in pushes.items():
+            batch = uuid.uuid4()
+            for row in rows:
+                row.batch = batch
+        updated = [row for row in told if row.pk is not None]
+        if updated:
+            Notification.objects.bulk_update(
+                updated,
+                [
+                    "actors", "category", "importance", "title", "body", "url", "in_app", "pushed",
+                    "created_at", "updated_at", "expires_at", "seen_at", "done_at", "batch",
+                ],
+            )  # fmt: skip
+        # A concurrent fan-out for the same group may have created a row first; that one stands.
+        Notification.objects.bulk_create(new_rows, ignore_conflicts=True)
+    live.inbox_changed(row.recipient_id for row in told if row.in_app)
+
+    deliveries: list[push.Delivery] = []
+    for (title, body, url, vibrate), rows in pushes.items():
+        rids = [row.recipient_id for row in rows]
+        deliveries += _deliveries(
+            rids if vibrate else [],
+            [] if vibrate else rids,
+            title=title,
+            body=body,
+            url=url,
+            batch=rows[0].batch,
+            tag=group_key,
+            importance=level,
+            ttl=push.ttl_until(expires_at),
+        )
+    push.send_many(deliveries, background=background)
+    return len(told)
+
+
+def withdraw_collected(*, category: str, group_prefix: str, item_id: object, render: Render) -> int:
+    """Take one item back out of every collected row holding it (notify_collected): a row left
+    with others is rendered again from them, quietly — no push, its seen state kept — and a row
+    left empty is deleted. Returns how many rows changed. A push already shown cannot be taken back."""
+    rows = [
+        row
+        for row in Notification.objects.filter(category=category, group_key__startswith=group_prefix)
+        if any(a.get("id") == item_id for a in row.actors)
+    ]
+    emptied: list[int] = []
+    kept: list[Notification] = []
+    for row in rows:
+        items = [a for a in row.actors if a.get("id") != item_id]
+        if not items:
+            emptied.append(row.pk)
+            continue
+        title, body, url = render(items)
+        row.actors, row.title, row.body, row.url = items, title[:200], body[:300], url
+        kept.append(row)
+    with transaction.atomic():
+        Notification.objects.filter(pk__in=emptied).delete()
+        Notification.objects.bulk_update(kept, ["actors", "title", "body", "url"])
+    live.inbox_changed(row.recipient_id for row in rows if row.in_app)
+    return len(rows)
 
 
 def mark_seen(rows: QuerySet[Notification]) -> int:
