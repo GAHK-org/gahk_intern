@@ -8,6 +8,8 @@
   <meta name="theme-color" content="#1F5A3A">
   {# When this page's request started: Back compares it with the last write (core/back_navigation.py). #}
   <meta name="gahk-rendered" content="{{ rendered_ms }}">
+  {# Forms saved since the last page: their drafts in this browser can go (core/drafts.py). #}
+  {% if drafts_done and user.is_authenticated %}<meta name="gahk-drafts-done" data-user="{{ user.pk }}" content="{{ drafts_done|join:' ' }}">{% endif %}
   {# The home-screen name on iOS, which reads this rather than the manifest's short_name. #}
   <meta name="apple-mobile-web-app-title" content="GAHK Intern">
   <title>{% block title %}G. A. Hagemanns Kollegium{% endblock %}</title>
@@ -181,14 +183,14 @@
                 <a role="menuitem" href="{% url 'calendars:settings' %}">Kalenderabonnement</a>
               {% endif %}
               <a role="menuitem" href="{% url 'password_change' %}">Skift kodeord</a>
-              <form method="post" action="{% url 'logout' %}">
+              <form method="post" action="{% url 'logout' %}" data-drafts-forget="{{ user.pk }}">
                 {% csrf_token %}<button type="submit" role="menuitem">Log ud</button>
               </form>
             </div>
           </div>
           {# Without JS the menu cannot open, and logging out must never depend on it. #}
           <noscript>
-            <form method="post" action="{% url 'logout' %}" class="inline">
+            <form method="post" action="{% url 'logout' %}" class="inline" data-drafts-forget="{{ user.pk }}">
               {% csrf_token %}<button type="submit" class="btn-top">Log ud</button>
             </form>
           </noscript>

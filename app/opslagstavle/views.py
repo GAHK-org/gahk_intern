@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from core import drafts
 from core.back_navigation import not_a_write
 from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.emoji import EMOJI_SHORTLIST
@@ -303,6 +304,7 @@ def create(request: HttpRequest) -> HttpResponse:
             # The same send arriving twice (a second press during a slow send, a retry) is saved
             # once, and the copy goes where the first went (core.send_once).
             if send.repeated:
+                drafts.submitted(request, drafts.scope("opslagstavle"))
                 return redirect(send.landed or "opslagstavle:board")
             notice = form.save(commit=False)
             notice.author = current_resident(request)
@@ -312,6 +314,7 @@ def create(request: HttpRequest) -> HttpResponse:
         mentioned = services.notify_mentions_in_notice(notice)
         services.notify_new_notice(notice, skip=mentioned)
         live.notice_created(notice)
+        drafts.submitted(request, drafts.scope("opslagstavle"))
         messages.success(request, "Opslaget er slået op.")
         return redirect("opslagstavle:detail", pk=notice.pk)
     return _form_page(request, form, None)
@@ -335,6 +338,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
             sync_images(notice)
         services.notify_mentions_in_notice(notice, old_body)
         live.notice_changed(notice.pk)
+        drafts.submitted(request, drafts.scope("opslagstavle", notice))
         messages.success(request, "Opslaget er opdateret.")
         return redirect("opslagstavle:detail", pk=notice.pk)
     return _form_page(request, form, notice)
@@ -347,6 +351,8 @@ def _form_page(request: HttpRequest, form: NoticeForm, notice: Notice | None) ->
         {
             "form": form,
             "notice": notice,
+            # Where this form's draft is kept in the author's browser (core/drafts.py).
+            "draft_scope": drafts.scope("opslagstavle", notice),
             # Under the textarea, re-drawn as it is typed (views.embedded).
             "embedded": embeds.for_body(request, form["body"].value() or "", compose=True),
             "albums_allowed": embeds.albums_allowed(request),
