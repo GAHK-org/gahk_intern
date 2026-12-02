@@ -112,3 +112,29 @@ def test_reaction_pills_cannot_be_text_selected() -> None:
 
     for prop in ("-webkit-touch-callout:none", "-webkit-user-select:none", "user-select:none"):
         assert prop in rule.replace(" ", ""), f".reaction is missing {prop}"
+
+
+def test_component_buttons_are_exempt_from_the_bare_button_look() -> None:
+    """A class-less <button> looks like .btn, except inside a component that draws its own buttons.
+
+    Those components are listed in the .btn rule in styles.css. A `.thing button { … }` rule whose
+    container is missing from that list would get the green .btn look underneath its own: padding,
+    border, background and radius it never asked for. This checks every stylesheet, since the
+    GAHKFlix and CMS ones style bare buttons too.
+    """
+    css = _css_without_comments()
+    start = css.index(":where(button:not([class]):not(:is(")
+    exempt = set(re.findall(r"\.[a-z][a-z0-9-]*", css[start : css.index(") button))", start)]))
+    assert exempt, "the bare-button exemption list is empty — this check would pass vacuously"
+
+    missing: list[str] = []
+    for sheet in sorted(STYLESHEET.parent.glob("*.css")):
+        text = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.DOTALL)
+        # The container is the class just before " button": `.flix-chips-edit .flix-chip button` -> .flix-chip
+        for container in re.findall(r"(\.[a-z][a-z0-9-]*) button\b", text):
+            if container not in exempt:
+                missing.append(f"{sheet.name}: {container} button")
+    assert not missing, (
+        "These rules style a bare <button> inside a component, so the component must be listed in the\n"
+        "bare-button exemption in styles.css (the .btn rule):\n" + "\n".join(sorted(set(missing)))
+    )

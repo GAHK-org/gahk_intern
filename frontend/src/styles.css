@@ -40,9 +40,8 @@
 }
 
 /* Element defaults. Tailwind's reset strips the browser's own look from links, buttons, form controls,
-   headings and table cells; what a template leaves bare gets its look back here. Buttons are the
-   exception: a bare <button> stays unstyled (toolbars, menus and close crosses build on that), so an
-   action button carries .btn. Anything in a later layer — the components below, utilities — wins. */
+   headings and table cells; what a template leaves bare gets its look back here. A bare <button> gets
+   its look from .btn, below. Anything in a later layer — the components below, utilities — wins. */
 @layer base {
   :root { accent-color: var(--green); }  /* checkboxes, radios, range, progress: house green, not browser blue */
   body { font-family: "Ubuntu", system-ui, "Segoe UI", Roboto, sans-serif; background: var(--paper); color: var(--ink); }
@@ -88,10 +87,23 @@
   .amount-pos { color:var(--pos); } .amount-neg { color:var(--neg); }
   .num { font-variant-numeric: tabular-nums; }
 
-  .btn { display:inline-flex; align-items:center; gap:7px; font:inherit; font-size:14px; font-weight:600; line-height:1.1;
+  /* A <button> with no class is an action button and looks like .btn. The exceptions are the bare
+     buttons a component draws itself (toolbars, menus, close crosses, the banners' links): their
+     containers are listed here. A new `.thing button { … }` rule needs .thing added to the list;
+     test_templates.py fails until it is. :where() keeps the bare selector at no specificity, so any
+     component rule still wins. */
+  .btn, :where(button:not([class]):not(:is(
+      .banner, .user-menu-panel, .push-bar, .msg-del, .file-note, .md-toolbar, .kanban-move,
+      .album-media-controls, .album-notice-close, .album-selection-bar, .album-tag,
+      .flix-upnext-actions, .flix-unsaved, .flix-frame-tools, .flix-scrub-tools, .flix-chip
+    ) button)) {
+    display:inline-flex; align-items:center; gap:7px; font:inherit; font-size:14px; font-weight:600; line-height:1.1;
     border:1px solid transparent; border-radius:var(--radius-sm); padding:8px 15px; cursor:pointer; text-decoration:none;
-    background:var(--green); color:#fff; }
-  .btn:hover { background:var(--green-700); color:#fff; }
+    background:var(--green); color:#fff;
+    &:hover { background:var(--green-700); color:#fff; }
+    &[data-sending]::after { margin-left:0; }  /* the flex gap is the room */
+    &[hidden] { display:none; }  /* display above would beat the hidden attribute */
+  }
   .btn svg { width:16px; height:16px; }
   .btn-secondary { background:var(--surface); border-color:var(--border-strong); color:var(--ink); }
   .btn-secondary:hover { background:var(--surface-2); border-color:var(--faint); color:var(--ink); }
@@ -110,7 +122,6 @@
   button[data-sending]::after { content:""; display:inline-block; vertical-align:-2px; margin-left:7px;
     width:14px; height:14px; box-sizing:border-box; border:2px solid currentColor; border-top-color:transparent;
     border-radius:50%; animation:spinner-spin .8s linear infinite; }
-  .btn[data-sending]::after { margin-left:0; }
   .composer-send[data-sending] { font-size:0; }
   .composer-send[data-sending]::after { margin:0; width:16px; height:16px; vertical-align:middle; }
   @media (prefers-reduced-motion:reduce) { button[data-sending]::after { animation-duration:2.4s; } }
