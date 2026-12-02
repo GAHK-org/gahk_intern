@@ -9,15 +9,19 @@
 //   - not tied to a resident (a session from before this shipped)  -> dropped; logging in links it.
 //   - resident deactivated, deleted, or the kitchen account         -> dropped, and every other
 //     session and "remember me" cookie of the account with it.
-//   - its name, e-mail or real name no longer matches the intranet  -> dropped; logging in again
-//     renames and updates the account (WikiAccount).
+//   - its name or real name no longer matches the intranet          -> dropped; logging in again
+//     renames and updates the account (WikiAccount). The name is the e-mail address; the account
+//     itself carries no e-mail address to compare.
 // When the intranet's database cannot answer, the last known standing stands in, admin rights
 // included: an outage there should not sign everyone out of the wiki. Someone the wiki knows nothing
 // about yet keeps their session without admin rights. Nobody can log in meanwhile.
 //
-// Admin rights are *implicit* groups (onUserEffectiveGroups), never written to user_groups, so they
-// cannot outlive the role. The flip side is that Special:ListUsers does not show them. Groups granted
-// by hand in the wiki are left alone.
+// Admin rights come from the intranet and nowhere else. They are *implicit* groups
+// (onUserEffectiveGroups), never written to user_groups, so they cannot outlive the role; the flip
+// side is that Special:ListUsers does not show them. Admin groups stored in the wiki (ADMIN_GROUPS,
+// granted by hand or left over from the old wiki) are ignored, for every account; the
+// GahkAuthLogin:StripAdminGroups maintenance script removes them once, so the wiki's own lists agree.
+// Other groups (bot, ...) are left alone.
 
 namespace Gahk;
 
@@ -28,6 +32,9 @@ use MediaWiki\User\User;
 
 class GahkSession
 {
+    /** Groups that only the intranet hands out. Stored memberships of these are ignored. */
+    const ADMIN_GROUPS = ['sysop', 'bureaucrat', 'interface-admin', 'suppress'];
+
     /** @var array<int, bool> per wiki user id: are they an admin, for this request */
     private static $admin = [];
 
@@ -64,7 +71,6 @@ class GahkSession
         }
 
         if ($account['name'] !== WikiAccount::nameFor($standing['email'])
-            || $account['email'] !== trim($standing['email'])
             || $account['real_name'] !== WikiAccount::realNameFor($standing)
         ) {
             $reason = 'GahkSession: account out of date with the intranet; log in again';
@@ -77,7 +83,11 @@ class GahkSession
 
     public static function onUserEffectiveGroups($user, &$groups)
     {
-        if (!$user->isRegistered() || !self::enforced()) {
+        if (!self::enforced()) {
+            return;
+        }
+        $groups = array_values(array_diff($groups, self::ADMIN_GROUPS));
+        if (!$user->isRegistered()) {
             return;
         }
         $uid = $user->getId();
@@ -112,9 +122,10 @@ class GahkSession
     }
 
     /**
-     * Only while residents log in through GahkAuthLogin. The break-glass procedure (CUTOVER.md
-     * Phase 5A) comments that provider out to fall back on local passwords, and those accounts are
-     * tied to no resident: checking them would sign the break-glass admin straight out again.
+     * Only while residents log in through GahkAuthLogin. The emergency procedure in LocalSettings.php
+     * swaps that provider for local passwords, to let in an administrator made from the server shell;
+     * that account is tied to no resident and holds its rights as stored groups, so checking it would
+     * sign it straight out again and strip its rights.
      *
      * @return bool
      */

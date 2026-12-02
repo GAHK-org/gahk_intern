@@ -20,14 +20,15 @@
 //    avoids that: a reset takes effect here immediately.
 //
 // 2026-11-18 — accounts follow the resident (WikiAccount): one account per resident, tied to them
-// by id, always named after their current e-mail address and carrying their e-mail and real name.
+// by id, always named after their current e-mail address and carrying their real name (no e-mail).
 // The old login named the account after whatever was typed (e-mail or numeric id) and passed new
 // users through under an md5 placeholder that GahkAuthChangeName renamed afterwards; both are gone.
 // GahkSession keeps a session only as long as the intranet still lets the resident in.
 //
 // NOTE: strict() returns true and this is the only primaryauth provider, so local MediaWiki passwords
-// are disabled — if Postgres is unreachable, nobody can log in, sysops included. See CUTOVER.md for
-// the break-glass procedure.
+// are disabled — if Postgres is unreachable, nobody can log in, administrators included. There is no
+// standing break-glass account; LocalSettings.php says how to make an emergency administrator from
+// the server shell.
 
 namespace Gahk;
 

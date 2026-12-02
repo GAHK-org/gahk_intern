@@ -85,11 +85,13 @@ class WikiAccount
     }
 
     /**
-     * After a login: tie the account to the resident and bring its e-mail and real name up to date.
-     * The e-mail counts as confirmed, since it is the address the intranet already uses.
+     * After a login: tie the account to the resident, bring its real name up to date, and make sure
+     * it carries no e-mail address. The wiki sends no mail and needs none (passwords live in the
+     * intranet), so the address stays in the intranet only; accounts that got one from the old
+     * login, or from an earlier version of this one, lose it here.
      *
      * @param User $user the account that just logged in
-     * @param array $resident with 'id', 'email', 'first_name', 'last_name'
+     * @param array $resident with 'id', 'first_name', 'last_name'
      */
     public static function sync(User $user, array $resident)
     {
@@ -97,12 +99,10 @@ class WikiAccount
         $options->setOption($user, self::LINK, (string)$resident['id']);
         $options->saveOptions($user);
 
-        $email = trim($resident['email']);
         $user->setRealName(self::realNameFor($resident));
-        $user->setEmail($email);
-        if (!$user->isEmailConfirmed()) {
-            $user->setEmailAuthenticationTimestamp(wfTimestampNow());
-        }
+        // Clearing the address also clears its confirmation and any pending confirmation token.
+        $user->setEmail('');
+        $user->setEmailAuthenticationTimestamp(null);
         $user->saveSettings();
     }
 
@@ -110,14 +110,14 @@ class WikiAccount
      * The account as the session check sees it, in one query.
      *
      * @param int $uid
-     * @return array|null ['name', 'real_name', 'email', 'resident' => int|null], or null for no
+     * @return array|null ['name', 'real_name', 'resident' => int|null], or null for no
      *     such account
      */
     public static function load($uid)
     {
         $dbr = MediaWikiServices::getInstance()->getConnectionProvider()->getReplicaDatabase();
         $row = $dbr->newSelectQueryBuilder()
-            ->select(['user_name', 'user_real_name', 'user_email', 'up_value'])
+            ->select(['user_name', 'user_real_name', 'up_value'])
             ->from('user')
             ->leftJoin('user_properties', null, ['up_user = user_id', 'up_property' => self::LINK])
             ->where(['user_id' => (int)$uid])
@@ -129,7 +129,6 @@ class WikiAccount
         return [
             'name' => $row->user_name,
             'real_name' => $row->user_real_name,
-            'email' => $row->user_email,
             'resident' => ctype_digit((string)$row->up_value) ? (int)$row->up_value : null,
         ];
     }

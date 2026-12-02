@@ -13,6 +13,10 @@
 # 2026-11-18 — accounts follow the intranet: one per resident, named after their e-mail, signed out
 # when the intranet no longer lets them in; Netværksgruppen are administrators (GahkAuthLogin).
 #
+# 2026-12-02 — accounts carry no e-mail address, and only the intranet makes administrators: admin
+# groups stored in the wiki are ignored, and there is no standing break-glass account. See the
+# emergency note at $wgAuthManagerAutoConfig.
+#
 # Everything else is unchanged from the legacy configuration.
 
 # Protect against web entry
@@ -77,7 +81,9 @@ $wgLogo = "$wgScriptPath/resources/assets/logo.png";
 ## UPO means: this is also a user preference option
 
 $wgEnableEmail = true;
-$wgEnableUserEmail = true; # UPO
+# No user-to-user e-mail (Special:EmailUser): accounts carry no address (GahkAccountSync), and the
+# intranet is the one place that holds it.
+$wgEnableUserEmail = false; # UPO
 
 $wgEmergencyContact = "it@gahk.dk";
 $wgPasswordSender = "it@gahk.dk";
@@ -130,7 +136,7 @@ $wgDiff3 = "";
 # The following permissions were set based on your choice in the installer.
 # NOTE: read=false means the wiki is fully private — anonymous users cannot read any page. Combined
 # with GahkAuthLogin being the only primaryauth provider and strict()===true, an unreachable Postgres
-# locks everyone out, sysops included. See CUTOVER.md Phase 5A for the break-glass procedure.
+# locks everyone out, administrators included. See the emergency note at $wgAuthManagerAutoConfig.
 $wgGroupPermissions['*']['read'] = false;
 $wgGroupPermissions['*']['edit'] = false;
 
@@ -139,8 +145,9 @@ $wgGroupPermissions['*']['edit'] = false;
 # Add more configuration options below.
 
 $wgGroupPermissions['*']['createaccount'] = false;
-# E-mail and real name come from the intranet at every login (GahkAccountSync); an edit here would
-# only be overwritten, and until then would sign the resident out on every page (GahkSession).
+# The real name comes from the intranet at every login, and the e-mail address is cleared
+# (GahkAccountSync); an edit here would only be undone, and a changed real name would sign the
+# resident out on every page until then (GahkSession).
 $wgGroupPermissions['*']['editmyprivateinfo'] = false;
 $wgGroupPermissions['*']['autocreateaccount'] = true;
 $wgGroupPermissions['sysop']['createaccount'] = true;
@@ -186,9 +193,28 @@ $wgAuthManagerAutoConfig = [
         ],
     ],
     'primaryauth'   => [
-        // Comment this entry out and reload to fall back to local MediaWiki passwords — the
-        // break-glass path when Postgres is unreachable. See CUTOVER.md Phase 5A. The per-request
-        // resident check and the Netværksgruppen admin rights (GahkSession) switch off with it.
+        // There is no standing break-glass account: only the intranet makes administrators, and
+        // admin groups stored in the wiki are ignored while this entry is here (GahkSession).
+        //
+        // EMERGENCY ONLY. If Postgres is down, fix Postgres. If you must have a wiki administrator
+        // meanwhile, from the server shell:
+        //   1. In the running container's /var/www/html/LocalSettings.php, remove 'gahk' below and
+        //      uncomment 'local', then `apache2ctl graceful` (PHP caches this file for a minute).
+        //      Nobody can log in with the intranet until it is switched back; the per-request
+        //      resident check and the Netværksgruppen admin rights switch off with it, and stored
+        //      groups count again. A redeploy switches it back by itself.
+        //   2. docker exec -u www-data <wiki container> \
+        //        php maintenance/run.php createAndPromote Nødadmin --sysop --interface-admin
+        //      (it asks for a password), and log in as Nødadmin.
+        //   3. Afterwards, switch the two entries back (or redeploy), then remove its rights:
+        //        php maintenance/run.php GahkAuthLogin:stripAdminGroups
+        //      Once 'gahk' is back the account cannot log in or keep a session anyway.
+        // 'local' => [
+        //     'class' => MediaWiki\Auth\LocalPasswordPrimaryAuthenticationProvider::class,
+        //     'args'  => [['loginOnly' => false]],
+        //     'services' => ['DBLoadBalancerFactory'],
+        //     'sort'  => 0,
+        // ],
         'gahk' => [
             'class'    => Gahk\GahkAuthLogin::class,
             // Required since 1.43: the parent provider's constructor takes the DB connection provider.
@@ -205,12 +231,8 @@ $wgAuthManagerAutoConfig = [
             'class' => MediaWiki\Auth\ResetPasswordSecondaryAuthenticationProvider::class,
             'sort'  => 100,
         ],
-        MediaWiki\Auth\EmailNotificationSecondaryAuthenticationProvider::class => [
-            'class'    => MediaWiki\Auth\EmailNotificationSecondaryAuthenticationProvider::class,
-            'services' => ['DBLoadBalancerFactory'],
-            'sort'     => 200,
-        ],
-        // Ties the account to its resident and copies their e-mail and real name onto it.
+        // No EmailNotificationSecondaryAuthenticationProvider: accounts carry no e-mail address.
+        // Ties the account to its resident, copies their real name onto it, and clears its e-mail.
         \Gahk\GahkAccountSync::class                                           => [
             'class' => \Gahk\GahkAccountSync::class,
             'sort'  => 0,

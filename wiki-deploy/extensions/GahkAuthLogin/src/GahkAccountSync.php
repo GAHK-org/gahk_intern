@@ -1,7 +1,8 @@
 <?php
 
 // Runs after every successful login, once MediaWiki has the account (creating it on a first login):
-// ties it to the resident GahkAuthLogin authenticated, and copies their e-mail and real name onto it.
+// ties it to the resident GahkAuthLogin authenticated, copies their real name onto it, and clears any
+// e-mail address it carries (WikiAccount::sync).
 // Replaces GahkAuthChangeName, which renamed accounts by overwriting user_name here — past the point
 // where a proper rename (which resets the session token) can still happen; WikiAccount::prepareLogin
 // renames before the account is loaded instead.
