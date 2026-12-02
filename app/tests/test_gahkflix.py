@@ -298,6 +298,18 @@ def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
 # --- Uploading and processing -------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("video_id", ["abc", [], {}, [1], {"id": 1}, True, 1.5])
+def test_upload_start_rejects_malformed_video_ids(member: Resident, video_id: object) -> None:
+    response = client_for(member).post(
+        reverse("gahkflix:upload_begin"),
+        {"video": video_id, "name": "clip.mp4", "size": 1, "type": "video/mp4"},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"error": "Ugyldigt video-id."}
+
+
 def test_upload_is_encoded_and_offers_frames(
     admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:

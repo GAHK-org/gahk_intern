@@ -772,7 +772,7 @@ def test_picking_pictures_pages_through_a_big_album(
     assert "data-pictures-picked" not in third and "Vis flere" not in third
 
 
-@pytest.mark.parametrize("query", [{"side": "0"}, {"side": "x"}, {"side": "-1"}])
+@pytest.mark.parametrize("query", [{"side": "0"}, {"side": "x"}, {"side": "-1"}, {"side": "1" * 5000}])
 def test_picking_pictures_refuses_what_is_no_page(beboer: Resident, query: dict[str, str]) -> None:
     party = album()
 

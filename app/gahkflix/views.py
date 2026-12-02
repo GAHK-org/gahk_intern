@@ -819,8 +819,15 @@ def upload_begin(request: HttpRequest) -> JsonResponse:
     data = _json_body(request)
     resident = current_resident(request)
     video = None
-    if data.get("video"):
-        video = Video.objects.filter(pk=data["video"]).first()
+    video_id = data.get("video")
+    if video_id is not None:
+        if isinstance(video_id, bool) or not isinstance(video_id, (int, str)):
+            return _error("Ugyldigt video-id.")
+        try:
+            video_id = int(video_id)
+        except ValueError:
+            return _error("Ugyldigt video-id.")
+        video = Video.objects.filter(pk=video_id).first()
         if video is None or not access.can_upload_revision(request, video):
             return _error("Du kan ikke uploade en ny version af den video.", 403)
     try:

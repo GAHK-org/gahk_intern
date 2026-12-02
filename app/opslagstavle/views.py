@@ -564,11 +564,12 @@ def embed_album_pictures(request: HttpRequest, pk: int) -> HttpResponse:
     """`Vælg billeder` on an album's widget in the composer (form.html): the pictures its mosaic may
     show, `?side=` a page at a time, and on the first page those picked now (`?valgt=88,91`)."""
     page = request.GET.get("side", "1")
-    context = (
-        embeds.album_featuring(pk, int(page), request.GET.get("valgt", ""))
-        if embeds.albums_allowed(request) and page.isdecimal() and 0 < int(page) < 10_000
-        else None
-    )
+    if not embeds.albums_allowed(request) or len(page) > 4 or not page.isdecimal():
+        raise Http404
+    page_number = int(page)
+    if page_number == 0:
+        raise Http404
+    context = embeds.album_featuring(pk, page_number, request.GET.get("valgt", ""))
     if context is None:
         raise Http404
     template = "_embed_pictures.html" if "picked" in context else "_embed_pictures_page.html"
