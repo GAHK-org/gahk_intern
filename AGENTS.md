@@ -34,8 +34,13 @@ Each Django app under `app/` owns its data and its rules. The full rules are in
 - CI's **Architecture** workflow compares the PR with its base. Its summary lists what the PR adds.
 
 The checks are not required to pass yet: dev has many old findings. **Do not add new ones.** If
-you touch code with an old finding and the fix is small, fix it. When a rule truly does not fit,
-say so in the PR description instead of working around it.
+you touch code with an old finding and the fix is small, fix it. **Moving or renaming a file counts
+as touching it:** its old findings show up as new in CI, so make the moved code follow the rules in
+the same PR. When a rule truly does not fit, say so in the PR description instead of working around
+it.
+
+New runtime findings in CI's summary do not fail the check (tests you add can reveal old
+crossings), but if your change made them, fix them.
 
 **Temporary, until the end of January 2027:** the Architecture workflow fails only on *new*
 findings (`--fail-on new` in `.github/workflows/architecture.yml`) and is not a required check.

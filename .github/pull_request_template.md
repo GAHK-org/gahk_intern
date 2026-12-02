@@ -32,6 +32,7 @@
 
 - [ ] Migrations added if models changed (`task makemigrations`) and they apply cleanly (`task migrate`)
 - [ ] No secrets committed — new config comes from the environment (`.env` / vault), not source
+- [ ] No new architecture findings: `task architecture`, and the Architecture workflow's summary (spec/architecture.md)
 - [ ] Docs updated if behaviour/config/deploy changed (README / DEPLOY.md / spec)
 - [ ] User-facing text is in Danish where appropriate
 
