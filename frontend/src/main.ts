@@ -14,7 +14,6 @@ import "./live-region"; // elements that re-draw themselves on a live signal (no
 import "./bell"; // the top bar's notification bell, live (no-op without one)
 import "./opslagstavle-live"; // opslagstavlen's board: live cards and the "nye opslag" banner
 import "./opslagstavle"; // opslagstavlen Markdown toolbar + image upload (no-op elsewhere)
-import "./gahkflix-embed"; // a film in a post: its picture follows the mouse (no-op without one)
 import "./comments"; // "Svar" under a comment on opslagstavlen and begivenheder (no-op elsewhere)
 import "./highlight"; // marks a board search's words in the cards (no-op without a search)
 import "./events"; // begivenheder guest-list picker (no-op elsewhere)

@@ -566,26 +566,14 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 }
 /* margin, radius and max-width undo a post's .prose-gahk img, which an embed is drawn inside. */
 .flix-embed-img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; max-width: none; margin: 0; border-radius: 0; object-fit: cover; object-position: center 20%; transition: transform .6s ease; }
-.flix-embed:hover .flix-embed-img { transform: scale(1.03); }
-/* With a mouse, the picture leans in further and follows it. gahkflix-embed.ts puts the cursor's place
-   on the picture as --flix-pan-x and -y, -0.5 to 0.5 from the middle, and the picture moves the other
-   way, so the part under the cursor comes into view. The smoothing is CSS's: the three numbers are
-   registered (@property), so they animate themselves. The zoom eases in and out, the pan glides after
-   the cursor, and the transform is drawn from wherever they are at the time. As the pan is scaled by
-   the zoom of that moment, the picture never moves further than the zoom leaves room for, so no edge
-   shows, even halfway through. Every film does it, an upcoming premiere the reader may not open too
-   (its blurred thumbnail), and also with the system's reduced motion: it follows the hand that moves
-   the mouse, never moves by itself, and holds still while the mouse does. Not on touch screens, where
-   a tap opens the film and there is no cursor to follow. */
-@property --flix-zoom { syntax: "<number>"; inherits: false; initial-value: 1; }
-@property --flix-pan-x { syntax: "<number>"; inherits: false; initial-value: 0; }
-@property --flix-pan-y { syntax: "<number>"; inherits: false; initial-value: 0; }
-@media (hover: hover) and (pointer: fine) {
-  .flix-embed .flix-embed-img, .flix-embed:hover .flix-embed-img {
-    transform: translate(calc(var(--flix-pan-x) * (1 - var(--flix-zoom)) * 100%), calc(var(--flix-pan-y) * (1 - var(--flix-zoom)) * 100%)) scale(var(--flix-zoom));
-    transition: --flix-zoom .6s ease, --flix-pan-x .8s cubic-bezier(.22, .61, .36, 1), --flix-pan-y .8s cubic-bezier(.22, .61, .36, 1);
-  }
-  .flix-embed:hover .flix-embed-img { --flix-zoom: 1.08; }
+/* With a mouse, the picture leans in slightly on hover, and eases back out when the mouse leaves. Every
+   film does it, an upcoming premiere the reader may not open too (its blurred thumbnail). Also with
+   the system's reduced motion (styles.css leaves this transition alone): a small zoom the reader's
+   own mouse asks for. Not on touch screens, where a tap opens the film and a zoom would stay behind
+   on a premiere that opens nothing. Nor in the narrow layout (below), where the picture is a banner
+   above the words and a larger picture would spill over them. */
+@media (hover: hover) and (pointer: fine) and (min-width: 641px) {
+  .flix-embed:hover .flix-embed-img { transform: scale(1.05); }
 }
 .flix-embed::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(77deg, rgba(0,0,0,.86) 0%, rgba(0,0,0,.42) 48%, rgba(0,0,0,0) 72%), linear-gradient(0deg, rgba(20,20,20,.92) 0%, rgba(20,20,20,0) 45%); }
 .flix-embed-logo { position: absolute; top: 14px; left: 20px; font-family: var(--flix-wordmark); font-size: 26px; line-height: 1; letter-spacing: .02em; color: var(--flix-red); text-shadow: 0 2px 10px rgba(0,0,0,.45); }
@@ -602,8 +590,8 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-embed-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .flix-embed .flix-btn { padding: 8px 18px; font-size: 15px; }
 .flix-embed .flix-btn-play { position: relative; z-index: 1; }
-/* An upcoming premiere the reader may not open: the picture still leans in and pans (above), but the
-   cursor promises nothing to open. On the board's feed the whole post card is a link with the hand
+/* An upcoming premiere the reader may not open: the picture still leans in (above), but the cursor
+   promises nothing to open. On the board's feed the whole post card is a link with the hand
    cursor (.notice-card.is-clickable), and the widget, drawn above that link, would inherit the hand
    while a click on it opens nothing. */
 .flix-embed.is-premiere:not(:has(a.flix-embed-title)) { cursor: default; }
@@ -617,4 +605,3 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
   .flix-embed-title { font-size: 25px; }
   .flix-embed-desc { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .flix-embed-img { transition: none; } }
