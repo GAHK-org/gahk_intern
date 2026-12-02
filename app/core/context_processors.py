@@ -24,10 +24,11 @@ NavItem = tuple[str, str, str]  # (url, label, icon-key from the base.html sprit
 NavSection = tuple[str, list[NavItem]]
 
 
-def _nav_intern(request: HttpRequest, roles: frozenset[str], user_pk: int) -> list[NavSection]:
+def nav_sections(request: HttpRequest, roles: frozenset[str], user_pk: int) -> list[NavSection]:
     """Internal menu grouped into sidebar sections: what this request's permissions open, each feature
     also behind its rollout gate where it has one. Each item is (url, label, icon); empty sections
-    are dropped. Honours the preview (request.user.has_perm, residents.Account.has_perm)."""
+    are dropped. The site-wide search reads it too (search.sources.pages). Honours the preview
+    (request.user.has_perm, residents.Account.has_perm)."""
 
     def opens(feature: Feature, action: str = "view") -> bool:
         return request.user.has_perm(f"access.{feature}_{action}")
@@ -164,7 +165,7 @@ def navigation(request: HttpRequest) -> dict[str, object]:
     authed = request.user.is_authenticated
     roles = request_roles(request) if authed else frozenset()
     previewer = can_preview(request.user) if authed else False
-    nav_intern = _nav_intern(request, roles, request.user.pk or 0) if authed else []
+    nav_intern = nav_sections(request, roles, request.user.pk or 0) if authed else []
     previewed = previewed_roles(request) if previewer else None
     ctx: dict[str, object] = {
         "public_site_url": settings.PUBLIC_SITE_URL,
