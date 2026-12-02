@@ -289,6 +289,8 @@ def test_seed_demo_fills_drive_for_every_login() -> None:
     older = periods[current.previous().previous().start]
     assert File.objects.filter(folder__path__startswith=now_folder.path).count() >= 4
     assert viewer("regnskab@gahk.dk").level(now_folder) == Level.WRITE
+    # The period before, whatever today's date: they were in the group then too (drive.demo).
+    assert viewer("regnskab@gahk.dk").level(periods[current.previous().start]) == Level.WRITE
     assert viewer("regnskab@gahk.dk").level(older) == Level.READ
     assert viewer("formand@gahk.dk", oversees=True).level(now_folder) == Level.META
     assert viewer("formand@gahk.dk", oversees=True).level(older) == Level.READ
