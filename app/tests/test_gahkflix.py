@@ -3216,3 +3216,163 @@ def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
     assert response.status_code == 200
     assert response.context["form"]["cast_preview"].value() is True
     assert VideoDetailsForm(posted, video=video)["cast_preview"].value() is True
+
+
+# --- Subtitle files an editor uploads ------------------------------------------------------------
+
+SRT = (
+    b"1\r\n00:00:01,000 --> 00:00:02,500\r\nHej <i>med</i> dig\r\n\r\n"
+    b"2\r\n00:00:03,000 --> 00:00:04,000\r\nTo linjer\r\nher\r\n"
+)
+
+
+def _post_subtitles(
+    client: Client, video: Video, content: bytes | None, name: str = "film.srt", **fields: str
+) -> Any:  # noqa: ANN401
+    data: dict[str, Any] = {"language": "dan", "title": "", **fields}
+    if content is not None:
+        data["file"] = SimpleUploadedFile(name, content, content_type="application/octet-stream")
+    return client.post(reverse("gahkflix:subtitle_upload", args=[video.pk]), data, follow=True)
+
+
+def _errors(response: Any) -> list[str]:  # noqa: ANN401
+    return [str(m) for m in response.context["messages"] if m.level_tag == "error"]
+
+
+def test_subtitle_files_are_read_as_webvtt() -> None:
+    from gahkflix import subtitle_files
+
+    vtt = subtitle_files.webvtt(subtitle_files.parse(SRT, "film.srt"))
+    assert vtt == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHej <i>med</i> dig\n\n"
+        "00:00:03.000 --> 00:00:04.000\nTo linjer\nher\n"
+    )
+    # WebVTT: hours left out, a header, a note and cue settings, and a name before a cue.
+    cues = subtitle_files.parse(
+        b"\xef\xbb\xbfWEBVTT - tekst\n\nNOTE ignored\n\nintro\n01:02.5 --> 01:03.000 align:start line:90%\nHej\n",
+        "film.vtt",
+    )
+    assert [(c.start, c.end, c.text, c.settings) for c in cues] == [
+        (62.5, 63.0, "Hej", "align:start line:90%")
+    ]
+    # Windows-1252, as Danish SRT files often are.
+    assert (
+        subtitle_files.parse("1\n00:00:01,000 --> 00:00:02,000\nÆblegrød\n".encode("cp1252"), "a.srt")[0].text
+        == "Æblegrød"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "name", "message"),
+    [
+        (SRT, "film.ass", "Kun SRT- og WebVTT-filer"),
+        (b"\x00\x01binary", "film.srt", "ikke en tekstfil"),
+        (b"just some text\n", "film.srt", "mangler en tidslinje"),
+        (b"", "film.srt", "ingen undertekster"),
+        (b"1\n00:00:05,000 --> 00:00:01,000\nBagvendt\n", "film.srt", "slutter, før den begynder"),
+        (b"1\n00:00:aa --> 00:00:01,000\nx\n", "film.srt", "ikke kan læses"),
+        (SRT, "film.vtt", "skal begynde med linjen"),
+    ],
+)
+def test_subtitle_files_that_are_not_are_refused(content: bytes, name: str, message: str) -> None:
+    from gahkflix import subtitle_files
+
+    with pytest.raises(ValidationError) as caught:
+        subtitle_files.parse(content, name)
+    assert message in caught.value.messages[0]
+
+
+def test_an_editor_adds_subtitles_and_viewers_play_them(
+    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    video = make_video(admin)
+    response = _post_subtitles(client_for(admin), video, SRT, title="Kommentarer")
+    assert _errors(response) == []
+    track = VideoSubtitle.objects.get()
+    assert track.is_uploaded and track.language == "dan" and track.title == "Kommentarer"
+    assert track.track.name.startswith(f"gahkflix/{video.uuid}/")
+    assert track.track.name in services.referenced_keys()
+    event = video.events.get(kind=VideoEvent.Kind.EDITED)
+    assert event.actor_id == admin.pk
+    assert event.changes == {"subtitles": {"before": "", "after": "Dansk (Kommentarer)"}}
+
+    # Anyone who may see the video gets it in the player and can load it.
+    viewer = client_for(plain)
+    config = viewer.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert [(t["label"], t["language"]) for t in config["subtitles"]] == [("Dansk (Kommentarer)", "dan")]
+    served = viewer.get(config["subtitles"][0]["url"])
+    assert served.status_code == 200 and served["Content-Type"].startswith("text/vtt")
+    assert served.content.decode().startswith("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHej <i>med</i> dig")
+
+    # The edit page lists it, and it can be deleted again.
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert "Dansk (Kommentarer)" in page.content.decode() and "uploadet" in page.content.decode()
+    with django_capture_on_commit_callbacks(execute=True):
+        client_for(admin).post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    assert not VideoSubtitle.objects.exists()
+    assert not get_video_storage().exists(track.track.name)
+
+
+def test_only_editors_add_or_delete_subtitles(admin: Resident, plain: Resident, member: Resident) -> None:
+    video = make_video(admin)
+    assert _post_subtitles(client_for(plain), video, SRT).status_code == 403
+    assert not VideoSubtitle.objects.exists()
+    # An administrator who did not upload it may (Fotogruppen counts as one in GAHKFlix).
+    assert _errors(_post_subtitles(client_for(member), video, SRT)) == []
+    track = VideoSubtitle.objects.get()
+    response = client_for(plain).post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    assert response.status_code == 403
+    assert VideoSubtitle.objects.exists()
+    # A draft is not even visible to others; nor to their uploads.
+    draft = make_video(admin, title="Kladde", published=False)
+    assert _post_subtitles(client_for(plain), draft, SRT).status_code in (403, 404)
+    # GET does nothing.
+    assert client_for(admin).get(reverse("gahkflix:subtitle_upload", args=[video.pk])).status_code == 405
+
+
+def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) -> None:  # noqa: ANN401
+    video = make_video(admin)
+    client = client_for(admin)
+    assert _errors(_post_subtitles(client, video, None)) == ["Vælg en undertekstfil."]
+    assert "Kun SRT- og WebVTT-filer" in _errors(_post_subtitles(client, video, SRT, name="film.txt"))[0]
+    settings.GAHKFLIX_SUBTITLE_MAX_KB = 1
+    big = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * 2000 + b"\n"
+    assert _errors(_post_subtitles(client, video, big)) == ["Undertekstfilen må højst fylde 1 kB."]
+    assert _errors(_post_subtitles(client, video, SRT, language="xxx"))  # not a language offered
+    assert not VideoSubtitle.objects.exists()
+    assert not video.events.filter(kind=VideoEvent.Kind.EDITED).exists()
+
+
+def test_the_files_own_subtitles_cannot_be_deleted_and_the_count_is_capped(admin: Resident) -> None:
+    video = make_video(admin)
+    assert video.file is not None
+    own = VideoSubtitle(file=video.file, position=0, language="eng")
+    own.track.save("1-eng.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"), save=False)
+    own.save()
+    client = client_for(admin)
+    response = client.post(reverse("gahkflix:subtitle_delete", args=[video.pk, own.pk]), follow=True)
+    assert _errors(response) == ["Underteksterne fra selve videofilen kan ikke slettes."]
+    assert VideoSubtitle.objects.filter(pk=own.pk).exists()
+    for _ in range(services.MAX_UPLOADED_SUBTITLES):
+        assert _errors(_post_subtitles(client, video, SRT)) == []
+    assert "allerede 10 uploadede" in _errors(_post_subtitles(client, video, SRT))[0]
+    # After the file's own track, in the order added.
+    assert [t.position for t in video.file.subtitles.all()] == list(range(11))
+
+
+def test_uploaded_subtitles_go_on_with_a_new_version(
+    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    client = client_for(admin)
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client, mp4_bytes())
+    video = Video.objects.get()
+    assert _errors(_post_subtitles(client, video, SRT)) == []
+    track = VideoSubtitle.objects.get()
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client, other_clip(), name="revy-v2.mp4", video=video)
+    video.refresh_from_db()
+    assert video.file is not None and video.file.original_name == "revy-v2.mp4"
+    track.refresh_from_db()
+    assert track.file_id == video.file.pk
+    assert get_video_storage().exists(track.track.name)

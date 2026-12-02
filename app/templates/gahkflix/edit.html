@@ -275,6 +275,39 @@
           {% endif %}
         </section>
 
+        {# --- Subtitles ------------------------------------------------------------------------- #}
+        {% if video.file %}
+          <section class="flix-panel" id="undertekster">
+            <h2>Undertekster</h2>
+            {% if subtitle_tracks %}
+              <ul class="flix-subtitle-list">
+                {% for entry in subtitle_tracks %}
+                  <li>
+                    <span>{{ entry.label }} <span class="muted">· {% if entry.track.is_uploaded %}uploadet{% else %}fra videofilen{% endif %}</span></span>
+                    {% if entry.track.is_uploaded %}
+                      <form method="post" action="{% url 'gahkflix:subtitle_delete' video.pk entry.track.pk %}" data-flix-confirm="Slet underteksterne »{{ entry.label }}«?">{% csrf_token %}
+                        <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Slet</button>
+                      </form>
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="muted">Videoen har ingen undertekster endnu.</p>
+            {% endif %}
+            <form method="post" action="{% url 'gahkflix:subtitle_upload' video.pk %}" enctype="multipart/form-data" class="flix-form">{% csrf_token %}
+              <label for="{{ subtitle_form.file.id_for_label }}">{{ subtitle_form.file.label }}</label>
+              {{ subtitle_form.file }}
+              <div class="flix-form-row">
+                <div><label for="{{ subtitle_form.language.id_for_label }}">{{ subtitle_form.language.label }}</label>{{ subtitle_form.language }}</div>
+                <div><label for="{{ subtitle_form.title.id_for_label }}">{{ subtitle_form.title.label }}</label>{{ subtitle_form.title }}</div>
+              </div>
+              <span class="flix-help">SRT- eller WebVTT-fil (.srt eller .vtt), højst {{ subtitle_max_kb }} kB. Tidskoderne skal passe til videoen, som den er nu. Underteksterne kommer i afspillerens menu under det valgte sprog, og en beskrivelse som »Kommentarer« skrives efter sproget. Følger med, hvis der uploades en ny version af filen.</span>
+              <button class="flix-btn flix-btn-small" type="submit">Tilføj undertekster</button>
+            </form>
+          </section>
+        {% endif %}
+
         {# --- A new version --------------------------------------------------------------------- #}
         {% if can_upload_revision and not processing %}
           <section id="ny-version">

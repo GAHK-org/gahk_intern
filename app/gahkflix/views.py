@@ -37,8 +37,8 @@ from core.media import REDIRECT_CACHE_CONTROL
 from residents.models import Resident
 from residents.permissions import current_resident
 
-from . import access, cache, dating, encoding, services
-from .forms import DeletionRequestForm, SeriesForm, VideoDetailsForm, VoteForm
+from . import access, cache, dating, encoding, services, subtitle_files
+from .forms import DeletionRequestForm, SeriesForm, SubtitleUploadForm, VideoDetailsForm, VoteForm
 from .models import (
     MAX_DRAFTS,
     PART_MAX,
@@ -58,6 +58,7 @@ from .models import (
     roman,
 )
 from .storage import STREAM_URL_TTL, get_video_storage, presigned_post, signed_url, stored_size
+from .subtitle_files import subtitle_label as _subtitle_label
 from .templatetags.gahkflix import picture_url
 from .uploads import UploadTicket, max_upload_bytes
 
@@ -445,29 +446,6 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 QUALITY_LABELS = {"fullhd": "Full HD", "hd": "HD"}
-
-# A subtitle track's language as the player's menu names it, by the ISO 639-2 code the file gives
-# (both the bibliographic and the terminological one where they differ).
-LANGUAGE_NAMES = {
-    "dan": "Dansk", "eng": "Engelsk", "swe": "Svensk", "nor": "Norsk", "nob": "Norsk",
-    "nno": "Nynorsk", "isl": "Islandsk", "ice": "Islandsk", "fao": "Færøsk", "fin": "Finsk",
-    "deu": "Tysk", "ger": "Tysk", "fra": "Fransk", "fre": "Fransk", "spa": "Spansk", "ita": "Italiensk",
-    "nld": "Hollandsk", "dut": "Hollandsk", "por": "Portugisisk", "pol": "Polsk", "rus": "Russisk",
-    "ukr": "Ukrainsk", "tur": "Tyrkisk", "ara": "Arabisk", "zho": "Kinesisk", "chi": "Kinesisk",
-    "jpn": "Japansk", "kor": "Koreansk", "grc": "Oldgræsk", "ell": "Græsk", "gre": "Græsk",
-    "lat": "Latin",
-}  # fmt: skip
-
-
-def _subtitle_label(track: VideoSubtitle, number: int) -> str:
-    """ "Dansk", "Engelsk (Kommentarspor)", "Dansk – kun tvungne"; "Spor 2" when the file says nothing."""
-    language = LANGUAGE_NAMES.get(track.language.lower(), track.language)
-    title = track.title.strip()
-    if language and title and title.lower() != language.lower():
-        label = f"{language} ({title})"
-    else:
-        label = language or title or f"Spor {number}"
-    return f"{label} – kun tvungne" if track.is_forced else label
 
 
 def _subtitle_tracks(video_file: VideoFile, video: Video) -> list[dict[str, Any]]:
@@ -1006,8 +984,67 @@ def _edit_page(request: HttpRequest, video: Video, form: VideoDetailsForm) -> Ht
             "episode_numbers": _episode_numbers(request, video),
             "upload_config": _upload_config(video),
             "max_gb": max_upload_bytes() / 1024**3,
+            "subtitle_form": SubtitleUploadForm(),
+            "subtitle_tracks": [
+                {"track": track, "label": _subtitle_label(track, number)}
+                for number, track in enumerate(video.file.subtitles.all() if video.file else [], start=1)
+            ],
+            "subtitle_max_kb": subtitle_files.max_bytes() // 1024,
         },
     )
+
+
+SUBTITLES_ANCHOR = "#undertekster"
+
+
+@access.access_required
+@require_POST
+def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
+    """An SRT or WebVTT file as one more subtitle track of the video (services.add_subtitle)."""
+    video = _editable(request, pk)
+    form = SubtitleUploadForm(request.POST, request.FILES)
+    target = f"{reverse('gahkflix:edit', args=[video.pk])}{SUBTITLES_ANCHOR}"
+    if not form.is_valid():
+        for errors in form.errors.values():
+            for message in errors:
+                messages.error(request, str(message))
+        return redirect(target)
+    try:
+        data = subtitle_files.read_upload(form.cleaned_data["file"])
+        subtitle = services.add_subtitle(
+            video,
+            data,
+            form.cleaned_data["language"],
+            form.cleaned_data["title"],
+            current_resident(request),
+        )
+    except ValidationError as exc:
+        for message in exc.messages:
+            messages.error(request, message)
+        return redirect(target)
+    messages.success(
+        request, f"Underteksterne »{_subtitle_label(subtitle, subtitle.position + 1)}« er tilføjet."
+    )
+    return redirect(target)
+
+
+@access.access_required
+@require_POST
+def subtitle_delete(request: HttpRequest, pk: int, track: int) -> HttpResponse:
+    """Take an uploaded subtitle track away again."""
+    video = _editable(request, pk)
+    if video.file is None:
+        raise Http404("no file")
+    subtitle = get_object_or_404(VideoSubtitle, pk=track, file=video.file)
+    label = _subtitle_label(subtitle, subtitle.position + 1)
+    try:
+        services.remove_subtitle(video, subtitle, current_resident(request))
+    except ValidationError as exc:
+        for message in exc.messages:
+            messages.error(request, message)
+    else:
+        messages.success(request, f"Underteksterne »{label}« er slettet.")
+    return redirect(f"{reverse('gahkflix:edit', args=[video.pk])}{SUBTITLES_ANCHOR}")
 
 
 @access.access_required
@@ -1402,6 +1439,7 @@ def request_picture(request: HttpRequest, pk: int, kind: str) -> HttpResponseBas
 # What each detail is called where a change to it is shown: a proposal, the history.
 DETAIL_LABELS = {
     "title": "Titel",
+    "subtitles": "Undertekster",
     "description": "Beskrivelse",
     "released_on": "Udgivelsesdato",
     "premiere_at": "Premiere",
