@@ -16,9 +16,10 @@ migrations are exempt. A cascade issued by Django's deletion collector is judged
 `delete()` started it: the app that declared `on_delete` agreed to it.
 
 Reporting only, by default: findings are listed at the end of the run and, with
-ARCHITECTURE_REPORT=<path>, written as JSON for CI (.github/workflows/architecture.yml). With
-ARCHITECTURE_STRICT=1 a test that makes a new finding fails. Never loaded outside pytest, so
-production pays nothing for it; it only sees the paths the tests run.
+ARCHITECTURE_REPORT=<path>, written as JSON for CI (ci.yml's `test` job and
+scripts/architecture_collect.sh). With ARCHITECTURE_STRICT=1 a test that makes a new finding
+fails. Never loaded outside pytest, so production pays nothing for it; it only sees the paths the
+tests run.
 """
 
 from __future__ import annotations
@@ -250,4 +251,5 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         {**asdict(finding), "count": count, "first_test": _first_test[finding]}
         for finding, count in sorted(_found.items())
     ]
+    Path(REPORT).parent.mkdir(parents=True, exist_ok=True)
     Path(REPORT).write_text(json.dumps(rows, indent=1, ensure_ascii=False))

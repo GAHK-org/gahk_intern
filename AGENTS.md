@@ -31,7 +31,7 @@ Each Django app under `app/` owns its data and its rules. The full rules are in
   to allow whatever the code does today, which defeats the check.
 - The test suite reports runtime crossings at the end of each run, under "architecture".
   `ARCHITECTURE_STRICT=1` turns them into test failures.
-- CI's **Architecture** workflow compares the PR with its base. Its summary lists what the PR adds.
+- CI's **`architecture`** job compares the PR with its base. Its summary lists what the PR adds.
 
 The **architecture** check is required, and it fails while the code has any finding. When a rule
 truly does not fit, say so in the PR description instead of working around it.

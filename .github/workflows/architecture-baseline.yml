@@ -1,0 +1,49 @@
+name: Architecture baseline
+
+# Saves the architecture checks' findings for every commit pushed to dev or main, so a pull request
+# can compare with its base without running the base's test suite again. CI's `architecture (base)`
+# job (ci.yml) downloads the results saved for its base commit, and runs the base itself only when
+# there are none, e.g. while this workflow is still running for a commit that was just merged.
+# The rules are in spec/architecture.md, how the comparison works in scripts/architecture_report.py.
+
+on:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+# One run per commit, never cancelled: a pull request may be waiting for exactly that commit.
+concurrency:
+  group: architecture-baseline-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON: "3.13"
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_DB: gahk, POSTGRES_USER: gahk, POSTGRES_PASSWORD: gahk }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gahk" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://gahk:gahk@localhost:5432/gahk
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: ci-secret
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with: { enable-cache: true }
+      - run: scripts/architecture_collect.sh . "$RUNNER_TEMP/out" --tests
+      # ci.yml finds it by this workflow's file name and the artifact's name: keep both.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: architecture-baseline
+          path: ${{ runner.temp }}/out/
+          retention-days: 30

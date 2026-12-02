@@ -2,12 +2,15 @@
 
     python scripts/architecture_report.py <head dir> <base dir> [--fail-on any|new]
 
-Each directory holds what .github/workflows/architecture.yml collected from one checkout:
+Each directory holds what scripts/architecture_collect.sh collected from one checkout:
 
     tach.json      uv run tach check --output json
     ruff.json      uv run ruff check --config ruff-architecture.toml --output-format json
     models.json    python manage.py check_architecture --json
     runtime.json   the test suite's findings (ARCHITECTURE_REPORT, tests/architecture_guard.py)
+
+In CI (ci.yml) the head's runtime.json comes from the `test` job, and the base's four files from
+the Architecture baseline workflow's run for the base commit (architecture-baseline.yml).
 
 Prints a Markdown report: totals per check, then what this PR adds and removes. Findings are
 compared without line numbers, so an unrelated edit above an old violation does not make it "new".
