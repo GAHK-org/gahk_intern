@@ -605,3 +605,8 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
   .flix-embed-title { font-size: 25px; }
   .flix-embed-desc { display: none; }
 }
+
+/* The edit page's subtitle tracks: each its name and where it came from, an uploaded one a delete button. */
+.flix-subtitle-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.flix-subtitle-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgb(255 255 255 / 8%); }
+.flix-subtitle-list form { margin: 0; }
