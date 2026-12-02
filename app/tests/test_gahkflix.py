@@ -3265,7 +3265,7 @@ def test_subtitle_files_are_read_as_webvtt() -> None:
 @pytest.mark.parametrize(
     ("content", "name", "message"),
     [
-        (SRT, "film.ass", "Kun SRT- og WebVTT-filer"),
+        (SRT, "film.ass", "Kun SRT-, WebVTT- og TTML-filer"),
         (b"\x00\x01binary", "film.srt", "ikke en tekstfil"),
         (b"just some text\n", "film.srt", "mangler en tidslinje"),
         (b"", "film.srt", "ingen undertekster"),
@@ -3334,7 +3334,9 @@ def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) 
     video = make_video(admin)
     client = client_for(admin)
     assert _errors(_post_subtitles(client, video, None)) == ["Vælg en undertekstfil."]
-    assert "Kun SRT- og WebVTT-filer" in _errors(_post_subtitles(client, video, SRT, name="film.txt"))[0]
+    assert (
+        "Kun SRT-, WebVTT- og TTML-filer" in _errors(_post_subtitles(client, video, SRT, name="film.txt"))[0]
+    )
     settings.GAHKFLIX_SUBTITLE_MAX_KB = 1
     big = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * 2000 + b"\n"
     assert _errors(_post_subtitles(client, video, big)) == ["Undertekstfilen må højst fylde 1 kB."]
@@ -3376,3 +3378,135 @@ def test_uploaded_subtitles_go_on_with_a_new_version(
     track.refresh_from_db()
     assert track.file_id == video.file.pk
     assert get_video_storage().exists(track.track.name)
+
+
+TTML = b"""<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"
+    xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xml:lang="da" ttp:frameRate="25" ttp:tickRate="10000000">
+  <head><styling><style xml:id="s1" tts:color="white"/></styling></head>
+  <body><div begin="00:00:10.000">
+    <p begin="00:00:01.000" end="00:00:02.500">Hej <span tts:fontStyle="italic">med</span> dig<br/>&amp; 1 &lt; 2</p>
+    <p begin="3s" dur="500ms">Kort</p>
+    <p begin="00:00:05:05" end="60000000t">Billeder og tik</p>
+  </div></body>
+</tt>"""
+
+
+def test_ttml_files_are_read_as_webvtt() -> None:
+    from gahkflix import subtitle_files
+
+    parsed = subtitle_files.read(TTML, "film.ttml")
+    assert parsed.language == "da"
+    assert [(c.start, c.end, c.text) for c in parsed.cues] == [
+        (11.0, 12.5, "Hej <i>med</i> dig\n&amp; 1 &lt; 2"),
+        (13.0, 13.5, "Kort"),
+        (15.2, 16.0, "Billeder og tik"),  # 5 frames at 25 a second; 6 s in 10 MHz ticks
+    ]
+    # .dfxp is the same, and the old TTAF namespace is read too.
+    old = TTML.replace(b"http://www.w3.org/ns/ttml", b"http://www.w3.org/2006/10/ttaf1")
+    assert len(subtitle_files.parse(old, "film.dfxp")) == 3
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (
+            b'<!DOCTYPE tt [<!ENTITY a "aaaa">]><tt><body><p begin="1s" end="2s">&a;</p></body></tt>',
+            "DOCTYPE",
+        ),
+        (b"<tt><body><p>", "kan ikke læses som XML (linje 1)"),
+        (b"<html><body/></html>", "<tt> som yderste element"),
+        (b'<tt><body><p end="2s">x</p></body></tt>', "mangler et begyndelsestidspunkt"),
+        (b'<tt><body><p begin="1s">x</p></body></tt>', "mangler et sluttidspunkt"),
+        (b'<tt><body><p begin="soon" end="2s">x</p></body></tt>', "ikke kan læses: »soon«"),
+        (b'<tt><body><p begin="3s" end="2s">x</p></body></tt>', "slutter, før den begynder"),
+        (b"<tt><body/></tt>", "ingen undertekster"),
+        (b'<tt xmlns:ttp="p" ttp:frameRate="0"><body/></tt>', "billed- eller tick-rate"),
+    ],
+)
+def test_ttml_files_that_are_not_are_refused(content: bytes, message: str) -> None:
+    from gahkflix import subtitle_files
+
+    with pytest.raises(ValidationError) as caught:
+        subtitle_files.parse(content, "film.ttml")
+    assert message in caught.value.messages[0]
+
+
+DANISH = (
+    "Hvad laver du? Jeg ved ikke. Det er meget mærkeligt, synes jeg. Måske skal vi bare gå. Tak for i dag."
+)
+NORWEGIAN = (
+    "Hva gjør du? Jeg vet ikke. Det er veldig rart, synes jeg. Kanskje vi bare skal gå. Takk for i dag."
+)
+SWEDISH = (
+    "Vad gör du? Jag vet inte. Det är mycket konstigt, tycker jag. Kanske ska vi bara gå. Tack för idag."
+)
+ENGLISH = (
+    "What are you doing? I don't know. It's just very strange, you know. Maybe we can go. Yes, thank you."
+)
+
+
+def _srt(text: str, times: int = 3) -> bytes:
+    return "".join(
+        f"{n}\n00:00:0{n},000 --> 00:00:0{n},900\n{text}\n\n" for n in range(1, times + 1)
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("text", "code"), [(DANISH, "dan"), (NORWEGIAN, "nob"), (SWEDISH, "swe"), (ENGLISH, "eng")]
+)
+def test_the_language_is_guessed_from_the_words(text: str, code: str) -> None:
+    from gahkflix import subtitle_files
+
+    assert subtitle_files.guess_language(subtitle_files.parse(_srt(text), "film.srt")) == code
+
+
+def test_the_language_is_found_in_the_file_then_its_name_then_its_words() -> None:
+    from gahkflix import subtitle_files
+
+    def detect(content: bytes, name: str) -> tuple[str, str] | None:
+        return subtitle_files.detect_language(subtitle_files.read(content, name), name)
+
+    assert detect(TTML, "film.en.ttml") == ("dan", "file")
+    vtt = b"WEBVTT\nKind: captions\nLanguage: en-US\n\n00:01.000 --> 00:02.000\nHej\n"
+    assert detect(vtt, "film.vtt") == ("eng", "file")
+    # A header with no blank line before the first cue.
+    assert detect(b"WEBVTT\n00:01.000 --> 00:02.000\nHej\n", "film.vtt") is None
+    assert detect(SRT, "Revy 2024.sv.srt") == ("swe", "filename")
+    assert detect(SRT, "film.dan.srt") == ("dan", "filename")
+    assert detect(_srt(DANISH), "Revy 2024.srt") == ("dan", "text")
+    # Too few words to tell, an unknown code, and a name that only looks like it has one.
+    assert detect(SRT, "film.srt") is None
+    assert detect(SRT, "film.xx.srt") is None
+    assert detect(SRT, "revy.final.srt") is None
+    assert detect(_srt(DANISH + " " + NORWEGIAN), "film.srt") is None  # no clear winner
+
+
+def test_an_editor_leaves_the_language_to_the_file(admin: Resident) -> None:
+    video = make_video(admin)
+    client = client_for(admin)
+    response = _post_subtitles(client, video, TTML, name="film.ttml", language="auto")
+    assert _errors(response) == []
+    assert "»Dansk« er tilføjet. Sproget står i filen." in response.content.decode()
+    track = VideoSubtitle.objects.get()
+    assert track.language == "dan"
+    assert (
+        get_video_storage()
+        .open(track.track.name)
+        .read()
+        .decode()
+        .startswith("WEBVTT\n\n00:00:11.000 --> 00:00:12.500\nHej <i>med</i> dig\n&amp; 1 &lt; 2")
+    )
+    response = _post_subtitles(client, video, _srt(ENGLISH), language="auto")
+    assert "»Engelsk« er tilføjet. Sproget er gættet ud fra teksten." in response.content.decode()
+    # A file with no clue to its language is refused, asking for one.
+    response = _post_subtitles(client, video, SRT, language="auto")
+    assert _errors(response) == [
+        "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
+    ]
+    # A language picked is used as it is, whatever the file says.
+    assert _errors(_post_subtitles(client, video, TTML, name="film.ttml", language="swe")) == []
+    assert [t.language for t in VideoSubtitle.objects.order_by("position")] == ["dan", "eng", "swe"]
+    # The form starts on finding it.
+    page = client.get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
+    assert '<option value="auto" selected>Find sproget i filen</option>' in page

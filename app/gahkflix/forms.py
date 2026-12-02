@@ -22,7 +22,7 @@ from .models import (
     normalize_name,
     roman,
 )
-from .subtitle_files import SUFFIXES, UPLOAD_LANGUAGES
+from .subtitle_files import AUTO_LANGUAGE, SUFFIXES, UPLOAD_LANGUAGES
 
 MAX_CREDITS = 100
 MAX_TAGS = 20
@@ -346,13 +346,18 @@ class VoteForm(forms.Form):
 
 
 class SubtitleUploadForm(forms.Form):
-    """An SRT or WebVTT file for a video, with its language and, optionally, what kind of track it is
-    ("Kommentarer", "For hørehæmmede"). The file itself is read by subtitle_files.read_upload."""
+    """An SRT, WebVTT or TTML file for a video, with its language and, optionally, what kind of track it
+    is ("Kommentarer", "For hørehæmmede"). The file itself is read by subtitle_files.read_upload; the
+    language is found from it (AUTO_LANGUAGE) unless the editor picks one."""
 
     file = forms.FileField(
         label="Undertekstfil",
         required=False,
         widget=forms.FileInput(attrs={"accept": ",".join(SUFFIXES)}),
     )
-    language = forms.ChoiceField(label="Sprog", choices=UPLOAD_LANGUAGES, initial="dan")
+    language = forms.ChoiceField(
+        label="Sprog",
+        choices=[(AUTO_LANGUAGE, "Find sproget i filen"), *UPLOAD_LANGUAGES],
+        initial=AUTO_LANGUAGE,
+    )
     title = forms.CharField(label="Beskrivelse (valgfri)", max_length=60, required=False)

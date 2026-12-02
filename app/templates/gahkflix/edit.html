@@ -302,7 +302,7 @@
                 <div><label for="{{ subtitle_form.language.id_for_label }}">{{ subtitle_form.language.label }}</label>{{ subtitle_form.language }}</div>
                 <div><label for="{{ subtitle_form.title.id_for_label }}">{{ subtitle_form.title.label }}</label>{{ subtitle_form.title }}</div>
               </div>
-              <span class="flix-help">SRT- eller WebVTT-fil (.srt eller .vtt), højst {{ subtitle_max_kb }} kB. Tidskoderne skal passe til videoen, som den er nu. Underteksterne kommer i afspillerens menu under det valgte sprog, og en beskrivelse som »Kommentarer« skrives efter sproget. Følger med, hvis der uploades en ny version af filen.</span>
+              <span class="flix-help">SRT-, WebVTT- eller TTML-fil (.srt, .vtt, .ttml eller .dfxp), højst {{ subtitle_max_kb }} kB. Tidskoderne skal passe til videoen, som den er nu. Sproget findes i filen (TTML og WebVTT kan angive det), i filnavnet (»film.da.srt«) eller ud fra teksten; vælg det selv, hvis det ikke kan findes. Underteksterne kommer i afspillerens menu under sproget, og en beskrivelse som »Kommentarer« skrives efter sproget. Følger med, hvis der uploades en ny version af filen.</span>
               <button class="flix-btn flix-btn-small" type="submit">Tilføj undertekster</button>
             </form>
           </section>

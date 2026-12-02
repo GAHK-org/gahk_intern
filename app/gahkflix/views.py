@@ -995,12 +995,19 @@ def _edit_page(request: HttpRequest, video: Video, form: VideoDetailsForm) -> Ht
 
 
 SUBTITLES_ANCHOR = "#undertekster"
+# Said after "added" when the language was found rather than picked, by where it was found.
+SUBTITLE_LANGUAGE_FOUND = {
+    "file": " Sproget står i filen.",
+    "filename": " Sproget står i filnavnet.",
+    "text": " Sproget er gættet ud fra teksten. Er det forkert, så slet sporet og upload filen igen med sproget valgt.",
+}
 
 
 @access.access_required
 @require_POST
 def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
-    """An SRT or WebVTT file as one more subtitle track of the video (services.add_subtitle)."""
+    """An SRT, WebVTT or TTML file as one more subtitle track of the video (services.add_subtitle), in
+    the language the editor picked or else the one found from the file (subtitle_files.detect_language)."""
     video = _editable(request, pk)
     form = SubtitleUploadForm(request.POST, request.FILES)
     target = f"{reverse('gahkflix:edit', args=[video.pk])}{SUBTITLES_ANCHOR}"
@@ -1010,21 +1017,24 @@ def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
                 messages.error(request, str(message))
         return redirect(target)
     try:
-        data = subtitle_files.read_upload(form.cleaned_data["file"])
+        upload = subtitle_files.read_upload(form.cleaned_data["file"])
+        language, found = form.cleaned_data["language"], ""
+        if language == subtitle_files.AUTO_LANGUAGE:
+            if upload.language is None:
+                raise ValidationError(
+                    "Sproget kunne ikke findes i filen. Vælg det under Sprog, og upload filen igen."
+                )
+            language, source = upload.language
+            found = SUBTITLE_LANGUAGE_FOUND[source]
         subtitle = services.add_subtitle(
-            video,
-            data,
-            form.cleaned_data["language"],
-            form.cleaned_data["title"],
-            current_resident(request),
+            video, upload.webvtt, language, form.cleaned_data["title"], current_resident(request)
         )
     except ValidationError as exc:
         for message in exc.messages:
             messages.error(request, message)
         return redirect(target)
-    messages.success(
-        request, f"Underteksterne »{_subtitle_label(subtitle, subtitle.position + 1)}« er tilføjet."
-    )
+    label = _subtitle_label(subtitle, subtitle.position + 1)
+    messages.success(request, f"Underteksterne »{label}« er tilføjet.{found}")
     return redirect(target)
 
 
