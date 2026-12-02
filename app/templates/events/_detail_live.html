@@ -1,5 +1,5 @@
 {% load board_extras %}
-{% load text_extras %}
+{% load send_once text_extras %}
 {% comment %}
   Everything on the event page, as one live region. Rendered inside detail.html on first load and by
   views.live_detail when a signal names this event (events.live), and morphed in by
@@ -110,7 +110,7 @@
       Tilføj til din kalender
     </a>
     <span class="muted">·</span>
-    <a href="{% url 'events:feed_settings' %}">Abonnér på alle dine begivenheder</a>
+    <a href="{% url 'calendars:settings' %}">Abonnér på kalenderen</a>
   </p>
 
   {% if event.description %}
@@ -202,7 +202,7 @@
     {% endcomment %}
     <form method="post" enctype="multipart/form-data" data-morph-skip
           action="{% url 'events:create_comment' event.pk %}" class="comment-form">
-      {% csrf_token %}
+      {% csrf_token %}{% send_token %}
       {% comment %}
         ENCTYPE IS LOAD-BEARING. Without multipart/form-data the browser posts the file's NAME and
         nothing else, request.FILES is empty, and the comment saves with no picture and no error
