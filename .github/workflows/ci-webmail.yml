@@ -1,0 +1,40 @@
+name: CI (webmail)
+
+# The webmail image (webmail/), called from ci.yml only when webmail/**, app/mailboxes/**, uv.lock
+# or this file changed: see the `changes` job there. A called workflow cannot filter on paths
+# itself, and being called keeps it in the same CI run as the rest.
+#
+# Python seals the login token (app/mailboxes/token.py) and PHP opens it (the gahk_token plugin), so
+# a crypto detail the two disagree on would break every "Åbn webmail" click and nothing else would
+# notice before a deploy. Both steps run the image as it will be deployed.
+
+on:
+  workflow_call:
+
+jobs:
+  webmail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with: { enable-cache: true }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: webmail
+          load: true
+          tags: gahk-webmail:ci
+          cache-from: type=gha,scope=webmail
+          cache-to: type=gha,scope=webmail,mode=max
+      # The fixed vector Python made (app/tests/test_mailboxes_token.py checks it still does) opens
+      # in PHP; expired, wrong-server and reused tokens are refused.
+      - name: Token crypto in PHP
+        run: docker run --rm --entrypoint php gahk-webmail:ci /opt/gahk-tests/smoke.php
+      # The image beside a test mail server: a token sealed now by intern's Python logs in; used,
+      # wrong-server and typed-password logins are refused; the key survives a restart. Python with
+      # only the locked cryptography, not the whole project.
+      - name: Login end to end
+        run: |
+          version=$(uv export --frozen --no-hashes --no-emit-project | sed -n 's/^cryptography==\([^ ;]*\).*/\1/p')
+          PYTHON="uv run --isolated --no-project --with cryptography==${version} python" \
+            webmail/tests/http_test.sh gahk-webmail:ci

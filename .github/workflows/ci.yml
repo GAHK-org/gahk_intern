@@ -10,6 +10,38 @@ env:
   UV_PYTHON: "3.13"
 
 jobs:
+  # Which parts of the repository this run changed, for the jobs that only matter to some of them.
+  # Plain git, no third-party action: the PR's base against its head, or a push's before and after.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      webmail: ${{ steps.diff.outputs.webmail }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A new branch's first push has no "before"; then everything counts as changed.
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] \
+             || ! files=$(git diff --name-only "$BASE...$GITHUB_SHA"); then
+            echo "webmail=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -qE '^(webmail/|app/mailboxes/|uv\.lock$|\.github/workflows/ci-webmail\.yml$)' <<<"$files"; then
+            echo "webmail=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "webmail=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The webmail image and its login token, in a file of its own. Skipped when nothing it covers
+  # changed; GitHub counts a skipped job as passed.
+  webmail:
+    needs: changes
+    if: needs.changes.outputs.webmail == 'true'
+    uses: ./.github/workflows/ci-webmail.yml
+
   lint:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
