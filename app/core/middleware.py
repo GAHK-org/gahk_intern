@@ -21,6 +21,7 @@ KITCHEN_ALLOWED_PREFIXES = (
     "/opslagstavle/",
     "/reparationer/",
     "/notifikationer/",
+    "/search/",  # the top bar's search, which leaves out what this list does not let through
     # Password change and reset, with the reset links (residents.urls).
     "/password-change",
     "/password-reset",
@@ -30,7 +31,8 @@ KITCHEN_ALLOWED_PREFIXES = (
     "/static/",
     "/media/",
     "/ws/",
-    "/kalender/",
+    "/calendar/feed/",
+    "/kalender/",  # the old feed address, a redirect to /calendar/feed/<token>.ics
 )
 # Logging in and out. /install is public anyway (how to install the app), and the kitchen tablet may
 # itself carry the old app from gahk.dk, whose notice links there: a 403 only for the kitchen account
