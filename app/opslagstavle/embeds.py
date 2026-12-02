@@ -527,7 +527,8 @@ def _video_widget(video: "Video", progress: float | None) -> VideoWidget:
 def _premiere_widget(request: HttpRequest, video: "Video") -> VideoWidget:
     """What GAHKFlix's premiere card shows everybody (gahkflix.access.can_see_premiere): the
     thumbnail blurred as chosen, never the banner, which is not blurred; title, series, episode and
-    moment. Its page opens only for the uploader and the administrators, as the card does."""
+    moment. Its page opens only for those access.can_see lets in before the premiere — the uploader,
+    the administrators and its cast — as the card does."""
     from gahkflix import access
     from gahkflix.templatetags.gahkflix import picture_url
 

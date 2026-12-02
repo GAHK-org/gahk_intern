@@ -9,13 +9,11 @@ from django.core.management import call_command
 from django.test import Client
 from django.utils import timezone
 
-from audit.models import AuditChange
 from core.models import Room
 from events import access, services
 from events.models import (
     RETENTION_AFTER_END,
     Answer,
-    CalendarFeedToken,
     Event,
     EventComment,
     EventCommentReaction,
@@ -161,22 +159,6 @@ def test_the_purge_is_one_event_by_nobody_and_an_empty_one_records_nothing(
         ("events.event", "deleted"),
         ("events.rsvp", "deleted"),
     }
-
-
-def test_the_calendar_address_is_recorded_without_its_secret(client: Client, anton: Resident) -> None:
-    client.force_login(anton)
-    client.get(EVENTS + "kalender/abonnement")
-    client.get(EVENTS + "kalender/abonnement")  # already has one: nothing new
-    client.post(EVENTS + "kalender/nyt-link")
-    token = CalendarFeedToken.objects.get()
-    client.get(f"/kalender/{token.token}.ics")  # a calendar fetching it is not a change
-
-    assert actions("events.") == ["events.feed_token.created", "events.feed_token.rotated"]
-    rotated = events("events.feed_token.rotated").get()
-    assert rotated.actor_id == anton.pk
-    change = AuditChange.objects.get(entity__event=rotated)
-    assert (change.field, change.redacted, change.before, change.after) == ("token", True, None, None)
-    assert not AuditChange.objects.filter(after=token.token).exists()
 
 
 def test_a_reply_names_the_comment_it_answers_and_goes_with_it(
