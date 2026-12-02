@@ -985,6 +985,25 @@ def test_sidebar_wiki_link_leaves_the_app(make_resident: Callable) -> None:
 
 
 @pytest.mark.django_db
+def test_every_sidebar_icon_is_a_symbol_of_the_sprite(make_resident: Callable) -> None:
+    """Every menu entry's icon is a base.html sprite symbol, GAHKFlix's own included, so anything that
+    draws the menu as `#i-<icon>` gets a picture for each — checked with every role's entries shown."""
+    from django.template.loader import get_template
+
+    admin = make_resident(
+        email="navicons@gahk.dk", roles=("administrator", "indstilling", "ak", "oelkaelder", "regnskab")
+    )
+    c = Client()
+    c.force_login(admin)
+    sprite = get_template("base.html").template.source  # type: ignore[attr-defined]
+
+    icons = {icon for _sec, items in c.get("/").context["nav_intern"] for _url, _label, icon in items}
+    assert "gahkflix" in icons and "gear" in icons
+    for icon in icons:
+        assert f'<symbol id="i-{icon}"' in sprite, icon
+
+
+@pytest.mark.django_db
 def test_alumneliste_default_sort_is_alphabetical_and_sortable(make_resident: Callable) -> None:
     """Default order is by name (not room number), and columns can be sorted asc/desc (F-010)."""
     from core.models import Room
