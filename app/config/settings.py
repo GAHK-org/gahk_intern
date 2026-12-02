@@ -82,12 +82,14 @@ INSTALLED_APPS = [
     "den_hurtige",
     "opslagstavle",
     "events",
+    "calendars",
     "reparationer",
     "photo_album",
     "notifications",
     "gahkflix",
     "drive",
     "regnskab",
+    "search",
 ]
 
 MIDDLEWARE = [
