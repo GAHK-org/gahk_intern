@@ -574,7 +574,18 @@ def test_seed_demo_has_a_match_for_every_search_group() -> None:
     found = {key for q in ["kalender", "bente", "fællesspisning", "sommerfest", "revy"] for key in groups(q)}
     found |= groups("vaskemaskine").keys()
     found |= groups("optagelse").keys()
-    assert found == {"pages", "residents", "notices", "events", "albums", "films", "repairs", "website"}
+    found |= groups("husorden").keys()  # Drive: Fælles' house rules
+    assert found == {
+        "pages",
+        "residents",
+        "notices",
+        "events",
+        "albums",
+        "films",
+        "drive",
+        "repairs",
+        "website",
+    }
     # An archived ticket is found too, after the open ones.
     assert any(detail.startswith("Arkiveret") for detail in groups("køleskab")["repairs"])
 

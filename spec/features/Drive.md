@@ -168,6 +168,7 @@ Drive
 ## Search and the list
 
 - Search finds file and folder names across everything you can open, showing where each lives, with filters for space, type and period or year. File contents are not searched.
+- The top bar's search finds the same names (search.md), and its Drive section links to this search.
 - The list shows name, size, and last changed and by whom, folders first, sortable by column, with breadcrumbs above and lock and share markers on the rows. On a phone it is one column.
 - Search needs two characters and shows at most 200 names, folders first. Sorting orders the files; the folders above them keep their own order, periods newest first.
 
