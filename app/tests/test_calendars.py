@@ -375,6 +375,7 @@ def test_the_kitchen_account_has_no_calendar_subscription(
     client.force_login(kitchen)
 
     assert client.get(SETTINGS).status_code == 403
+    assert SETTINGS not in client.get("/opslagstavle/").content.decode()  # nor in its account menu
     assert client.post("/calendar/settings/new-link").status_code == 403
     response = Client().get(_feed_url(kitchen))
     assert response.status_code == 200
