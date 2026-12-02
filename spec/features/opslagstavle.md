@@ -103,10 +103,14 @@ its feature's own widget where it stands:
   get a layout that fills the tile.
 - **A film** as a small GAHKFlix hero: the banner, the red wordmark, series, title, episode, release
   date, length, quality and description, `Afspil` (the player) and `Mere info` (the film's page), and
-  the reader's red progress bar. On a phone the words go under the banner. An upcoming premiere is
+  the reader's red progress bar. On a phone the words go under the banner. With a mouse, the banner
+  zooms in slightly on hover and eases back out, also with the system's reduced motion; not on
+  touch screens, nor in the phone layout. An upcoming premiere is
   drawn as GAHKFlix's premiere card: its thumbnail blurred as its uploader chose (never the banner),
   series, title, episode and `Premiere <moment>`, with nothing to play; its title opens the film's
-  page only for its uploader and the administrators. From the premiere on it is an ordinary film.
+  page only for those who may watch it early (its uploader, the administrators and, when its
+  uploader allows it, its cast); for everybody else it zooms all the same but opens
+  nothing, and shows no hand cursor. From the premiere on it is an ordinary film.
 - **A Drive file or folder** as a card like a row of Drive's list: the thumbnail or the type's icon,
   where it lives, a file's size and last change with `Hent`, or a folder's file count and its first
   five subfolders and files, and `Åbn i Drive →`.
