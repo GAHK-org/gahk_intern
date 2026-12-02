@@ -17,10 +17,10 @@ compared without line numbers, so an unrelated edit above an old violation does 
 A missing or unreadable file on the base side means the base predates that check, and everything
 counts as new; on the head side it means the check itself broke, which fails the report.
 
-Exits 1 when the head has any finding (`--fail-on any`) or only when it has new ones
-(`--fail-on new`, the workflow's temporary setting until January 2027, #484). New runtime findings
-never fail the report on their own: the runtime guard sees only code the tests run, so a pull
-request that adds tests can reveal a crossing that was already there. They are listed all the same.
+Exits 1 when the head has any finding (`--fail-on any`, the workflow's setting) or only when it
+has new ones (`--fail-on new`). New runtime findings never count as new: the runtime guard sees only
+code the tests run, so a pull request that adds tests can reveal a crossing that was already there.
+They are listed all the same.
 """
 
 import argparse
@@ -185,9 +185,8 @@ def report(head: Path, base: Path) -> tuple[str, int, int, list[str]]:
         "## Architecture",
         "",
         (
-            "Code that crosses an app boundary (spec/architecture.md). The totals are expected to "
-            "be high for now; this check fails only when a pull request adds findings to the "
-            "static checks (Tach, ruff, check_architecture)."
+            "Code that crosses an app boundary (spec/architecture.md). This check fails while any "
+            "finding remains."
         ),
         "",
         *table,

@@ -82,10 +82,8 @@ jobs:
           if-no-files-found: ignore
 
   # --- Architecture: code that crosses an app boundary (spec/architecture.md) -------------------
-  # Not a required check. Temporary until January 2027 (#484): the report runs with `--fail-on new`,
-  # so it fails only when a pull request adds findings to the static checks. Then it goes back to
-  # `--fail-on any` (with an agreed list of exceptions) and "architecture" joins the required checks
-  # of the dev and main rulesets.
+  # `--fail-on any`: the job fails while the code has any finding. "architecture" is a required
+  # check of the dev and main rulesets (#484).
   #
   # Each side is the four files scripts/architecture_collect.sh writes. The head's runtime findings
   # come from the `test` job above, so the test suite runs once per push, not three times. The
@@ -182,7 +180,7 @@ jobs:
       - name: Compare with the base
         run: |
           status=0
-          python3 scripts/architecture_report.py "$RUNNER_TEMP/head" "$RUNNER_TEMP/base" --fail-on new \
+          python3 scripts/architecture_report.py "$RUNNER_TEMP/head" "$RUNNER_TEMP/base" --fail-on any \
             > "$RUNNER_TEMP/report.md" || status=$?
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/report.md"
