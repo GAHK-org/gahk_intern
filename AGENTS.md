@@ -31,7 +31,7 @@ Each Django app under `app/` owns its data and its rules. The full rules are in
   to allow whatever the code does today, which defeats the check.
 - The test suite reports runtime crossings at the end of each run, under "architecture".
   `ARCHITECTURE_STRICT=1` turns them into test failures.
-- CI's **Architecture** workflow compares the PR with its base. Its summary lists what the PR adds.
+- CI's **`architecture`** job compares the PR with its base. Its summary lists what the PR adds.
 
 The checks are not required to pass yet: dev has many old findings. **Do not add new ones.** If
 you touch code with an old finding and the fix is small, fix it. **Moving or renaming a file counts
@@ -42,8 +42,8 @@ it.
 New runtime findings in CI's summary do not fail the check (tests you add can reveal old
 crossings), but if your change made them, fix them.
 
-**Temporary, until the end of January 2027:** the Architecture workflow fails only on *new*
-findings (`--fail-on new` in `.github/workflows/architecture.yml`) and is not a required check.
+**Temporary, until the end of January 2027:** CI's `architecture` job fails only on *new*
+findings (`--fail-on new` in `.github/workflows/ci.yml`) and is not a required check.
 Issue #484 tracks ending this: switch back to `--fail-on any`, agree the exceptions, make the check
 required, and remove this paragraph. If it is February 2027 or later and this paragraph is still
 here, tell the user that #484 is overdue.

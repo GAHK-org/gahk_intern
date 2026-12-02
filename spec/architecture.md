@@ -52,9 +52,13 @@ Imports point down this list, never up.
 
 - `task architecture` runs the first three. The tests print the guard's findings at the end of each
   run. `ARCHITECTURE_STRICT=1` makes a test fail when it crosses a boundary.
-- CI's Architecture workflow runs all four on the pull request and on its base. Its summary lists
-  what the PR adds and what it fixes. Findings are compared by file and content, not line number.
-- New findings from the three static checks fail the workflow. New runtime findings are only
+- CI's `architecture` job (`ci.yml`) compares all four on the pull request with its base. Its
+  summary lists what the PR adds and what it fixes. Findings are compared by file and content, not
+  line number.
+- The test suite runs once per push: the head's runtime findings come from the `test` job, and the
+  base's from the *Architecture baseline* workflow, which saves every commit pushed to dev or main.
+  Only a base without saved results is run again.
+- New findings from the three static checks fail the job. New runtime findings are only
   listed: the guard sees only code the tests run, so tests a PR adds can reveal old crossings.
 - **Moving or renaming a file makes its findings new.** That is on purpose: moving code is
   touching it, so fix its crossings in the same PR.

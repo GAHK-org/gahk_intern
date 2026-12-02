@@ -8,6 +8,8 @@ on:
 # Match the production image's interpreter (Django 5.2's supported range), not the dev .python-version.
 env:
   UV_PYTHON: "3.13"
+  # What the architecture jobs compare a pull request with.
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
 jobs:
   lint:
@@ -65,7 +67,126 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with: { enable-cache: true }
+      # The architecture guard runs in every pytest run anyway (tests/architecture_guard.py); this
+      # keeps its findings for the `architecture` job. They never fail this job.
       - run: uv run python -m pytest -q
+        env:
+          ARCHITECTURE_REPORT: ${{ runner.temp }}/architecture/runtime.json
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' && (success() || failure())
+        continue-on-error: true
+        with:
+          name: architecture-head-runtime
+          path: ${{ runner.temp }}/architecture/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # --- Architecture: code that crosses an app boundary (spec/architecture.md) -------------------
+  # Not a required check. Temporary until January 2027 (#484): the report runs with `--fail-on new`,
+  # so it fails only when a pull request adds findings to the static checks. Then it goes back to
+  # `--fail-on any` (with an agreed list of exceptions) and "architecture" joins the required checks
+  # of the dev and main rulesets.
+  #
+  # Each side is the four files scripts/architecture_collect.sh writes. The head's runtime findings
+  # come from the `test` job above, so the test suite runs once per push, not three times. The
+  # base's come from the Architecture baseline workflow's run for the base commit.
+
+  architecture-head:
+    name: architecture (head)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with: { enable-cache: true }
+      - run: scripts/architecture_collect.sh . "$RUNNER_TEMP/out"
+        env:
+          DJANGO_SECRET_KEY: ci-secret
+      - uses: actions/upload-artifact@v7
+        with:
+          name: architecture-head-static
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  architecture-base:
+    name: architecture (base)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # to find and download another run's artifact
+    # Only used when the base has no saved results.
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_DB: gahk, POSTGRES_USER: gahk, POSTGRES_PASSWORD: gahk }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gahk" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://gahk:gahk@localhost:5432/gahk
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: ci-secret
+    steps:
+      - uses: actions/checkout@v7  # this PR's copy of the scripts
+      - name: Find the base's saved results
+        id: saved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/architecture-baseline.yml/runs?head_sha=${BASE_SHA}&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then echo "Using the results saved by run ${run}."; else echo "None saved for ${BASE_SHA}: running the base."; fi
+      - id: download
+        if: steps.saved.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: architecture-baseline
+          run-id: ${{ steps.saved.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/out
+      # Otherwise: the base's own checks with the base's own tooling, and its test suite.
+      - if: steps.download.outcome != 'success'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: base
+      - if: steps.download.outcome != 'success'
+        uses: astral-sh/setup-uv@v7
+        with: { enable-cache: true }
+      - if: steps.download.outcome != 'success'
+        run: scripts/architecture_collect.sh base "$RUNNER_TEMP/out" --tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: architecture-base
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+          if-no-files-found: ignore  # a base from before the checks has nothing to save
+
+  # The one to make required later.
+  architecture:
+    needs: [test, architecture-head, architecture-base]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { pattern: "architecture-head-*", merge-multiple: true, path: "${{ runner.temp }}/head" }
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: architecture-base, path: "${{ runner.temp }}/base" }
+      - name: Compare with the base
+        run: |
+          status=0
+          python3 scripts/architecture_report.py "$RUNNER_TEMP/head" "$RUNNER_TEMP/base" --fail-on new \
+            > "$RUNNER_TEMP/report.md" || status=$?
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/report.md"
+          exit "$status"
 
   security:
     runs-on: ubuntu-latest
