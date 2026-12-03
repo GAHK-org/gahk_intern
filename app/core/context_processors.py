@@ -81,6 +81,8 @@ def nav_sections(request: HttpRequest, roles: frozenset[str], user_pk: int) -> l
     grupper: list[NavItem] = []
     if opens(Feature.AK):
         grupper.append((reverse("ak:index"), "AK-krydser", "check"))
+    if opens(Feature.CREDIT):
+        grupper.append((reverse("credit:index"), "GAHK-konto", "wallet"))
     if opens(Feature.OELKAELDER):
         grupper.append((reverse("oelkaelder:my"), "Ølkælder", "beer"))
     if opens(Feature.AK, "manage"):
