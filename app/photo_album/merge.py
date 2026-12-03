@@ -338,7 +338,8 @@ def apply(
     came from. One the target had already is kept once as usual; an approved copy there wins.
 
     The transaction is one event in the audit trail, by the worker, with every item and album moved,
-    merged or deleted; `job` is the administrator's request it carries out.
+    merged, approved or deleted; `job` is the request it carries out (an administrator's, or an
+    approval's: who approved is in that request's own event).
     """
     result = MergeResult()
     unused: list[str] = []
@@ -363,13 +364,14 @@ def apply(
         for kept, merged in merge_plan.pairs:
             _merge_media(kept, merged, comparison, result, unused, event)
         if approve is not None:
-            Media.objects.filter(
-                pk__in=approve.media_ids, status=MediaStatus.PENDING, deleted_at__isnull=True
-            ).update(status=MediaStatus.APPROVED, approved_by_id=approve.by_id, approved_at=timezone.now())
+            _approve_media(approve, event)
         for album, under in merge_plan.moves:
             _move(album, under=under, event=event)
         if approve is not None:
             # Those moved over whole; those merged into one of the same name are gone below.
+            going = {merged.pk for _, merged in merge_plan.pairs}
+            for album in Album.objects.filter(pk__in=approve.album_ids, pending=True).exclude(pk__in=going):
+                event.change(album, "pending", True, False)
             Album.objects.filter(pk__in=approve.album_ids).update(pending=False)
         for kept, merged in merge_plan.pairs:
             kept.tags.add(*merged.tags.all())
@@ -388,6 +390,22 @@ def apply(
         event.details.update(asdict(result))
         transaction.on_commit(lambda: _delete_stored(unused))
     return result
+
+
+def _approve_media(approve: Approval, event: trail.Event) -> None:
+    """Approve the items of a pending album its approval approved, as the approver. A queryset
+    update, so each item's change is told to the audit trail by hand."""
+    items = Media.objects.filter(
+        pk__in=approve.media_ids, status=MediaStatus.PENDING, deleted_at__isnull=True
+    )
+    now = timezone.now()
+    for item in items:
+        event.change(item, "status", item.status, MediaStatus.APPROVED)
+        event.change(item, "approved_by", item.approved_by_id, approve.by_id)
+        event.change(item, "approved_at", item.approved_at, now)
+    event.details["approved"] = items.update(
+        status=MediaStatus.APPROVED, approved_by_id=approve.by_id, approved_at=now
+    )
 
 
 def _move(album: Album, *, under: Album, event: trail.Event) -> None:

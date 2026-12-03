@@ -35,6 +35,8 @@ trail.register(
         "manually_locked_at": "Låst",
         "unlocked_at": "Låst op",
         "tags": "Tags",
+        "created_by": "Oprettet af",
+        "pending": "Venter på godkendelse",
     },
 )
 trail.register(
@@ -119,7 +121,11 @@ trail.register(
     name=lambda job: job.source_path,
     label="Fletning af album",
     # The job's own bookkeeping, as for imports; the merge itself is the event that moves the media.
+    # So are the ids of what an approval's merge approves: the approval's event names each item, and
+    # the merge's event approves them.
     ignore={
+        "approve_media_ids",
+        "approve_album_ids",
         "task_id",
         "state",
         "result",
@@ -149,12 +155,16 @@ trail.actions(
         "photo_album.album.deleted": "Slettede albummet",
         "photo_album.album.locked": "Låste albummet",
         "photo_album.album.unlocked": "Låste albummet op",
+        "photo_album.album.withdrawn": "Trak sit album tilbage, før det blev godkendt",
+        "photo_album.album.purged": "Slettede ventende album, der havde stået tomme i 30 dage",
         "photo_album.album.deleted_with_contents": "Slettede albummer med alt indhold (kommando på serveren)",
         "photo_album.tag.added": "Satte tag på",
         "photo_album.tag.removed": "Fjernede tag",
         "photo_album.media.uploaded": "Uploadede til albummet",
         "photo_album.media.approved": "Godkendte medier",
         "photo_album.media.rejected": "Afviste medier",
+        "photo_album.request.approved": "Godkendte en beboers uploads og album",
+        "photo_album.request.rejected": "Afviste en beboers uploads og album",
         "photo_album.media.binned": "Lagde medier i papirkurven",
         "photo_album.media.withdrawn": "Trak sin upload tilbage",
         "photo_album.media.removed": "Fjernede valgte medier",

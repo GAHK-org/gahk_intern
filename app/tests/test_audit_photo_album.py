@@ -12,8 +12,10 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from audit import trail
 from audit.models import AuditEvent
 from photo_album import tasks
+from photo_album.approvals import purge_expired_albums
 from photo_album.models import Album, AlbumImport, AlbumMerge, Media, MediaStatus
 from photo_album.services import purge_expired, upload_media
 from residents.models import Resident, Role
@@ -295,3 +297,179 @@ def test_the_import_script_is_the_actor_of_what_it_asks_for() -> None:
     renamed = events("photo_album.album.renamed").get()
     assert renamed.actor_id == system.pk
     assert changes(renamed) == {"name": ["Sommerfest", "Sommerfesten"]}
+
+
+# --- Approval requests (photo_album.approvals) --------------------------------------------------
+
+
+@pytest.fixture
+def anders(make_resident: Callable[..., Resident]) -> Resident:
+    return make_resident(email="anders@gahk.dk", first_name="Anders")
+
+
+def _pending_upload(album: Album, by: Resident, name: str) -> Media:
+    media = upload_media(album=album, uploaded_file=image_upload(name), resident=by)
+    assert media.status == MediaStatus.PENDING
+    return media
+
+
+def _entity(event: AuditEvent, kind: str, entity_id: int) -> Any:  # noqa: ANN401 - an AuditEntity
+    return event.entities.get(kind=kind, entity_id=entity_id)
+
+
+def test_approving_a_request_is_one_event_with_the_names_given_and_the_note(
+    anders: Resident, fotogruppen: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    album = Album.objects.create(folder="2026", name="kælderfest", pending=True, created_by=anders)
+    inside = Album.objects.create(folder="2026", name="Natten", parent=album, pending=True, created_by=anders)
+    good, bad = _pending_upload(album, anders, "a.jpg"), _pending_upload(inside, anders, "b.jpg")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _client(fotogruppen).post(
+            reverse("photo_album:approval", args=[album.pk, anders.pk]),
+            {
+                "action": "approve",
+                "shown": [good.pk, bad.pk],
+                "reject": [bad.pk],
+                "album": [album.pk, inside.pk],
+                f"album_action_{album.pk}": "keep",
+                f"name_{album.pk}": "Kælderfest",
+                f"folder_{album.pk}": "2025",
+                "note": "Flotte billeder!",
+            },
+        )
+
+    [approved] = events("photo_album.")
+    assert (approved.action, approved.actor_id) == ("photo_album.request.approved", fotogruppen.pk)
+    assert approved.details == {"approved": 1, "rejected": 1, "note": "Flotte billeder!"}
+    assert _subject(approved) == ("photo_album.album", album.pk)
+    assert approved.entities.get(role="uploader").entity_id == anders.pk
+    assert changes(approved) == {
+        "name": ["kælderfest", "Kælderfest"],
+        "folder": ["2026", "2025"],
+        "pending": [True, False],
+    }
+    natten = _entity(approved, "photo_album.album", inside.pk)
+    assert {change.field: [change.before, change.after] for change in natten.changes.all()} == {
+        "pending": [True, False]
+    }
+    item = _entity(approved, "photo_album.media", good.pk)
+    assert {change.field: change.after for change in item.changes.all()}["status"] == MediaStatus.APPROVED
+    binned = _entity(approved, "photo_album.media", bad.pk)
+    assert {change.field: change.after for change in binned.changes.all()}["status"] == MediaStatus.REJECTED
+    assert trail.action_label("photo_album.request.approved") == "Godkendte en beboers uploads og album"
+
+
+def test_a_new_album_put_into_another_is_approved_by_the_merges_worker(
+    anders: Resident, fotogruppen: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    target = Album.objects.create(folder="2025", name="Sommerfest")
+    album = Album.objects.create(folder="2026", name="sommerfest!", pending=True, created_by=anders)
+    saturday = Album.objects.create(
+        folder="2026", name="Lørdag", parent=album, pending=True, created_by=anders
+    )
+    item = _pending_upload(saturday, anders, "a.jpg")
+
+    with django_capture_on_commit_callbacks(execute=True):  # the merge, run at once (eager)
+        _client(fotogruppen).post(
+            reverse("photo_album:approval", args=[album.pk, anders.pk]),
+            {
+                "action": "approve",
+                "shown": [item.pk],
+                "album": [album.pk, saturday.pk],
+                f"album_action_{album.pk}": "merge",
+                f"merge_target_{album.pk}": target.pk,
+            },
+        )
+
+    assert actions("photo_album.") == [
+        "photo_album.merge.requested",  # opened inside the approval, so written first
+        "photo_album.request.approved",
+        "photo_album.merge.completed",
+    ]
+    job = AlbumMerge.objects.get()
+    approved = events("photo_album.request.approved").get()
+    assert approved.details == {"approved": 1, "rejected": 0}
+    assert approved.entities.get(role="merge").entity_id == job.pk
+    requested = events("photo_album.merge.requested").get()
+    assert requested.actor_id == fotogruppen.pk
+    # Not the ids it approves, which the approval names.
+    assert set(changes(requested)) == {"target", "source", "source_path", "requested_by"}
+
+    completed = events("photo_album.merge.completed").get()
+    assert (completed.actor_id, completed.details["approved"]) == (None, 1)
+    media = _entity(completed, "photo_album.media", item.pk)
+    fields = {change.field: [change.before, change.after] for change in media.changes.all()}
+    assert fields["status"] == [MediaStatus.PENDING, MediaStatus.APPROVED]
+    assert fields["approved_by"] == [None, fotogruppen.pk]
+    moved = _entity(completed, "photo_album.album", saturday.pk)
+    assert {change.field: change.after for change in moved.changes.all()} == {
+        "parent": target.pk,
+        "pending": False,
+    }
+    item.refresh_from_db()
+    assert (item.status, item.album_id) == (MediaStatus.APPROVED, saturday.pk)
+
+
+def test_rejecting_a_request_keeps_the_note_and_what_went(
+    anders: Resident, fotogruppen: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
+    empty = Album.objects.create(folder="2026", name="Tom", parent=album, pending=True, created_by=anders)
+    item = _pending_upload(album, anders, "a.jpg")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _client(fotogruppen).post(
+            reverse("photo_album:approval", args=[album.pk, anders.pk]),
+            {"action": "reject", "shown": [item.pk], "album": [album.pk, empty.pk], "note": "Privat"},
+        )
+
+    [rejected] = events("photo_album.")
+    assert (rejected.action, rejected.actor_id) == ("photo_album.request.rejected", fotogruppen.pk)
+    assert rejected.details == {"rejected": 1, "note": "Privat"}
+    assert _entity(rejected, "photo_album.album", empty.pk).operation == "deleted"
+    binned = _entity(rejected, "photo_album.media", item.pk)
+    assert {change.field: change.after for change in binned.changes.all()}["status"] == MediaStatus.REJECTED
+    assert _subject(rejected) == ("photo_album.album", album.pk)  # kept, hidden, for its bin
+
+
+def test_a_maker_withdrawing_their_album_is_one_event(anders: Resident) -> None:
+    album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
+    inside = Album.objects.create(folder="2026", name="Natten", parent=album, pending=True, created_by=anders)
+    item = _pending_upload(inside, anders, "a.jpg")
+
+    _client(anders).post(reverse("photo_album:withdraw_album", args=[album.pk]))
+
+    [withdrawn] = events("photo_album.")
+    assert (withdrawn.action, withdrawn.actor_id, withdrawn.details) == (
+        "photo_album.album.withdrawn",
+        anders.pk,
+        {"count": 1},
+    )
+    assert _subject(withdrawn) == ("photo_album.album", album.pk)
+    assert {(entity.kind, entity.entity_id) for entity in withdrawn.entities.filter(operation="deleted")} == {
+        ("photo_album.album", album.pk),
+        ("photo_album.album", inside.pk),
+        ("photo_album.media", item.pk),
+    }
+
+
+def test_the_nightly_purge_of_empty_pending_albums_is_one_event_by_nobody(anders: Resident) -> None:
+    old = Album.objects.create(folder="2026", name="Gammel", pending=True, created_by=anders)
+    inside = Album.objects.create(folder="2026", name="Indeni", parent=old, pending=True, created_by=anders)
+    Album.objects.create(folder="2026", name="Ny", pending=True, created_by=anders)
+    Album.objects.filter(pk__in=[old.pk, inside.pk]).update(created_at=timezone.now() - timedelta(days=31))
+
+    assert purge_expired_albums() == 2
+    assert purge_expired_albums() == 0  # nothing left to purge: no event
+
+    [purged] = events("photo_album.")
+    assert (purged.action, purged.actor_id, purged.details) == (
+        "photo_album.album.purged",
+        None,
+        {"count": 2},
+    )
+    assert set(purged.entities.filter(operation="deleted").values_list("entity_id", flat=True)) == {
+        old.pk,
+        inside.pk,
+    }
