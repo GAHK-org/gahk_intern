@@ -18,9 +18,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from access.api import fragment, is_kitchen
+from access.api import Feature, fragment, request_roles
+from access.permissions import name as permission_name
 from core import push
 from core.back_navigation import not_a_write
+from den_hurtige import channels
 from gahkflix import access as gahkflix_access
 from residents.permissions import current_resident
 
@@ -33,6 +35,18 @@ DROPDOWN_SIZE = 10
 
 VIEWS = (("kronologisk", "Kronologisk"), ("kategori", "Efter kategori"))
 TABS = (("current", "Aktuelle"), ("done", "Færdige"))
+
+# The feature each settings group's notifications open: an account whose roles do not open it is
+# never sent them, so the page leaves them out.
+GROUP_FEATURES = {
+    "chat": Feature.DEN_HURTIGE,
+    "posts": Feature.OPSLAGSTAVLE,
+    "events": Feature.EVENTS,
+    "repairs": Feature.REPARATIONER,
+    "gahkflix": Feature.GAHKFLIX,
+    "photo_album": Feature.PHOTO_ALBUM,
+    "mentions": Feature.MENTIONS,
+}
 
 
 def _safe(url: str) -> str:
@@ -165,11 +179,18 @@ def preferences(request: HttpRequest) -> HttpResponse:
         resident=resident
     )
     saved = {p.category: p for p in NotificationPreference.objects.filter(resident=resident)}
-    kitchen = is_kitchen(request)
+    roles = request_roles(request)
 
     def shown(category: categories.Category) -> bool:
-        """The kitchen account only sees the categories it can ever be sent."""
-        return not kitchen or category.key in categories.KITCHEN_CATEGORIES
+        """Only the categories this account can ever be sent: none for a feature its roles do not
+        open, and a Den Hurtige room's only if it is in the room's audience."""
+        feature = GROUP_FEATURES.get(category.group)
+        if feature is not None and not request.user.has_perm(permission_name(feature, "view")):
+            return False
+        if category.key.startswith(categories.CHAT_ROOM_PREFIX):
+            room = channels.lookup(category.key.removeprefix(categories.CHAT_ROOM_PREFIX))
+            return room is not None and channels.allowed(room, roles)
+        return True
 
     if request.method == "POST":
         with transaction.atomic():
