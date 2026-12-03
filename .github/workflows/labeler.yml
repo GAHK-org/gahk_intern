@@ -1,11 +1,11 @@
 name: PR triage
 
 # Auto-labels PRs by which files they touch and assigns the PR to its author.
-# pull_request_target runs in the base repo's context, so it has a write token even for
-# fork PRs. It only reads .github/labeler.yml from the base branch, so a PR can't tamper
-# with the labeling rules — safe because we never check out or run the PR's code here.
+# pull_request avoids the public-repository restriction on pull_request_target.
+# Its token is read-only for fork PRs, so mutating jobs are limited to same-repo PRs.
+# No PR code is checked out or executed here.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v7
@@ -23,8 +24,8 @@ jobs:
 
   assign-author:
     runs-on: ubuntu-latest
-    # Skip if someone is already assigned (don't override a manual assignment).
-    if: github.event.pull_request.assignees[0] == null && github.event.pull_request.user.type != 'Bot'
+    # Skip forks, existing assignments and bot authors.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.assignees[0] == null && github.event.pull_request.user.type != 'Bot'
     steps:
       - uses: actions/github-script@v9
         with:

@@ -22,6 +22,7 @@ from .models import (
     normalize_name,
     roman,
 )
+from .subtitle_files import SUFFIXES, UPLOAD_LANGUAGES
 
 MAX_CREDITS = 100
 MAX_TAGS = 20
@@ -342,3 +343,26 @@ class DeletionRequestForm(forms.Form):
 class VoteForm(forms.Form):
     decision = forms.ChoiceField(choices=[("approve", "Godkend"), ("reject", "Afvis")])
     comment = forms.CharField(max_length=255, required=False, label="Kommentar")
+
+
+class SubtitleUploadForm(forms.Form):
+    """An SRT, WebVTT or TTML file for a video and, optionally, what kind of track it is ("Kommentarer",
+    "For hørehæmmede"). The file itself is read by subtitle_files.read_upload, and its language found
+    in it; only when it cannot be is the editor asked (SubtitleLanguageForm)."""
+
+    file = forms.FileField(
+        label="Undertekstfil",
+        required=False,
+        widget=forms.FileInput(attrs={"accept": ",".join(SUFFIXES)}),
+    )
+    title = forms.CharField(label="Beskrivelse (valgfri)", max_length=60, required=False)
+
+
+class SubtitleLanguageForm(forms.Form):
+    """The language of an uploaded subtitle file that does not say it itself, asked after the upload."""
+
+    language = forms.ChoiceField(
+        label="Sprog",
+        choices=[("", "Vælg sprog"), *UPLOAD_LANGUAGES],
+        error_messages={"required": "Vælg underteksternes sprog."},
+    )
