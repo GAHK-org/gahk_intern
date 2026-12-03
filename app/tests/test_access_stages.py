@@ -214,6 +214,20 @@ def test_nobody_is_told_about_a_page_they_cannot_open(house: dict[str, Account])
     assert told == {house["resident"].pk}
 
 
+def test_nobody_is_told_about_a_collected_item_they_cannot_open(house: dict[str, Account]) -> None:
+    ids = [house["resident"].pk, house["3_to_12"].pk, house["over_a_year"].pk]
+    notifications.notify_collected(
+        ids,
+        category="general",
+        group_key="ak:new",
+        item={"id": 1},
+        render=lambda items: (f"{len(items)} nye i AK", "", "/ak/"),
+        background=False,
+    )
+    told = set(Notification.objects.values_list("recipient_id", flat=True))
+    assert told == {house["resident"].pk}
+
+
 def test_the_calendar_feed_empties_with_begivenheder(house: dict[str, Account]) -> None:
     assert not house["over_a_year"].has_perm("access.events_view")
     subscription = CalendarSubscription.for_resident(house["over_a_year"])
