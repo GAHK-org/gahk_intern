@@ -91,17 +91,21 @@ RULES: list[dict[str, Any]] = [
         "Filter": {"Prefix": "media/"},
         "Expiration": {"ExpiredObjectDeleteMarker": True},
     },
-    # --- The photo album's and GAHKFlix's files ---------------------------------------------------
-    # Deleting a photo, a film (or what gahkflix.tasks.housekeeping purges) or a finished import
-    # writes a delete marker and nothing more, so without these the bytes are billed for ever.
-    # Uploaded originals get the archive's month. An import ZIP has been copied into its album by the
-    # time it is deleted, so a day is enough - and they are the largest objects in the bucket.
+    # --- The photo album's, GAHKFlix's and Drive's files -------------------------------------------
+    # Deleting a photo, a film (or what gahkflix.tasks.housekeeping purges), a Drive file or version,
+    # or a finished import writes a delete marker and nothing more, so without these the bytes are
+    # billed for ever. Uploaded originals get the archive's month. An import ZIP has been copied into
+    # its album by the time it is deleted, so a day is enough - and they are the largest objects in
+    # the bucket.
     *(
         rule
         for name, prefix, days in (
             ("photo-album", "photo-album/", MEDIA_UNDO_DAYS),
             ("photo-album-imports", "photo-album-imports/", DERIVED_UNDO_DAYS),
             ("gahkflix", "gahkflix/", MEDIA_UNDO_DAYS),
+            # Drive: nothing expires on a clock, a file's versions are kept as long as the file. This
+            # is what makes a deletion actually free the bytes, a month later.
+            ("drive", "drive/", MEDIA_UNDO_DAYS),
         )
         for rule in (
             {
