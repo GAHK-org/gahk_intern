@@ -180,6 +180,7 @@
               {% if perms.access.events_view %}{# the subscription is begivenheder's: not the kitchen's #}
                 <a role="menuitem" href="{% url 'calendars:settings' %}">Kalenderabonnement</a>
               {% endif %}
+              <a role="menuitem" href="{% url 'access:mine' %}">Min adgang</a>
               <a role="menuitem" href="{% url 'password_change' %}">Skift kodeord</a>
               <form method="post" action="{% url 'logout' %}">
                 {% csrf_token %}<button type="submit" role="menuitem">Log ud</button>
