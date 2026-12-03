@@ -231,6 +231,7 @@ def test_its_settings_list_only_what_it_can_be_sent(kitchen: Account) -> None:
     assert "Køkkenet" in html and "Kommentarer og svar" in html and "Generelle beskeder" in html
     assert "Nye opslag" in html
     assert "TV-Rezz" not in html and "Nye begivenheder" not in html and "Nævnt" not in html
+    assert "Uploads og nye albummer" not in html  # the photo album's approvals
 
 
 def test_saving_its_settings_leaves_hidden_categories_alone(kitchen: Account) -> None:
@@ -238,6 +239,7 @@ def test_saving_its_settings_leaves_hidden_categories_alone(kitchen: Account) ->
     saved = set(NotificationPreference.objects.filter(resident=kitchen).values_list("category", flat=True))
     assert categories.chat_room_key("koekken") in saved and categories.POSTS_NEW in saved
     assert categories.chat_room_key("generelt") not in saved and categories.EVENTS_NEW not in saved
+    assert categories.PHOTO_ALBUM_APPROVALS not in saved
 
 
 def test_a_broadcast_reaches_it(make_resident: Callable[..., Account], kitchen: Account) -> None:

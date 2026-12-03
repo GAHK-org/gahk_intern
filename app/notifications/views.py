@@ -44,6 +44,7 @@ GROUP_FEATURES = {
     "events": Feature.EVENTS,
     "repairs": Feature.REPARATIONER,
     "gahkflix": Feature.GAHKFLIX,
+    "photo_album": Feature.PHOTO_ALBUM,
     "mentions": Feature.MENTIONS,
 }
 
