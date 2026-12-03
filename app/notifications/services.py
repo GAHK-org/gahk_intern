@@ -387,7 +387,8 @@ def notify_collected(
     level = Importance(importance or cat.importance)
     now = current_datetime()
     expires_at = _default_expiry(now)
-    ids = [rid for rid in _ids(recipients) if rid != exclude]
+    # As in notify(): nobody is told about a page they cannot open, here the item's own page.
+    ids = may_open_many([rid for rid in _ids(recipients) if rid != exclude], render([item])[2])
     if not ids:
         return 0
 
