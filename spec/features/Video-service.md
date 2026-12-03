@@ -245,8 +245,8 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   the latest earlier ones to bring back, and the history all of them; after 30 days that is a
   proposal, like any change.
 - Everything also goes into intern's audit trail (audit-trail.md): series, proposals and votes as
-  well, a premiere coming out (by nobody) and a video made a draft again, and a video deleted for
-  good keeps its lines there. The video's own history goes with it.
+  well, a premiere coming out (by nobody), a video made a draft again, and subtitles added or deleted
+  (the tracks before and after), and a video deleted for good keeps its lines there. The video's own history goes with it.
 
 ## Deleting and the bin
 

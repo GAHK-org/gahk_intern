@@ -137,7 +137,11 @@ trail.register(
     labels={"request": "Anmodning", "voter": "Stemt af", "approve": "Godkendt", "comment": "Kommentar"},
 )
 trail.exempt(VideoFrame, "stills the worker draws from the video; choosing one is recorded on the video")
-trail.exempt(VideoSubtitle, "subtitle tracks the worker takes from the uploaded file")
+trail.exempt(
+    VideoSubtitle,
+    "subtitle tracks: the file's own, which the worker takes from it, and an editor's uploads, whose"
+    " adding and deleting is an event on the video with the tracks before and after",
+)
 trail.exempt(Watch, "how far a resident has watched: viewing, not a change")
 trail.exempt(ViewEvent, "a view counted for the statistics: viewing, not a change")
 trail.exempt(VideoEvent, "the video's own history and picture bookkeeping; each line's event is in the trail")
@@ -149,6 +153,8 @@ trail.actions(
         "gahkflix.video.processed": "Færdigbehandlede videoen",
         "gahkflix.video.failed": "Kunne ikke behandle videoen",
         "gahkflix.video.edited": "Rettede videoen",
+        "gahkflix.video.subtitles_added": "Tilføjede undertekster til videoen",
+        "gahkflix.video.subtitles_removed": "Slettede undertekster fra videoen",
         "gahkflix.video.published": "Udgav videoen",
         "gahkflix.video.unpublished": "Gjorde videoen til en kladde igen",
         "gahkflix.video.premiered": "Videoen havde premiere",

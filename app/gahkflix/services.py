@@ -468,7 +468,7 @@ def _subtitle_names(video_file: VideoFile) -> str:
 def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resident | None) -> VideoSubtitle:
     """An editor's subtitle file (already read as WebVTT, subtitle_files.read_upload) as one more track
     of the video's current file, last in the player's menu. Raises ValidationError."""
-    with transaction.atomic():
+    with trail.event("gahkflix.video.subtitles_added", actor=actor, subject=video) as event:
         video = Video.objects.select_for_update().get(pk=video.pk)
         video_file = video.file
         if video_file is None:
@@ -490,11 +490,11 @@ def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resi
             f"{UPLOADED_SUBTITLE_PREFIX}{code}-{uuid4().hex[:8]}.vtt", ContentFile(data.encode()), save=False
         )
         subtitle.save()
+        after = _subtitle_names(video_file)
+        # VideoSubtitle is not registered (auditing.py): the tracks before and after say what changed.
+        event.details.update(subtitles_before=before, subtitles_after=after)
         record_event(
-            video,
-            VideoEvent.Kind.EDITED,
-            actor,
-            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+            video, VideoEvent.Kind.EDITED, actor, changes={"subtitles": {"before": before, "after": after}}
         )
     logger.info("Subtitle track %s added to video %s", subtitle.pk, video.pk)
     return subtitle
@@ -504,16 +504,15 @@ def remove_subtitle(video: Video, subtitle: VideoSubtitle, actor: Resident | Non
     """Take an uploaded track away again. The file's own tracks belong to the file and stay."""
     if not subtitle.is_uploaded:
         raise ValidationError("Underteksterne fra selve videofilen kan ikke slettes.")
-    with transaction.atomic():
+    with trail.event("gahkflix.video.subtitles_removed", actor=actor, subject=video) as event:
         video_file = subtitle.file
         before = _subtitle_names(video_file)
         _delete_keys([subtitle.track.name])
         subtitle.delete()
+        after = _subtitle_names(video_file)
+        event.details.update(subtitles_before=before, subtitles_after=after)
         record_event(
-            video,
-            VideoEvent.Kind.EDITED,
-            actor,
-            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+            video, VideoEvent.Kind.EDITED, actor, changes={"subtitles": {"before": before, "after": after}}
         )
 
 

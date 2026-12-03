@@ -3404,6 +3404,33 @@ def test_an_editor_adds_subtitles_and_viewers_play_them(
     assert not get_video_storage().exists(track.track.name)
 
 
+def test_adding_and_deleting_subtitles_are_each_one_event_in_the_trail(
+    admin: Resident, member: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    video = make_video(admin)
+    assert _errors(_post_subtitles(client_for(admin), video, SRT, title="Kommentarer")) == []
+    track = VideoSubtitle.objects.get()
+    with django_capture_on_commit_callbacks(execute=True):
+        client_for(member).post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+
+    assert actions("gahkflix.video.subtitles_") == [
+        "gahkflix.video.subtitles_added",
+        "gahkflix.video.subtitles_removed",
+    ]
+    added = events("gahkflix.video.subtitles_added").get()
+    assert added.actor_id == admin.pk
+    assert added.entities.get(role="subject").entity_id == video.pk
+    assert added.details == {"subtitles_before": "", "subtitles_after": "Dansk (Kommentarer)"}
+    removed = events("gahkflix.video.subtitles_removed").get()
+    assert removed.actor_id == member.pk
+    assert removed.entities.get(role="subject").entity_id == video.pk
+    assert removed.details == {"subtitles_before": "Dansk (Kommentarer)", "subtitles_after": ""}
+
+    # A refused upload leaves nothing.
+    _post_subtitles(client_for(admin), video, SRT, name="film.txt")
+    assert len(actions("gahkflix.video.subtitles_")) == 2
+
+
 def test_only_editors_add_or_delete_subtitles(admin: Resident, plain: Resident, member: Resident) -> None:
     video = make_video(admin)
     assert _post_subtitles(client_for(plain), video, SRT).status_code == 403

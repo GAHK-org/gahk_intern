@@ -64,6 +64,8 @@ DETAIL_LABELS = {
     "date_from": "Fra",
     "date_to": "Til",
     "count": "Antal",
+    "subtitles_before": "Undertekster før",
+    "subtitles_after": "Undertekster efter",
 }
 
 
