@@ -13,7 +13,8 @@
 
   A call for action (categories, "Information or a call for action") has no "done" and no way back:
   a tick there would look like approving. It says "Kræver handling" instead until its feature marks
-  it done, and "Afgjort" after.
+  it done, and "Afgjort" after. The tick's place holds a clock (not a button) while it waits, and an
+  empty slot once decided, so its other buttons line up with the rows above and below.
 
   Importance shows twice on purpose: as a coloured edge (notif-imp-N, readable at a glance in a
   list) and, for Høj and Kritisk, as a word — colour alone says nothing to a colour-blind reader.
@@ -37,6 +38,8 @@
         {% url 'notifications:mark_seen' row.pk as action %}
         {% include "notifications/_item_action.html" with label="Markér som læst" icon="mail-open" %}
       {% endif %}
+      {% if row.is_done %}<span class="notif-action-slot" aria-hidden="true"></span>
+      {% else %}<span class="notif-action notif-pending" role="img" title="Afventer afgørelse" aria-label="Afventer afgørelse"><svg aria-hidden="true"><use href="#i-clock"></use></svg></span>{% endif %}
     {% elif row.is_done %}
       {% url 'notifications:mark_not_done' row.pk as action %}
       {% include "notifications/_item_action.html" with label="Flyt tilbage til aktuelle" icon="undo" %}

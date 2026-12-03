@@ -2538,6 +2538,9 @@
     background:transparent; color:var(--muted); cursor:pointer; }
   .notif-action:hover, .notif-action:focus-visible { background:var(--surface); color:var(--ink); }
   .notif-action svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  /* A call for action's place-holder for the tick: a clock that is not a button, or an empty slot. */
+  .notif-action.notif-pending, .notif-action.notif-pending:hover { background:transparent; color:var(--brass-ink); cursor:help; }
+  .notif-action-slot { width:28px; height:28px; }
   .notif-text { flex:1; min-width:0; font-size:14px; }
   .notif-title { display:block; font-weight:500; }
   .notif-body { display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

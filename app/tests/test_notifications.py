@@ -811,11 +811,14 @@ def test_a_call_for_action_has_no_done_button_until_it_is_resolved(
         assert "Kræver handling" in page
         assert 'aria-label="Markér som færdig"' not in page
         assert 'aria-label="Markér som læst"' in page
+        # The tick's place holds a clock that is not a button, so the rows' buttons line up.
+        assert 'aria-label="Afventer afgørelse"' in page
 
     services.resolve(category=ACTION, url=row.url)
     done = client.get(reverse("notifications:index"), {"tab": "done"}).content.decode()
     assert "Afgjort" in done
     assert 'aria-label="Flyt tilbage til aktuelle"' not in done
+    assert 'aria-label="Afventer afgørelse"' not in done
 
 
 def test_a_hand_made_post_cannot_tick_off_a_call_for_action(
