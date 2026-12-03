@@ -10,7 +10,7 @@ from django.utils.formats import date_format
 from notifications import categories
 from notifications.categories import Importance
 from notifications.models import Notification
-from notifications.services import everyone, notify
+from notifications.services import everyone, notify, resolve
 from residents.models import Resident
 
 from . import access
@@ -110,7 +110,13 @@ def processing_failed(video: Video, reason: str) -> None:
     )
 
 
+def _request_url(change: ChangeRequest) -> str:
+    return reverse("gahkflix:request", args=[change.pk])
+
+
 def request_opened(change: ChangeRequest) -> None:
+    """A call for action (categories.GAHKFLIX_APPROVALS): it has no "done" tick, and is marked done by
+    request_settled when the request is decided — so it lives as long as the request can stay open."""
     target = change.target
     what = "slette" if change.kind == ChangeRequest.Kind.DELETE else "ændre"
     notify(
@@ -118,8 +124,20 @@ def request_opened(change: ChangeRequest) -> None:
         category=categories.GAHKFLIX_APPROVALS,
         title=f"{change.requested_by.full_name} vil {what} {target}",
         body="Det kræver en anden administrators godkendelse.",
-        url=reverse("gahkflix:request", args=[change.pk]),
+        url=_request_url(change),
         exclude=change.requested_by_id,
+        expires_at=change.expires_at,
+    )
+
+
+def request_settled(change: ChangeRequest, voter: Resident | None = None) -> None:
+    """The call for action of request_opened is answered: for every administrator once the request is
+    closed (decided, withdrawn, expired, or its video or series gone), or only for `voter`, who has
+    voted on a request that still needs more votes."""
+    resolve(
+        category=categories.GAHKFLIX_APPROVALS,
+        url=_request_url(change),
+        recipients=None if voter is None else [voter.pk],
     )
 
 
@@ -131,7 +149,7 @@ def request_decided(change: ChangeRequest) -> None:
         category=categories.GAHKFLIX_UPLOADS,
         title=f"Din anmodning om {what} af {change.target} er {verdict}",
         body=change.note,
-        url=reverse("gahkflix:request", args=[change.pk]),
+        url=_request_url(change),
     )
 
 

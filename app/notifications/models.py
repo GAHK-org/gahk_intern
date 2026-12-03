@@ -46,10 +46,22 @@ class NotificationQuerySet(models.QuerySet["Notification"]):
 
     def in_dropdown(self) -> "NotificationQuerySet":
         """What the bell's panel lists: the visible rows not yet dealt with. Read ones drop out, except
-        Kritisk, which stays until it is marked done; done ones drop out whatever their level."""
+        Kritisk, which stays until it is marked done, and a call for action, which stays until it is
+        decided; done ones drop out whatever their level."""
         return (
-            self.visible().not_done().filter(Q(seen_at__isnull=True) | Q(importance__gte=Importance.KRITISK))
+            self.visible()
+            .not_done()
+            .filter(
+                Q(seen_at__isnull=True)
+                | Q(importance__gte=Importance.KRITISK)
+                | Q(category__in=categories.ACTION_CATEGORIES)
+            )
         )
+
+    def resident_may_mark(self) -> "NotificationQuerySet":
+        """The rows a resident may mark done or move back themselves: anything but a call for action,
+        which only its feature resolves (categories, "Information or a call for action")."""
+        return self.exclude(category__in=categories.ACTION_CATEGORIES)
 
     def ranked(self) -> "NotificationQuerySet":
         """Unseen first, then most important, then newest. `updated_at`, not `created_at`: a grouped
@@ -125,6 +137,11 @@ class Notification(models.Model):
     @property
     def is_done(self) -> bool:
         return self.done_at is not None
+
+    @property
+    def requires_action(self) -> bool:
+        """A call for action: no "done" button; its feature marks it done when it is decided."""
+        return self.category in categories.ACTION_CATEGORIES
 
     @property
     def importance_level(self) -> Importance:

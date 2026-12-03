@@ -14,6 +14,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Prefetch, Q, QuerySet
 from django.db.models.functions import Lower
 from django.http import (
@@ -261,7 +262,9 @@ def series_delete(request: HttpRequest, pk: int) -> HttpResponse:
     if not access.can_delete_series(request, series):
         messages.error(request, "En serie kan kun slettes, når der ingen videoer er i den.")
         return redirect("gahkflix:series", series.pk)
-    series.delete()
+    with transaction.atomic():
+        services.settle_open_requests(series)
+        series.delete()
     messages.success(request, "Serien er slettet.")
     return redirect("gahkflix:series_list")
 

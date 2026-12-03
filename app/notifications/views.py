@@ -12,7 +12,6 @@ from collections.abc import Callable
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import QuerySet
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -25,7 +24,7 @@ from residents.permissions import current_resident, is_kitchen
 
 from . import categories, services
 from .categories import IMPORTANCE_CHOICES, Importance
-from .models import Notification, NotificationPreference, NotificationSettings
+from .models import Notification, NotificationPreference, NotificationQuerySet, NotificationSettings
 
 # How many the bell's dropdown shows. The page shows the rest.
 DROPDOWN_SIZE = 10
@@ -119,7 +118,7 @@ def open_batch(request: HttpRequest, batch: uuid.UUID) -> HttpResponseRedirect:
 
 
 def _mark(
-    request: HttpRequest, pk: int, action: Callable[[QuerySet[Notification]], int]
+    request: HttpRequest, pk: int, action: Callable[[NotificationQuerySet], int]
 ) -> HttpResponseRedirect:
     """One of the item's buttons, then back to `next`: the page the button was on, or the dropdown's
     own URL when it sat in the bell's panel. Both post with htmx (notifications/_item.html), which
@@ -141,13 +140,16 @@ def mark_seen(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 @require_POST
 @login_required
 def mark_done(request: HttpRequest, pk: int) -> HttpResponseRedirect:
-    return _mark(request, pk, services.mark_done)
+    """Not for a call for action: that is done when it is decided, not when it is ticked off. The
+    item shows no such button; a hand-made post changes nothing."""
+    return _mark(request, pk, lambda rows: services.mark_done(rows.resident_may_mark()))
 
 
 @require_POST
 @login_required
 def mark_not_done(request: HttpRequest, pk: int) -> HttpResponseRedirect:
-    return _mark(request, pk, services.mark_not_done)
+    """Nor back again: a decided call for action has nothing left to do."""
+    return _mark(request, pk, lambda rows: services.mark_not_done(rows.resident_may_mark()))
 
 
 @login_required

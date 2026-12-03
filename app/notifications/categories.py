@@ -32,6 +32,19 @@ new posts, reactions, chat rooms. Anything else goes under an existing one:
 
 So a feature does *not* get its own group just because it is a feature: a notice that an application
 was deleted is `general`, not a new "Søg værelse" group.
+
+**Information or a call for action.** Most notifications only *tell* you something, and you mark
+them done when you have read them. A few *ask* you to do something — another administrator's
+request waiting for your approval. For those the resident's own "done" tick would be a trap: it looks
+just like approving. So a category with `requires_action=True`:
+
+  * has no "Markér som færdig" (and no way back from Færdige) — the row says "Kræver handling";
+  * stays in the dropdown, read or not, until it is dealt with;
+  * is marked done by the feature itself, through services.resolve, when the thing it asks about is
+    decided — for every recipient at once, since one decision answers them all.
+
+The feature that sends one must therefore also resolve it on every way the matter can end, and
+should give it an `expires_at` no earlier than the matter's own deadline.
 """
 
 from dataclasses import dataclass
@@ -78,6 +91,9 @@ class Category:
     # Whether the resident may turn the in-app row off. False for what the house itself says (system
     # and general): those are few, and the list is where somebody who has push off still sees them.
     in_app_optional: bool = True
+    # A call for action rather than information: only the feature can mark it done, when the matter is
+    # decided (services.resolve). See "Information or a call for action" in the module docstring.
+    requires_action: bool = False
 
 
 # Display order. System and general last: they are rare and cannot be turned off in-app, so the
@@ -219,6 +235,7 @@ def _build() -> tuple[Category, ...]:
             "Ændringer og sletninger, som en administrator skal godkende.",
             importance=Importance.HOEJ,
             in_app_optional=False,
+            requires_action=True,
         ),
         Category(
             GAHKFLIX_DRAFTS,
@@ -270,6 +287,9 @@ KITCHEN_CATEGORIES = frozenset(
 )
 
 GROUP_NAMES: dict[str, str] = dict(GROUPS)
+
+# The calls for action, which only services.resolve marks done.
+ACTION_CATEGORIES = frozenset(c.key for c in CATEGORIES if c.requires_action)
 
 
 def get(key: str) -> Category:

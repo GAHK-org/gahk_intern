@@ -11,6 +11,11 @@
   plain forms. Only the buttons that would change something are shown: no "read" on a read row, and
   on the "Færdige" tab only the way back.
 
+  A call for action (categories, "Information or a call for action") has no "done" and no way back:
+  a tick there would look like approving. It says "Kræver handling" instead until its feature marks
+  it done, and "Afgjort" after. The tick's place holds a clock (not a button) while it waits, and an
+  empty slot once decided, so its other buttons line up with the rows above and below.
+
   Importance shows twice on purpose: as a coloured edge (notif-imp-N, readable at a glance in a
   list) and, for Høj and Kritisk, as a word — colour alone says nothing to a colour-blind reader.
 {% endcomment %}
@@ -19,7 +24,7 @@
     <svg class="notif-icon" aria-hidden="true"><use href="#i-{{ row.icon }}"></use></svg>
     <span class="notif-text">
       <span class="notif-title">
-        {% if row.importance >= 3 %}<span class="notif-level">{{ row.importance_level.label }}</span>{% endif %}
+        {% if row.requires_action %}<span class="notif-level notif-call">{% if row.is_done %}Afgjort{% else %}Kræver handling{% endif %}</span>{% elif row.importance >= 3 %}<span class="notif-level">{{ row.importance_level.label }}</span>{% endif %}
         {{ row.title }}
       </span>
       {% if row.body %}<span class="notif-body">{{ row.body }}</span>{% endif %}
@@ -28,7 +33,14 @@
     {% if not row.is_seen %}<span class="notif-dot" aria-label="Ny"></span>{% endif %}
   </a>
   <div class="notif-actions">
-    {% if row.is_done %}
+    {% if row.requires_action %}
+      {% if not row.is_seen %}
+        {% url 'notifications:mark_seen' row.pk as action %}
+        {% include "notifications/_item_action.html" with label="Markér som læst" icon="mail-open" %}
+      {% endif %}
+      {% if row.is_done %}<span class="notif-action-slot" aria-hidden="true"></span>
+      {% else %}<span class="notif-action notif-pending" role="img" title="Afventer afgørelse" aria-label="Afventer afgørelse"><svg aria-hidden="true"><use href="#i-clock"></use></svg></span>{% endif %}
+    {% elif row.is_done %}
       {% url 'notifications:mark_not_done' row.pk as action %}
       {% include "notifications/_item_action.html" with label="Flyt tilbage til aktuelle" icon="undo" %}
     {% else %}

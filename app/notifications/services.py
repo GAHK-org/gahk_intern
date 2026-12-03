@@ -374,6 +374,20 @@ def mark_done(rows: QuerySet[Notification]) -> int:
     return marked
 
 
+def resolve(*, category: str, url: str, recipients: Iterable[int] | None = None) -> int:
+    """A call for action is answered: mark its rows done — every recipient's, or only `recipients`'
+    (one administrator who has voted, while the others still have to). Matched on the category and
+    the url, which for a call for action names the one matter it is about.
+
+    The only way a `requires_action` row becomes done; see categories' module docstring."""
+    if not categories.get(category).requires_action:
+        raise ValueError(f"{category} is not a call for action; residents mark it done themselves")
+    rows = Notification.objects.filter(category=category, url=url)
+    if recipients is not None:
+        rows = rows.filter(recipient_id__in=list(recipients))
+    return mark_done(rows)
+
+
 def mark_not_done(rows: QuerySet[Notification]) -> int:
     """Back from the "Færdige" tab. It stays seen, so only a Kritisk one returns to the dropdown."""
     done = rows.filter(done_at__isnull=False)
