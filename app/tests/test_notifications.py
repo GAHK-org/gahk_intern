@@ -1499,3 +1499,117 @@ def test_every_group_icon_is_a_symbol_of_the_sprite() -> None:
     sprite = get_template("base.html").template.source  # type: ignore[attr-defined]
     for group, icon in [*categories.GROUP_ICONS.items(), ("fallback", "inbox")]:
         assert f'<symbol id="i-{icon}"' in sprite, group
+
+
+# --- notify_collected: one row gathering items, for a fan-out ------------------------------------
+
+
+def _render(items: list[dict]) -> tuple[str, str, str]:
+    names = [str(i["name"]) for i in items]
+    return " + ".join(names), f"{len(names)} ting", "/samlet/" if len(names) > 1 else str(items[0]["url"])
+
+
+def _collect(recipients: object, item_id: int, **kwargs: object) -> int:
+    return services.notify_collected(
+        recipients,  # type: ignore[arg-type]
+        category=categories.GAHKFLIX_NEW,
+        group_key="test:1",
+        item={"id": item_id, "name": f"V{item_id}", "url": f"/v/{item_id}/"},
+        render=_render,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def test_notify_collected_folds_items_into_one_row_per_recipient(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    a, b = two
+    assert _collect([a.pk, b.pk], 1) == 2
+    [row] = Notification.objects.filter(recipient=a)
+    assert (row.title, row.url, row.group_key) == ("V1", "/v/1/", "test:1")
+    services.mark_seen(Notification.objects.filter(recipient=a))
+
+    assert _collect([a.pk, b.pk], 2) == 2
+    [row] = Notification.objects.filter(recipient=a)
+    assert (row.title, row.body, row.url) == ("V2 + V1", "2 ting", "/samlet/")
+    assert [i["id"] for i in row.actors] == [2, 1]
+    assert row.seen_at is None  # news again
+    assert Notification.objects.count() == 2
+    # One payload per fan-out (both hold the same items), tagged so the phone replaces the last banner.
+    assert len(pushes) == 2
+    ids, payload, _ttl = pushes[-1]
+    assert ids == sorted([a.pk, b.pk])
+    assert payload["head"] == "V2 + V1" and payload["tag"] == "test:1"
+
+
+def test_notify_collected_twice_for_the_same_item_changes_nothing(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    """A retried announcement: no second item, no second push, no rewrite."""
+    a, b = two
+    _collect([a.pk, b.pk], 1)
+    _collect([a.pk, b.pk], 2)
+    before = list(Notification.objects.order_by("pk").values_list("pk", "title", "updated_at", "batch"))
+    assert _collect([a.pk, b.pk], 2) == 0
+    assert _collect([a.pk, b.pk], 1) == 0
+    assert (
+        list(Notification.objects.order_by("pk").values_list("pk", "title", "updated_at", "batch")) == before
+    )
+    assert len(pushes) == 2
+
+
+def test_notify_collected_keeps_to_what_each_recipient_was_told(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    """Excluded from one item (its uploader), a recipient's row holds only the others; recipients
+    holding different items get different pushes."""
+    a, b = two
+    _collect([a.pk, b.pk], 1, exclude=a.pk)
+    _collect([a.pk, b.pk], 2)
+    assert Notification.objects.get(recipient=a).title == "V2"
+    assert Notification.objects.get(recipient=b).title == "V2 + V1"
+    titles = sorted((ids, payload["head"]) for ids, payload, _ttl in pushes[1:])
+    assert titles == [([a.pk], "V2"), ([b.pk], "V2 + V1")]
+
+
+def test_notify_collected_respects_each_residents_settings(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    a, b = two
+    prefer(a, categories.GAHKFLIX_NEW, in_app=False, push=False)
+    prefer(b, categories.GAHKFLIX_NEW, in_app=True, push=False)
+    assert _collect([a.pk, b.pk], 1) == 1
+    assert not Notification.objects.filter(recipient=a).exists()
+    row = Notification.objects.get(recipient=b)
+    assert row.in_app and not row.pushed
+    assert pushes == []
+
+
+def test_notify_collected_revives_an_expired_row_from_scratch(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    a, _b = two
+    _collect([a.pk], 1)
+    Notification.objects.update(expires_at=timezone.now() - datetime.timedelta(seconds=1))
+    _collect([a.pk], 2)
+    [row] = Notification.objects.filter(recipient=a)
+    assert row.title == "V2" and [i["id"] for i in row.actors] == [2]
+    assert row.expires_at > timezone.now()
+
+
+def test_withdraw_collected_takes_one_item_out(pushes: Recorded, two: tuple[Resident, Resident]) -> None:
+    a, b = two
+    _collect([a.pk, b.pk], 1, exclude=a.pk)
+    _collect([a.pk, b.pk], 2)
+    services.mark_seen(Notification.objects.filter(recipient=b))
+    sent = len(pushes)
+
+    changed = services.withdraw_collected(
+        category=categories.GAHKFLIX_NEW, group_prefix="test:", item_id=2, render=_render
+    )
+    assert changed == 2
+    assert not Notification.objects.filter(recipient=a).exists()  # it held only that one
+    row = Notification.objects.get(recipient=b)
+    assert (row.title, row.url) == ("V1", "/v/1/")
+    assert row.seen_at is not None  # quietly: not news
+    assert len(pushes) == sent

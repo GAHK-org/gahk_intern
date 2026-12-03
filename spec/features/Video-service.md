@@ -159,7 +159,8 @@ intern site's sidebar and top bar; its own header links back to the intern site.
   blurred, darkened copy of itself, so nothing important is cut off. A draft can only be published with a title, a finished file,
   a thumbnail and a banner.
 - Publishing notifies everyone with access and the credited residents (an upcoming premiere: at its
-  premiere instead). The uploader is notified
+  premiere instead). Videos out within 24 hours of the first in a window are one notification
+  per resident (spec/features/Notifications.md, Grouping). The uploader is notified
   when processing has finished or failed. Only the notifications about new videos and about being
   credited can be turned off; those about one's own uploads and requests, approvals and drafts always
   appear in the app, and only their push can be switched off.
