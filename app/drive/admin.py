@@ -4,7 +4,6 @@ from core.admin import ReadOnlyAdmin, ReadOnlyTabularInline
 
 from .models import (
     ApprovalRequest,
-    Event,
     File,
     FileVersion,
     Folder,
@@ -34,14 +33,6 @@ class FileAdmin(ReadOnlyAdmin):
     search_fields = ("name",)
     raw_id_fields = ("folder", "created_by", "changed_by", "deleted_by")
     inlines = [FileVersionInline]
-
-
-@admin.register(Event)
-class EventAdmin(ReadOnlyAdmin):
-    list_display = ("at", "action", "name", "actor")
-    list_filter = ("action",)
-    search_fields = ("name",)
-    raw_id_fields = ("actor", "file", "folder")
 
 
 @admin.register(ApprovalRequest)
