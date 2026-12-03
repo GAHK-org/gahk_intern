@@ -18,13 +18,14 @@ Each kind of result is a section, in this order:
 - **Begivenheder**: events that are not over yet, by title, description or place.
 - **Fotoalbum**: albums by name, tag or year.
 - **GAHKFlix**: published films, using GAHKFlix's own search.
+- **Drive**: folders and files by name, using Drive's own search, with where each lives.
 - **Reparationer**: tickets by title, place, description or reporter. Open tickets come first,
   then archived ones.
 - **Hjemmeside**: gahk.dk's pages by heading or address. They open in the editor.
 
 Every word typed must match. The search starts at two characters. Matches are highlighted.
 The suggestions show up to 4 results per section, and the results page shows up to 10. Where the
-feature has its own search (alumnelisten, opslagstavlen, GAHKFlix, reparationer), a link opens it
+feature has its own search (alumnelisten, opslagstavlen, GAHKFlix, Drive, reparationer), a link opens it
 with the same words.
 
 ## Who sees what
@@ -34,11 +35,13 @@ with the same words.
   - Private events are found only by their organisers and guests.
   - An album awaiting approval, and its sub-albums, are found only by its maker and Fotogruppen.
   - GAHKFlix follows its rollout gate.
+  - Drive follows its rollout gate and its access rules: a file in a folder the reader cannot open is
+    not found, not even its name.
   - Hjemmeside results are only for its editors (administrator, indstilling, inspektion, pr).
   - A feature closed to the reader leaves out its whole section.
 - The admin preview applies: viewing the site as a beboer searches as a beboer.
 - The kitchen account searches too, but finds only what its gate lets it open: its menu's pages,
-  opslag, reparationer and notification settings. No alumner, events, albums or films.
+  opslag, reparationer and notification settings. No alumner, events, albums, films or Drive.
 
 ## Keyboard
 
