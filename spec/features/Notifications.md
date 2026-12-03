@@ -42,6 +42,7 @@ Features decide **who** is told and **with what wording**; they call
 | GAHKFlix | `gahkflix.uploads` — your upload is processed or failed; your request was decided; your unpublished drafts | Normal | yes |
 | GAHKFlix | `gahkflix.approvals` — a late edit or a deletion awaits an administrator | Høj | yes |
 | GAHKFlix | `gahkflix.drafts` — for administrators: unpublished drafts, weekly and the day before one is deleted | Normal | yes |
+| Fotoalbum | `photo_album.approvals` — for Fotogruppen: uploads and new albums awaiting approval, and a daily reminder of those still waiting | Normal | yes |
 | System | `system` — about the site itself: downtime, new features | Normal | **always** |
 | Generelt | `general` — **the catch-all**: everything without a category of its own, from a notice about your own application to an announcement to the whole kollegium | Normal | **always** |
 
@@ -72,8 +73,8 @@ System and Generelt can **not** be turned off in-app (`Category.in_app_optional 
 is where somebody who has push off still sees what the house itself says. Push and vibration for
 them can be turned off like any other category.
 
-GAHKFlix's `gahkflix.uploads`, `gahkflix.approvals` and `gahkflix.drafts` can **not** be turned off
-in-app either (`in_app_optional = False`), like System and Generelt: they are about something the
+GAHKFlix's `gahkflix.uploads`, `gahkflix.approvals` and `gahkflix.drafts`, and the photo album's
+`photo_album.approvals`, can **not** be turned off in-app either (`in_app_optional = False`), like System and Generelt: they are about something the
 resident has to act on. Their push and vibration can be turned off. `gahkflix.new` and
 `gahkflix.cast` can be turned off like any other category.
 
@@ -130,6 +131,12 @@ they would get a 403 on opening. Acting on your own content never notifies you.
   overview; the day before a draft is deleted, its uploader (Høj) and the administrators (Høj) are
   warned once. If GAHKFlix is put behind its rollout gate again, its group is hidden
   on the settings page for residents outside it, and none of them are notified.
+- **Fotoalbum** → `photo_album.approvals` to this month's Fotogruppen (the administrators when it has
+  nobody) when a resident's request for approval starts — a new album or sub-album, or the first upload
+  of a request — grouped into one row per member (`Anders og Bente har uploadet til fotoalbummet`); and a
+  daily reminder at 10:20 of the requests that have waited a day, Høj when the oldest goes within
+  three days. The uploader hears how their request was decided under `general`. See
+  [Photo-album.md](Photo-album.md).
 - **@mentions** (`mentions`, Høj) → a resident named with `@` in a post, comment, Den Hurtige message
   or reply, event description or comment, repair or repair note, if they are on this month's alumneliste and can open the thing.
   Naming an embedsgruppe tells everyone in it this month. A resident named directly is told that and
@@ -209,6 +216,16 @@ three people on it reads "3 personer reagerede på din besked".
   new one.
 
 Grouped: replies and reactions on Den Hurtige and Opslagstavlen, and comments on events.
+
+New GAHKFlix videos are grouped the other way round — by the videos, not by who acted
+(`notify_collected`): each resident has one `gahkflix.new` row per 24-hour window, "Ny på GAHKFlix:
+Revyen", then "Ny på GAHKFlix: Julefrokosten og Revyen", from three on "Ny på GAHKFlix: Sommerfesten
+og 2 andre". A window opens when a video comes out (its publishing, or its premiere for a scheduled
+one) with no window open, and holds every video out before it is 24 hours old: 23:59:59 after the first
+joins it, exactly 24 hours after opens the next. A row holds only what that resident was told (an
+uploader is not told about their own video), a video already in it is not added or pushed again, and a
+video taken back (`withdraw_collected`) leaves the others in it, quietly. A single video keeps its own
+title ("Premiere på GAHKFlix: …" for a premiere) and link; two or more link to GAHKFlix's front page.
 
 ## Settings page — `/notifikationer/indstillinger`
 

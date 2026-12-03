@@ -191,7 +191,41 @@
   .topsearch input { width:100%; height:36px; border:0; border-radius:999px; padding:0 14px 0 38px; background:rgba(255,255,255,.14); color:#fff; font:inherit; font-size:14px; }
   .topsearch input::placeholder { color:rgba(255,255,255,.72); }
   .topsearch input:focus { outline:2px solid rgba(255,255,255,.5); background:rgba(255,255,255,.2); }
-  .topsearch svg { position:absolute; left:13px; top:9px; width:18px; height:18px; color:rgba(255,255,255,.75); }
+  .topsearch > svg { position:absolute; left:13px; top:9px; width:18px; height:18px; color:rgba(255,255,255,.75); }
+  .topsearch input::-webkit-search-cancel-button { filter:invert(1) brightness(2); cursor:pointer; }
+  /* The site-wide search's dropdown (search/_suggestions.html, search.ts) and its rows, which the
+     results page (search/results.html) draws too. */
+  .btn-top.topsearch-phone { display:none; padding:6px 9px; }
+  .search-suggestions { position:absolute; left:0; right:0; top:calc(100% + 8px); z-index:60; min-width:340px;
+    max-height:min(70vh, 560px); overflow:auto; padding:6px 0; background:var(--surface); color:var(--ink);
+    border:1px solid var(--border); border-radius:12px; box-shadow:0 12px 32px rgb(20 30 24 / .18); }
+  .search-suggestions[hidden] { display:none; }
+  .search-group + .search-group { border-top:1px solid var(--border); margin-top:4px; padding-top:4px; }
+  .search-group-label { padding:8px 14px 4px; font-size:10.5px; font-weight:700; letter-spacing:.13em;
+    text-transform:uppercase; color:var(--faint); }
+  .search-hit-row { display:flex; align-items:center; gap:11px; padding:7px 14px; color:var(--ink);
+    text-decoration:none; }
+  .search-hit-row:hover, .search-hit-row[aria-selected="true"] { background:var(--sunken); }
+  .search-hit-pic { width:32px; height:32px; border-radius:50%; flex:none; object-fit:cover; }
+  .search-hit-initials { display:grid; place-items:center; background:var(--brass); color:#fff; font-weight:700;
+    font-size:12px; }
+  .search-hit-icon { padding:6px; border-radius:8px; background:var(--green-050); color:var(--green-700);
+    stroke:currentColor; fill:none; box-sizing:border-box; }
+  .search-hit-text { display:flex; flex-direction:column; min-width:0; gap:1px; }
+  .search-hit-title { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .search-hit-detail { font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .search-hit-snippet { font-size:13.5px; color:var(--muted); margin-top:2px; }
+  .search-suggestions .search-hit-snippet { font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0; }
+  .search-none { margin:0; padding:10px 14px; color:var(--muted); font-size:14px; }
+  .search-all { display:block; margin-top:4px; padding:10px 14px; border-top:1px solid var(--border);
+    color:var(--green-700); font-weight:600; font-size:13.5px; text-decoration:none; }
+  .search-all:hover, .search-all[aria-selected="true"] { background:var(--sunken); }
+  .search-section { padding:14px 6px 10px; }
+  .search-section-head { display:flex; align-items:center; gap:9px; margin:0 14px 6px; font-size:15px; }
+  .search-section-head svg { width:18px; height:18px; color:var(--faint); stroke:currentColor; fill:none; }
+  .search-section .search-hit-row { border-radius:9px; padding:8px 14px; }
+  .search-section .search-hit-title, .search-section .search-hit-detail { white-space:normal; }
+  .search-more { display:inline-block; margin:6px 14px 2px; font-size:13.5px; font-weight:600; color:var(--green-700); }
   .topright { margin-left:auto; display:flex; align-items:center; gap:12px; }
   .topuser { display:flex; align-items:center; gap:9px; font-size:14px; color:#fff; }
   .avatar { width:30px; height:30px; border-radius:50%; background:var(--brass); color:#fff; display:grid; place-items:center; font-weight:700; font-size:12.5px; flex:none; }
@@ -1301,6 +1335,7 @@
     .topbar-hidden .album-selection-bar { top:8px; }
     .hamburger { display:block; }
     .topsearch { display:none; }
+    .btn-top.topsearch-phone { display:inline-flex; }
     .sidebar { position:fixed; top:0; left:0; bottom:0; width:264px; z-index:50; box-shadow:var(--shadow); transform:translateX(-100%); transition:transform .2s ease; }
     .sidebar.is-open { transform:none; }
     .backdrop { display:block; position:fixed; inset:0; background:rgba(20,30,24,.4); z-index:40; }
@@ -1308,7 +1343,9 @@
     .grid2 { grid-template-columns:1fr; }
     .page-head { flex-direction:column; align-items:flex-start; }
   }
-  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+  /* Except the picture of a GAHKFlix film in a post (gahkflix.css .flix-embed-img): its small hover zoom
+     eases in and out, where it would otherwise jump. */
+  @media (prefers-reduced-motion:reduce) { *:not(.flix-embed-img) { transition:none !important; } }
 
   /* Readable rendering for migrated CMS body HTML. */
   .prose-gahk { @apply leading-relaxed text-ink; }
@@ -1635,6 +1672,30 @@
     border-radius: 9px; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--brass-ink); }
   .feed-warn .ni { width: 17px; height: 17px; stroke: currentColor; fill: none; flex: none; margin-top: 2px; }
   .feed-warn p { margin: 3px 0 0; font-size: 12.5px; }
+
+  /* /calendar/ (calendars/settings.html): the resident's calendar subscription. */
+  .calsub-intro { margin: 0 0 16px; }
+  .calsub-section { margin-bottom: 18px; }
+  .calsub-box { display: flex; flex-direction: column; gap: 12px; }
+  .calsub-box > p, .calsub-help { margin: 0; }
+  .calsub-help, .calsub-usage { font-size: 12.5px; }
+  .calsub-address { display: flex; gap: 8px; align-items: stretch; }
+  .calsub-address input { flex: 1; min-width: 0; font-size: 13px; background: var(--sunken); }
+  .calsub-open { display: flex; flex-wrap: wrap; gap: 8px; }
+  .calsub-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .calsub-choice legend { font-weight: 700; font-size: 14px; margin-bottom: 4px; padding: 0; }
+  .calsub-choice .calsub-help { margin-top: 6px; }
+  .calsub-later { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 4px 0; color: var(--muted); }
+  .calsub-heading { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+  .calsub-app { padding: 0; margin: 10px 0; }
+  .calsub-app > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 18px; font-size: 15px; font-weight: 700; cursor: pointer; list-style: none; }
+  .calsub-app > summary::-webkit-details-marker { display: none; }
+  .calsub-app > summary::after { content: "▾"; color: var(--muted); transition: rotate .15s ease; }
+  .calsub-app[open] > summary::after { rotate: 180deg; }
+  .calsub-app > :not(summary) { margin: 0 18px 12px; font-size: 14px; }
+  .calsub-app ol { list-style: decimal; padding-left: 22px; display: grid; gap: 8px; }
+  .calsub-app a { color: var(--green-700); font-weight: 600; text-decoration: underline; }
 
   .event-form { display: flex; flex-direction: column; gap: 2px; }
   .event-field { margin-bottom: 6px; }
@@ -2383,6 +2444,66 @@
    .album-viewer dd a, .album-viewer-menu dd a { color:#f3d58f; }
    .album-upload-notes { margin:8px 0 0; padding-left:20px; color:var(--neg); font-size:13px; }.album-upload-notes:empty { display:none; }
    .album-form-error { color:var(--neg); font-size:13px; }
+   .album-form-intro { max-width:60ch; color:var(--muted); }
+   /* Albums awaiting approval (photo_album.approvals) */
+   .album-card-pending { color:var(--brass-ink); font-weight:650; }
+   .album-pending-notice { display:grid; gap:10px; border-color:var(--warn-line); background:var(--warn-bg); }
+   .album-pending-notice p { margin:0; }
+   .album-pending-notice .album-actions { justify-content:flex-start; flex-wrap:wrap; }
+   .approval-requests { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
+   .approval-request { display:flex; align-items:center; gap:14px; padding:10px 14px 10px 10px; border:1px solid var(--border); border-radius:10px;
+      color:inherit; text-decoration:none; background:var(--surface); box-shadow:var(--shadow-sm); transition:border-color .15s, box-shadow .15s; }
+   .approval-request:hover { border-color:var(--brass); box-shadow:var(--shadow); }
+   .approval-request-covers { display:grid; flex:none; grid-template-columns:repeat(2, 36px); grid-auto-rows:36px; gap:2px; overflow:hidden; border-radius:6px; }
+   .approval-request-covers img, .approval-request-covers > span { display:block; width:36px; height:36px; object-fit:cover; background:var(--sunken); }
+   .approval-request-covers .approval-request-empty { display:grid; grid-column:span 2; grid-row:span 2; place-items:center; width:74px; height:74px; }
+   .approval-request-empty svg { width:28px; height:28px; fill:none; stroke:var(--faint); }
+   .approval-request-body { display:grid; gap:4px; min-width:0; }
+   .approval-request-title { overflow-wrap:anywhere; }
+   .approval-request-meta { color:var(--muted); font-size:13px; }
+   .approval-request-error, .approval-warning { color:var(--neg); font-size:13px; }
+   .approval-clash { padding:8px 10px; border:1px solid var(--warn-line); border-radius:6px; background:var(--warn-bg); color:var(--brass-ink); font-size:13px; }
+   .approval-warning { border-color:var(--neg-line); background:var(--neg-bg); }
+   .approval-album { display:grid; gap:10px; max-width:640px; }
+   .approval-album legend { padding:0 4px; font-weight:650; }
+   .approval-album p { margin:0; }
+   .approval-album-folder { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+   .approval-album-folder select { width:auto; min-width:12ch; }.approval-album-folder input { width:9ch; }
+   .approval-album-choice { display:flex; align-items:center; gap:8px; font-weight:650; }
+   .approval-album-option { display:grid; gap:6px; margin:0 0 4px 26px; }
+   .approval-album-option[hidden] { display:none; }
+   .approval-album-option select, .approval-album-option input { max-width:100%; }
+   .approval-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin:0 0 12px; }
+   .approval-tools p { margin:0 auto 0 0; color:var(--muted); }
+   .approval-group { margin:22px 0 8px; font-size:15px; }
+   .approval-grid { grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; }
+   .approval-item { position:relative; }
+   /* The whole picture is the tick box's label: a tap rejects it, another takes that back. */
+   .approval-pick { position:relative; display:block; overflow:hidden; aspect-ratio:1; border-radius:7px; background:var(--surface-2); cursor:pointer; }
+   .approval-pick img, .approval-placeholder { display:block; width:100%; height:100%; object-fit:cover; transition:filter .15s, opacity .15s; }
+   .approval-placeholder { display:grid; align-content:center; gap:4px; padding:10px; box-sizing:border-box; color:var(--muted); font-size:12px; }
+   .approval-pick input { position:absolute; width:1px; height:1px; opacity:0; }
+   .approval-pick:has(input:focus-visible) { outline:3px solid var(--brass); outline-offset:2px; }
+   .approval-mark { position:absolute; inset:auto 8px 8px; display:none; padding:4px 8px; border-radius:5px; color:#fff; background:var(--neg); font-size:13px; font-weight:700; text-align:center; }
+   .approval-item.is-rejected .approval-pick { outline:3px solid var(--neg); outline-offset:-3px; }
+   .approval-item.is-rejected .approval-pick img, .approval-item.is-rejected .approval-placeholder { filter:grayscale(1); opacity:.45; }
+   .approval-item.is-rejected .approval-mark { display:block; }
+   .approval-open { position:absolute; top:6px; right:6px; display:grid; place-items:center; width:32px; height:32px; padding:0; border:0; border-radius:50%;
+      color:#fff; background:rgb(0 0 0 / .58); cursor:pointer; }
+   .approval-open:hover, .approval-open:focus-visible { background:rgb(0 0 0 / .8); }
+   .approval-open svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+   .approval-name { margin:4px 0 0; overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+   .approval-bar { position:sticky; z-index:15; bottom:0; display:flex; flex-wrap:wrap; align-items:end; gap:10px 16px; margin:18px 0 0; padding:12px 14px;
+      border:1px solid var(--border); border-radius:8px 8px 0 0; background:var(--surface); box-shadow:0 -8px 20px rgb(0 0 0 / .08); }
+   .approval-note { display:grid; flex:1 1 260px; gap:4px; font-size:13px; }
+   .approval-note textarea { width:100%; box-sizing:border-box; resize:vertical; }
+   .approval-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; }
+   .approval-summary { color:var(--muted); font-size:13px; }
+   .album-viewer-reject { position:absolute; z-index:2; left:16px; bottom:16px; padding:8px 14px; border:2px solid #fff; border-radius:20px;
+      color:#fff; background:rgb(0 0 0 / .64); font-weight:700; cursor:pointer; }
+   .album-viewer-reject.is-on { border-color:var(--neg); background:var(--neg); }
+   .album-viewer-reject[hidden] { display:none; }
+   @media (max-width:720px) { .approval-grid { grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); }.album-viewer-reject { top:10px; bottom:auto; left:10px; }.approval-request { align-items:flex-start; } }
    @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; border-radius:0; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
 
   /* THE SHARED PICTURE VIEWER: opslagstavlen and Den Hurtige both open into this one.
@@ -2838,4 +2959,24 @@
     fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   .install-done { margin:16px 0; padding:10px 14px; border:1px solid var(--green-100); border-radius:10px;
     background:var(--green-050); color:var(--green-700); font-weight:600; }
+
+  /* --- a <select> the browser's find (Ctrl+F) can find (alumneliste/next_month.html) ---
+     Find never searches a select's chosen option, so the chosen text is repeated in a span laid over
+     the select's own text, which is hidden. Clicks fall through the span (pointer-events:none), so
+     the select opens and focuses as before; findable-select.ts keeps the span in step.
+     How the select's text is hidden differs, because each way of doing it also hides the arrow in
+     some engine: Chrome and Safari keep theirs under a transparent text fill (the options get their
+     fill back, since Chrome on Windows draws the open list with the select's); Firefox loses it
+     under any of them, so there the span is opaque instead, which works because Firefox draws the
+     select on our own --surface (Safari's shaded native one would show the span's edges). */
+  .findable-select { position:relative; display:block; }
+  .findable-select select { -webkit-text-fill-color:transparent; }
+  .findable-select option { -webkit-text-fill-color:var(--ink); }
+  .findable-select-label { position:absolute; inset:1px 2rem 1px 1px; display:flex; align-items:center;
+    padding:0 calc(.5rem - 1px) 0 .5rem; overflow:hidden; white-space:nowrap; border-radius:5px 0 0 5px;
+    color:var(--ink); pointer-events:none; }
+  @supports (-moz-appearance:none) {
+    .findable-select select { -webkit-text-fill-color:currentColor; }
+    .findable-select-label { background:var(--surface); }
+  }
 }

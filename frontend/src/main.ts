@@ -19,15 +19,19 @@ import "./highlight"; // marks a board search's words in the cards (no-op withou
 import "./events"; // begivenheder guest-list picker (no-op elsewhere)
 import "./date-picker"; // every date box: a Danish calendar instead of the browser's (no-op without one)
 import "./date-and-time"; // the 24-hour time boxes: tidying, the list of times, end follows start
+import "./findable-select"; // the alumneliste editor's selects, findable with Ctrl+F (no-op elsewhere)
 import "./reparationer"; // reparationer kanban drag-and-drop (no-op elsewhere)
 import "./mention"; // @-mention picker on every [data-mentionable] field (no-op without one)
 import "./imageviewer"; // full-screen picture viewer: opslagstavlen, Den Hurtige
 import "./photo-album"; // photo album gallery viewer (no-op outside album pages)
+import "./photo-album-approval"; // the photo album's approval page (no-op elsewhere)
 import "./gahkflix"; // GAHKFlix: rows, uploader, editors and player (no-op outside body.flix)
+import "./search"; // the top bar's site-wide search: suggestions as you type, arrow keys, "/" (no-op logged out)
 import "./topbar"; // hide the sticky top bar on scroll-down (phones only)
 import "./sidebar"; // the menu scrolls with the page until its end is in view (desktop only)
 import "./cms-loader"; // Hjemmeside, the gahk.dk editor: fetches its own code on its pages only
 import "./cms.css"; // its styles (small; in app.css so the lazy chunks carry no CSS)
+import "./copy"; // copy buttons ([data-copy]): the calendar subscription's address
 import "./install"; // the phone install banner, and /install's steps and install prompt
 
 // Alpine for small client-only interactions; HTMX (imported above) auto-wires hx-* attributes.

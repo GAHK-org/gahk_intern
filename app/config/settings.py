@@ -81,11 +81,13 @@ INSTALLED_APPS = [
     "den_hurtige",
     "opslagstavle",
     "events",
+    "calendars",
     "reparationer",
     "photo_album",
     "notifications",
     "gahkflix",
     "regnskab",
+    "search",
 ]
 
 MIDDLEWARE = [
@@ -405,6 +407,11 @@ CELERY_BEAT_SCHEDULE = {
     "gahkflix-weekly-draft-reminders": {
         "task": "gahkflix.tasks.weekly_draft_reminders",
         "schedule": crontab(minute=5, hour=10, day_of_week=1),
+    },
+    # In the day, like GAHKFlix's: Fotogruppen reads it, and nobody wants it at night.
+    "photo-album-remind-approvals": {
+        "task": "photo_album.tasks.remind_approvals",
+        "schedule": crontab(minute=20, hour=10),
     },
     "gahkflix-warn-expiring-drafts": {
         "task": "gahkflix.tasks.warn_expiring_drafts",
@@ -815,5 +822,8 @@ NOTICE_IMAGE_CACHE_DAYS = int(os.environ.get("NOTICE_IMAGE_CACHE_DAYS", "30"))
 # through the app server (gahkflix/uploads.py). A custom thumbnail or banner is an ordinary picture.
 GAHKFLIX_MAX_UPLOAD_GB = float(os.environ.get("GAHKFLIX_MAX_UPLOAD_GB", "5"))
 GAHKFLIX_PICTURE_MAX_MB = int(os.environ.get("GAHKFLIX_PICTURE_MAX_MB", "15"))
+# A subtitle file an editor uploads (SRT, WebVTT or TTML, gahkflix/subtitle_files.py). A whole film's
+# SRT is some 100 kB; TTML, with its markup per line, can be ten times that and more.
+GAHKFLIX_SUBTITLE_MAX_MB = int(os.environ.get("GAHKFLIX_SUBTITLE_MAX_MB", "10"))
 # Local copies of its thumbnails, banners and frames, in MEDIA_CACHE_DIR/gahkflix/ (gahkflix/cache.py).
 GAHKFLIX_CACHE_MB = int(os.environ.get("GAHKFLIX_CACHE_MB", "1024"))
