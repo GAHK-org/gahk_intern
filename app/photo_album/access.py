@@ -50,6 +50,12 @@ def can_merge_album(request: HttpRequest, album: Album) -> bool:
     return is_administrator(request) and not album.is_locked()
 
 
+def can_undo_merge(request: HttpRequest) -> bool:
+    """Undoing a merge (merge.undo): administrators only, like merging. Locks are checked by the undo
+    itself, which names the album to unlock."""
+    return is_administrator(request)
+
+
 def can_rename_album(request: HttpRequest, album: Album) -> bool:
     """Same lock policy as the media in it: a locked album keeps its name, roots and sub-albums alike."""
     return can_create_album(request) and not album.is_locked()

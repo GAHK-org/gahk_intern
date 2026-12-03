@@ -26,6 +26,7 @@
 	</div>{% endif %}
 	{% if album_tags or can_tag %}{% include "photo_album/_tags.html" with tags=album_tags tag_url=album_tag_url editable=can_tag prefix="album" %}{% endif %}
 	{% if merge_job %}{% include "photo_album/_merge_notice.html" %}{% endif %}
+	{% for undoable, deadline in undoable_merges %}<section class="card mb-4 album-merge-undo"><p>Flettet ind her: <strong>{{ undoable.source_path }}</strong> d. {{ undoable.completed_at|date:"j. F Y" }}. <a class="btn-link" href="{% url 'photo_album:undo_merge' undoable.pk %}">Fortryd fletning</a> <span class="muted">(kan fortrydes til og med {{ deadline|date:"j. F Y" }})</span></p></section>{% endfor %}
 	{% if download_job %}<section class="card mb-4 album-download-notice">{% if download_job.state == 'ready' %}<a class="btn" href="{% url 'photo_album:download_album_archive' download_job.token %}">Hent {{ download_job.filename }}</a><p class="muted mt-2">Downloadet udløber {{ download_job.expires_at|date:"j. F Y kl. H:i" }}.</p>{% elif download_job.state == 'failed' %}<p>Download kunne ikke klargøres.</p>{% else %}<p>Download klargøres … Du finder den under <a href="{% url 'photo_album:downloads' %}">Mine downloads</a>, når den er klar.</p>{% endif %}</section>{% endif %}
 
 	{% if children %}<section class="album-children" aria-labelledby="album-children-title">

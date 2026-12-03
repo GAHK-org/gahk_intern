@@ -23,6 +23,7 @@ from django.db.models import Count, F, Q, QuerySet
 from django.db.models.functions import ExtractYear
 from django.utils import timezone
 
+from . import merge
 from .models import (
     NO_YEAR_FOLDER,
     PURGE_AFTER,
@@ -687,6 +688,9 @@ def _referenced_keys() -> dict[str, str]:
     rows = Media.objects.values_list("album_id", "original", "high_definition", "thumbnail", "sidecar")
     for album_id, *names in rows.iterator():
         keys.update((name, str(album_id)) for name in names if name)
+    # Duplicates' files a merge dropped, kept while it can be undone: in the album merged into.
+    for key, merged_into in merge.held_files().items():
+        keys.setdefault(key, str(merged_into))
     return keys
 
 

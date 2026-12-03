@@ -781,11 +781,16 @@ def process_album_merge(self: Task, merge_id: int) -> bool:
     if _claim_job(rows, AlbumMergeState, self.request.id, interrupted=MERGE_INTERRUPTED) is not Claim.CLAIMED:
         return False
     job = rows.select_related("target", "source").get()
-    logger.info("Merging %s into %s for %s.", job.source_path, merge.label(job.target), job.requested_by)
+    target_label = merge.label(job.target) if job.target is not None else job.source_path
+    logger.info("Merging %s into %s for %s.", job.source_path, target_label, job.requested_by)
     try:
+        if job.target is None:
+            raise ValidationError("Albummet, der skulle flettes ind i, findes ikke længere.")
         if job.source is None:
             raise ValidationError(f"{job.source_path} findes ikke længere.")
-        result = merge.merge_albums(job.target, job.source, progress=JobProgress(rows))
+        # Done, it is recorded as done — and what it changed, for undoing it — in its own
+        # transaction (merge.apply).
+        result = merge.merge_albums(job.target, job.source, progress=JobProgress(rows), job=job)
     except ValidationError as exc:
         # Refused, not crashed: an album was locked or moved meanwhile, and nothing was merged.
         logger.warning("Refused: %s", " ".join(exc.messages))
@@ -800,12 +805,24 @@ def process_album_merge(self: Task, merge_id: int) -> bool:
             completed_at=timezone.now(),
         )
         raise
-    # By update, not save: the merge deleted the source album, which the row in memory still names.
-    rows.update(state=AlbumMergeState.READY, result=asdict(result), error="", completed_at=timezone.now())
-    logger.info(
-        "Merged %s into %s: %s.", job.source_path, merge.label(job.target), merge.describe(asdict(result))
-    )
+    logger.info("Merged %s into %s: %s.", job.source_path, target_label, merge.describe(asdict(result)))
     return True
+
+
+@shared_task
+def expire_album_merge_undos() -> int:
+    """Daily: once a merge can no longer be undone (merge.UNDO_WINDOW), delete the files of the
+    duplicates it dropped, kept until then, and what it recorded. Returns how many files go."""
+    deadline = timezone.now() - merge.UNDO_WINDOW
+    expired = (
+        AlbumMerge.objects.filter(state=AlbumMergeState.READY, completed_at__lt=deadline)
+        .exclude(undo_record={})
+        .values_list("pk", flat=True)
+    )
+    deleted = sum(merge.expire_undo(pk) for pk in list(expired))
+    if deleted:
+        logger.info("Deleted %d file(s) of duplicates of album merges that can no longer be undone.", deleted)
+    return deleted
 
 
 @shared_task
