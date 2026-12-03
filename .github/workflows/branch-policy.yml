@@ -19,7 +19,9 @@ name: Branch policy
 # commits did not change. Every run judges every open pull request against the current main and dev,
 # and runs queue one at a time (a queued run gives way to a newer one), so the last run to finish
 # always saw the latest state. A push to main marks in-sync pending first, which blocks merging for
-# the few seconds until the run has judged it.
+# the few seconds until the run has judged it; a push to dev does that only for pull requests into
+# dev. A status that would not change is not posted again: GitHub refuses more than 1000 per commit
+# and context, which long-lived pull requests (old Dependabot ones) used to reach.
 #
 # workflow_dispatch is for sync-main-to-dev.yml: GitHub starts no pull_request_target run for the
 # pull request it opens with GITHUB_TOKEN, so it dispatches this workflow once that pull request
