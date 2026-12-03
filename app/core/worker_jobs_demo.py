@@ -368,7 +368,7 @@ def _film_jobs(now: datetime) -> list[_Job]:
 def _photo_jobs(residents: list[Account], now: datetime, rng: random.Random) -> list[_Job]:
     """An album ZIP import with a thumbnail sub-job per picture, an upload's thumbnails, a ZIP for
     download, and a thumbnail being made right now."""
-    from photo_album.models import Album, AlbumImport, AlbumImportState, Media
+    from photo_album.models import Album, AlbumImport, AlbumImportState, Media, MediaStatus
 
     jobs: list[_Job] = []
 
@@ -394,9 +394,13 @@ def _photo_jobs(residents: list[Account], now: datetime, rng: random.Random) -> 
     # albums (and the photo album's own dashboard lists it).
     root = Album.objects.filter(folder="2026", name="Sommerfest", parent=None).first()
     if root is not None:
-        albums = list(Album.objects.filter(path__startswith=root.path).order_by("depth", "pk"))
+        # What the import brought in, not what residents have uploaded to those albums since (the
+        # pending uploads and album photo_album.demo seeds for the Godkend page).
+        albums = list(Album.objects.filter(path__startswith=root.path, pending=False).order_by("depth", "pk"))
         pictures = list(
-            Media.objects.filter(album__in=albums).select_related("album").order_by("album__depth", "pk")
+            Media.objects.filter(album__in=albums, status=MediaStatus.APPROVED)
+            .select_related("album")
+            .order_by("album__depth", "pk")
         )
         requester = residents[min(5, len(residents) - 1)]
         started = now - timedelta(hours=5, minutes=12)
