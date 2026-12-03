@@ -17,8 +17,12 @@ from access.stages import from_months
 from calendars.models import CalendarSubscription
 from core.clock import current_date
 from core.models import Room, Workgroup
+from notifications import categories
 from notifications import services as notifications
 from notifications.models import Notification
+from photo_album import access as photo_album_access
+from photo_album import notify as photo_album_notify
+from photo_album.models import Album
 from residents.models import Account, Residency, Role, active_period
 
 pytestmark = [pytest.mark.django_db, pytest.mark.real_stages]
@@ -227,6 +231,31 @@ def test_nobody_is_told_about_a_collected_item_they_cannot_open(house: dict[str,
     )
     told = set(Notification.objects.values_list("recipient_id", flat=True))
     assert told == {house["resident"].pk}
+
+
+def test_only_those_who_open_the_approvals_page_are_told_of_photo_album_requests(
+    house: dict[str, Account], make_resident: Callable[..., Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    foto = _on_list(make_resident(email="foto@gahk.dk"), 0, workgroup="Fotogruppen")
+    album = Album.objects.create(folder="2026", name="Sommerfest")
+
+    photo_album_notify.approval_requested(house["resident"], album)
+    told = Notification.objects.filter(category=categories.PHOTO_ALBUM_APPROVALS)
+    assert set(told.values_list("recipient_id", flat=True)) == {foto.pk}
+    assert _client(foto).get(reverse("photo_album:approvals")).status_code == 200
+    assert _client(house["resident"]).get(reverse("photo_album:approvals")).status_code == 403
+
+    # Should the approvers ever take in someone the photo album is closed to, the notification still
+    # passes them by: nobody is told about a page they cannot open.
+    told.delete()
+    assert not house["over_a_year"].has_perm("access.photo_album_view")
+    monkeypatch.setattr(
+        photo_album_access,
+        "approvers",
+        lambda: Account.objects.filter(pk__in=[foto.pk, house["over_a_year"].pk]),
+    )
+    photo_album_notify.approval_requested(house["resident"], album)
+    assert set(told.values_list("recipient_id", flat=True)) == {foto.pk}
 
 
 def test_the_calendar_feed_empties_with_begivenheder(house: dict[str, Account]) -> None:
