@@ -31,6 +31,8 @@ export interface PickedImage {
 }
 
 export function start(root: HTMLElement, deps: CmsDeps): void {
+  const tabs = root.querySelector<HTMLElement>(".cms-tabs");
+  if (tabs) hookTabs(tabs);
   root.querySelectorAll<HTMLButtonElement>("[data-cms-preview]").forEach((button) => {
     button.addEventListener("click", (event) => {
       event.preventDefault();
@@ -410,4 +412,24 @@ class LibraryPicker {
     if (!shown.length) this.grid.append(statusLine(query ? "Ingen billeder matcher." : "Biblioteket er tomt."));
     this.updateSelection();
   }
+}
+
+/**
+ * The tab row scrolls sideways when it does not fit (a phone shows four of its eight tabs). The
+ * edge with more tabs behind it fades (cms.css, .has-more-start/.has-more-end), and the current tab
+ * is scrolled into view, so the row says it goes on and where you are in it.
+ */
+function hookTabs(tabs: HTMLElement): void {
+  const current = tabs.querySelector<HTMLElement>('[aria-current="page"]');
+  if (current && tabs.scrollWidth > tabs.clientWidth) {
+    tabs.scrollLeft = current.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2;
+  }
+  const update = (): void => {
+    const max = tabs.scrollWidth - tabs.clientWidth;
+    tabs.classList.toggle("has-more-start", tabs.scrollLeft > 1);
+    tabs.classList.toggle("has-more-end", tabs.scrollLeft < max - 1);
+  };
+  update();
+  tabs.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
 }

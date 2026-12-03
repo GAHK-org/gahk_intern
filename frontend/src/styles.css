@@ -26,6 +26,10 @@
   --ink:#1A231D; --muted:#616B62; --faint:#6F776E;
   --green:#1F5A3A; --green-700:#184A30; --green-050:#EAF2EC; --green-100:#D9E8DD;
   --brass:#A9822F; --brass-ink:#7A5E1E;
+  /* --brass is for lines and fills; text in it is too faint (3.3:1 on --paper). Text on the light
+     background is --brass-ink, white text on a gold fill (initials, counters) sits on --brass-strong
+     (5.3:1), and gold text on the green brand cell is --brass-light (5:1 or more). */
+  --brass-strong:#86661F; --brass-light:#E0C07A;
   --pos:#2E7D4F; --neg:#B23A3A; --warn:#A9822F; --warn-bg:#F5EEDD; --neg-bg:#F6E7E5;
   --warn-line:#e7d8b0; --neg-line:#e7c7c3;  /* the border that goes with each tinted background */
   --radius:12px; --radius-sm:9px;
@@ -140,10 +144,12 @@
   .brandcell .logo { width:34px; height:34px; border-radius:9px; background:#fff; padding:3px; object-fit:contain; flex:none; }
   .wordmark { line-height:1.05; color:#fff; text-decoration:none; }
   .wordmark b { display:block; font-weight:700; font-size:13.5px; letter-spacing:.11em; text-transform:uppercase; }
-  .wordmark span { display:block; font-size:9.5px; letter-spacing:.22em; text-transform:uppercase; color:var(--brass); font-weight:700; }
+  .wordmark span { display:block; font-size:9.5px; letter-spacing:.22em; text-transform:uppercase; color:var(--brass-light); font-weight:700; }
 
   .topbar { grid-area:top; background:var(--green); color:#fff; display:flex; align-items:center; gap:14px; padding:0 20px; height:60px; position:sticky; top:0; z-index:30; }
-  .hamburger { display:none; background:rgba(255,255,255,.14); border:0; color:#fff; border-radius:8px; width:36px; height:34px; font-size:18px; line-height:1; cursor:pointer; }
+  .hamburger { display:none; background:rgba(255,255,255,.14); border:0; color:#fff; border-radius:8px; width:40px; height:40px; font-size:18px; line-height:1; cursor:pointer; flex:none; }
+  /* The phone drawer's own close button (base.html); the desktop menu is never closed. */
+  .sidebar-close { display:none; }
   .topsearch { flex:1; max-width:420px; position:relative; }
   .topsearch input { width:100%; height:36px; border:0; border-radius:999px; padding:0 14px 0 38px; background:rgba(255,255,255,.14); color:#fff; font:inherit; font-size:14px; }
   .topsearch input::placeholder { color:rgba(255,255,255,.72); }
@@ -164,7 +170,7 @@
     text-decoration:none; }
   .search-hit-row:hover, .search-hit-row[aria-selected="true"] { background:var(--sunken); }
   .search-hit-pic { width:32px; height:32px; border-radius:50%; flex:none; object-fit:cover; }
-  .search-hit-initials { display:grid; place-items:center; background:var(--brass); color:#fff; font-weight:700;
+  .search-hit-initials { display:grid; place-items:center; background:var(--brass-strong); color:#fff; font-weight:700;
     font-size:12px; }
   .search-hit-icon { padding:6px; border-radius:8px; background:var(--green-050); color:var(--green-700);
     stroke:currentColor; fill:none; box-sizing:border-box; }
@@ -185,7 +191,7 @@
   .search-more { display:inline-block; margin:6px 14px 2px; font-size:13.5px; font-weight:600; color:var(--green-700); }
   .topright { margin-left:auto; display:flex; align-items:center; gap:12px; }
   .topuser { display:flex; align-items:center; gap:9px; font-size:14px; color:#fff; }
-  .avatar { width:30px; height:30px; border-radius:50%; background:var(--brass); color:#fff; display:grid; place-items:center; font-weight:700; font-size:12.5px; flex:none; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:var(--brass-strong); color:#fff; display:grid; place-items:center; font-weight:700; font-size:12.5px; flex:none; }
   .btn-top { display:inline-flex; align-items:center; gap:6px; color:#fff; border:1px solid rgba(255,255,255,.3); border-radius:8px; padding:6px 12px; font-size:13px; font-weight:600; background:transparent; cursor:pointer; text-decoration:none; }
   .btn-top:hover { background:rgba(255,255,255,.12); color:#fff; }
   .btn-top svg { width:16px; height:16px; }
@@ -225,7 +231,7 @@
   .main { grid-area:main; overflow:auto; }
   .content { padding:26px 30px 48px; }
   .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; }
-  .eyebrow { font-size:11px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--brass); }
+  .eyebrow { font-size:11px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--brass-ink); }
   .eyebrow a { color:inherit; text-decoration:none; }  /* a breadcrumb back up ("Sider", "Notifikationer") */
   .eyebrow a:hover { text-decoration:underline; }
   .page-head h1 { font-size:26px; font-weight:750; margin:4px 0 0; }
@@ -364,7 +370,7 @@
   /* Live (unexpired) posts in that channel, not an unread count — see views.channel_counts. */
   .channel-count { font-size:11.5px; font-weight:700; padding:0 6px; border-radius:999px;
     background:var(--green-100); color:var(--green-700); }
-  .channel-option.active .channel-count { background:var(--brass); color:#fff; }
+  .channel-option.active .channel-count { background:var(--brass-strong); color:#fff; }
 
   /* On phones the room's notification link drops to its icon alone (its state is the icon, and the
      link keeps a title), which is what buys the channel name room to sit on one line beside it. */
@@ -441,7 +447,7 @@
      to the reaction pills, a row too low. */
   .msg-line { display:flex; align-items:flex-end; gap:10px; }
   .msg-own .msg-line { flex-direction:row-reverse; }
-  .msg-avatar { flex:none; width:34px; height:34px; border-radius:50%; background:var(--brass);
+  .msg-avatar { flex:none; width:34px; height:34px; border-radius:50%; background:var(--brass-strong);
     color:#fff; display:grid; place-items:center; font-weight:700; font-size:12.5px; }
   /* Mid-run the box only holds the column open -- an empty brass circle would read as a second
      person. Keyed on .msg-tail (the run's LAST message) because that is where the avatar goes. */
@@ -665,6 +671,12 @@
   .reaction:hover { border-color:var(--faint); }
   .reaction.is-mine { background:var(--green-050); border-color:var(--green); color:var(--green-700); font-weight:650; }
   .reaction .n { font-variant-numeric:tabular-nums; }
+  /* On opslagstavlen's posts and comments a pill is tapped with a finger, and at 21px tall it was too
+     small a target with too little between them. The chat (den_hurtige) keeps its compact rows. */
+  @media (pointer:coarse) {
+    .reactions[data-board-reactions] { gap:8px; }
+    .reactions[data-board-reactions] .reaction { min-height:36px; padding:0 12px; font-size:14px; }
+  }
   /* --- Overlay panels hanging off a reaction row (.pop) --------------------------------------
      Both the emoji picker and the "who reacted" list are a native <details> whose panel is
      position:fixed over a full-screen backdrop, NOT absolutely positioned beside its summary.
@@ -856,7 +868,7 @@
   /* flex-direction back to `row` because .msg-own reverses it, and `bare` does not suppress
      .msg-own -- the parent of your own thread still carries the class. */
   .msg-parent .msg-line { align-items:flex-start; flex-direction:row; }
-  .msg-parent .msg-avatar { display:grid; background:var(--brass); }
+  .msg-parent .msg-avatar { display:grid; background:var(--brass-strong); }
   /* `color` and `filter` are undone alongside the background, and they have to be: `bare` does not
      suppress .msg-own, so the parent of a thread on YOUR OWN message still carries it. Drop only
      the green and the text stays white on the panel's paper -- an invisible heading. Both of these
@@ -1163,7 +1175,8 @@
     /* The branding bar is 60px of "GAHK Intern" above a page whose own header already says where
        you are. On a phone that is a quarter of the chat gone before the first message, so it goes
        — the hamburger and the topbar still carry every link it held. */
-    .chat-page .brandcell { display:none; }
+    /* (The brand cell used to be hidden here too; it now shares the one header row with the top bar,
+       and it holds the burger, so it stays.) */
     .chat-head { margin:0 -18px; padding:5px 18px; }
     .chat-head { gap:6px; }
     .mute-label { display:none; }
@@ -1278,19 +1291,27 @@
        fell into an implicit auto row. Invisible while .app only had min-height — it just left a
        gap under the top bar — but with the chat shell's fixed height the top-bar row swallowed the
        screen and pushed the whole conversation off the bottom. */
-    .app { grid-template-columns:1fr; grid-template-rows:auto auto 1fr;
-      grid-template-areas:"brand" "top" "main"; }
-    /* Both rows stuck at top:0 and the brand row (z-index 31) covered the top bar, burger and all,
-       so on a phone the menu was only reachable from the top of the page. Only the top bar sticks. */
-    .brandcell { position:static; }
+    /* One header row, not two stacked bars: the brand cell (burger, logo, name) on the left and the
+       top bar (search, Forsiden, bell, account) on the right, in one colour, so 60px rather than 120px
+       of the screen goes before the page. Both cells stick to the top. */
+    .app { grid-template-columns:auto minmax(0, 1fr); grid-template-rows:auto 1fr;
+      grid-template-areas:"brand top" "main main"; }
+    .brandcell { background:var(--green); padding:0 4px 0 12px; gap:10px; }
+    .topbar { padding:0 12px 0 4px; gap:8px; }
+    .topright { gap:8px; }
     html:not(:has(body.chat-page)) { scroll-padding-top:60px; }
     /* Slid away while scrolling down, back on scroll-up (topbar.ts). The album's sticky bars sit
        under it, so they move up into the space it leaves. */
-    .topbar { transition:transform .2s ease; }
-    .topbar-hidden .topbar { transform:translateY(-100%); }
+    .topbar, .brandcell { transition:transform .2s ease; }
+    .topbar-hidden .topbar, .topbar-hidden .brandcell { transform:translateY(-100%); }
     .topbar-hidden .album-timeline-years { top:0; }
     .topbar-hidden .album-selection-bar { top:8px; }
-    .hamburger { display:block; }
+    .hamburger { display:grid; place-items:center; }
+    .sidebar-close { display:flex; align-items:center; justify-content:space-between; align-self:stretch;
+      min-height:44px; margin:-6px 0 6px; padding:0 12px; border:0; border-radius:9px; background:var(--surface-2);
+      color:var(--ink); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+    .sidebar-close span { font-size:22px; line-height:1; color:var(--muted); }
+    .sidebar-close:hover { background:var(--sunken); }
     .topsearch { display:none; }
     .btn-top.topsearch-phone { display:inline-flex; }
     .sidebar { position:fixed; top:0; left:0; bottom:0; width:264px; z-index:50; box-shadow:var(--shadow); transform:translateX(-100%); transition:transform .2s ease; }
@@ -1299,6 +1320,10 @@
     .content { padding:20px 18px 40px; }
     .grid2 { grid-template-columns:1fr; }
     .page-head { flex-direction:column; align-items:flex-start; }
+  }
+  /* The narrowest phones: the logo goes, the name stays, so the account button keeps its room. */
+  @media (max-width:380px) {
+    .brandcell .logo { display:none; }
   }
   /* Except the picture of a GAHKFlix film in a post (gahkflix.css .flix-embed-img): its small hover zoom
      eases in and out, where it would otherwise jump. */
@@ -1411,7 +1436,7 @@
   .rsvp-counts { font-size: 14px; }
   .rsvp-people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .rsvp-people li { display: flex; align-items: center; gap: 10px; }
-  .rsvp-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--brass); color: #fff;
+  .rsvp-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--brass-strong); color: #fff;
     display: grid; place-items: center; font-weight: 700; font-size: 11.5px; flex: none;
     text-transform: uppercase; }
   .rsvp-avatar-img { object-fit: cover; background: var(--surface); }
@@ -1945,7 +1970,7 @@
   .notice-author { @apply flex items-center gap-2.5; min-width: 0; }
   /* 34px rather than 36: the avatar is the tallest thing in the header, so it alone sets the row's
      height, and two pixels off it come straight off every card in the feed. */
-  .notice-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--brass);
+  .notice-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--brass-strong);
     color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 12.5px; flex: none;
     text-transform: uppercase; }
   .notice-byline { @apply flex flex-col; min-width: 0; }
@@ -2004,6 +2029,12 @@
     border: 1px solid var(--border); background: var(--surface);
   }
   .md-toolbar button:hover, .md-upload:hover { background: var(--green-050); border-color: var(--green-100); }
+  /* A finger needs a bigger target than the 24px a mouse gets by with. */
+  @media (pointer:coarse) {
+    .md-toolbar { gap:6px; }
+    .md-toolbar button, .md-upload { min-width:40px; min-height:40px; justify-content:center; font-size:16px; }
+    .md-toolbar button { display:inline-flex; align-items:center; }
+  }
   .md-upload { @apply inline-flex items-center; margin: 0; }
   .md-hint { @apply text-xs ml-1; }
   .md-tabs > input[type="radio"] { @apply sr-only; }
@@ -2143,7 +2174,7 @@
    .album-heading { display:flex; align-items:end; justify-content:space-between; gap:16px; margin-bottom:28px; }
    .album-heading > div:first-child { min-width:0; }
    .album-heading h1 { margin:0; font-family:Georgia, serif; font-size:32px; color:var(--ink); overflow-wrap:anywhere; }
-   .album-eyebrow { margin:0 0 5px; color:var(--brass); font-size:12px; font-weight:700; letter-spacing:0; text-transform:uppercase; }
+   .album-eyebrow { margin:0 0 5px; color:var(--brass-ink); font-size:12px; font-weight:700; letter-spacing:0; text-transform:uppercase; }
    .album-folders { display:grid; gap:28px; }
    /* The index's way into the timeline: a mosaic of random pictures (one large, six small) under a
       dark band with the title. With few or no pictures the empty cells show the dark ground. On hover
@@ -2216,7 +2247,7 @@
       overflow-wrap:anywhere; font-weight:650; line-height:1.3; }
    .album-card-count { color:var(--muted); font-size:12px; }
    .album-empty { margin:24px 0; color:var(--muted); }
-   .album-back { color:var(--brass); font-size:13px; text-decoration:none; }
+   .album-back { color:var(--brass-ink); font-size:13px; text-decoration:none; }
    .album-back:hover { text-decoration:underline; }
    .album-subtitle { display:flex; align-items:center; gap:6px; margin:6px 0 0; color:var(--muted); }
    .album-locked { padding:6px 10px; border-radius:5px; color:var(--neg); background:var(--neg-bg); font-size:13px; }
@@ -2230,7 +2261,7 @@
    .album-upload h2 { margin:0; font-family:Georgia, serif; font-size:22px; }.album-upload-close { width:32px; height:32px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted); font-size:25px; line-height:1; cursor:pointer; }
    .album-file-picker { flex:1 1 260px; min-width:0; display:grid; cursor:pointer; }
    .album-file-picker input { position:absolute; inline-size:1px; block-size:1px; opacity:0; }
-   .album-file-picker span { color:var(--brass); font-weight:650; }.album-file-picker small { color:var(--muted); }
+   .album-file-picker span { color:var(--brass-ink); font-weight:650; }.album-file-picker small { color:var(--muted); }
    .album-upload > input { flex:1 1 180px; min-width:0; }
    .album-upload-selection { padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:var(--surface-2); }
    .album-upload-selection p { margin:0 0 5px; font-size:13px; font-weight:650; }.album-upload-selection ul { max-height:132px; margin:0; padding-left:20px; overflow:auto; color:var(--muted); font-size:13px; }
@@ -2259,7 +2290,7 @@
    .album-media-placeholder-title { overflow:hidden; max-width:100%; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
    .album-media-placeholder small { font-size:11px; }
    .album-media-origin { margin:5px 4px 0; overflow:hidden; color:var(--muted); text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
-   .album-media-controls { min-height:22px; padding:3px 4px; justify-content:center; }.album-media-controls button { border:0; background:none; padding:0; color:var(--brass); cursor:pointer; font:inherit; font-size:12px; }.album-media-controls .btn-link-danger { color:var(--neg); }
+   .album-media-controls { min-height:22px; padding:3px 4px; justify-content:center; }.album-media-controls button { border:0; background:none; padding:0; color:var(--brass-ink); cursor:pointer; font:inherit; font-size:12px; }.album-media-controls .btn-link-danger { color:var(--neg); }
    .album-viewer { display:none; width:min(1120px, calc(100vw - 32px)); height:min(760px, calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:0; border-radius:8px; color:var(--ink); background:var(--surface); }
    .album-viewer::backdrop { background:rgb(5 12 9 / .88); }
    .album-viewer[open] { display:grid; grid-template-columns:minmax(0, 1fr) 260px; grid-template-rows:minmax(0, 1fr); overflow:visible; }
@@ -2333,7 +2364,7 @@
    .album-media-item.is-selected .album-media-tile img { filter:brightness(.8); }
    .album-selection-bar { position:sticky; z-index:15; top:68px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin:0 0 14px; padding:10px 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:0 8px 20px rgb(0 0 0 / .1); }
    .album-selection-bar[hidden] { display:none; }
-   .album-selection-bar button { border:0; background:none; padding:0; color:var(--brass); cursor:pointer; font:inherit; }
+   .album-selection-bar button { border:0; background:none; padding:0; color:var(--brass-ink); cursor:pointer; font:inherit; }
    .album-selection-bar button.btn-link-danger { color:var(--neg); }
    .album-selection-bar button:disabled { color:var(--muted); cursor:not-allowed; }
    .album-selection-count { font-weight:650; }

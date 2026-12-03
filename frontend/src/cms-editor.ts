@@ -269,9 +269,9 @@ export function mountEditor(textarea: HTMLTextAreaElement, options: EditorOption
       active: (e) => e.isActive("heading", { level: 3 }),
     },
     "|",
-    { label: "F", title: "Fed (Ctrl+B)", run: (e) => e.chain().focus().toggleBold().run(), active: (e) => e.isActive("bold") },
+    { label: "B", title: "Fed (Ctrl+B)", run: (e) => e.chain().focus().toggleBold().run(), active: (e) => e.isActive("bold") },
     {
-      label: "K",
+      label: "I",
       title: "Kursiv (Ctrl+I)",
       run: (e) => e.chain().focus().toggleItalic().run(),
       active: (e) => e.isActive("italic"),

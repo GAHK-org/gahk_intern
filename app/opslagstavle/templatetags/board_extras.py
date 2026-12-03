@@ -1,5 +1,6 @@
 """Template filters for opslagstavlen, and the tag other features use to link into it."""
 
+import html
 from collections.abc import Mapping
 from typing import Any
 
@@ -7,7 +8,7 @@ from django import template
 from django.db.models import Model
 from django.utils.safestring import SafeString
 
-from core.markdown import render_markdown
+from core.markdown import plain_text, render_markdown
 from opslagstavle.access import request_allowed
 from opslagstavle.embeds import share_url
 
@@ -41,6 +42,17 @@ def markdown_text_only_filter(value: str | None, embeds: Mapping[str, str] | Non
     renders everything. Its embeds are left out as in `markdown_excerpt`.
     """
     return render_markdown(value, with_images=False, embeds=embeds, place_embeds=False)
+
+
+@register.filter(name="markdown_plain")
+def markdown_plain_filter(value: str | None) -> str:
+    """A notice body as one line of plain text, for a short excerpt such as the profile's "Seneste opslag".
+
+    The Markdown is rendered and stripped (core.markdown.plain_text), so the excerpt reads
+    "📷 Sommerfest" instead of `![Sommerfest](album:1)` and "Vigtigt" instead of `**Vigtigt**`, and
+    its lines and list items are joined with spaces. A plain str, so the template escapes it as usual.
+    """
+    return " ".join(html.unescape(plain_text(value)).split())
 
 
 @register.simple_tag(takes_context=True)
