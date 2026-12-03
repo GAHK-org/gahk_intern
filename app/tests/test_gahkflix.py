@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from gahkflix import access, dating, encoding, services, tasks
+from gahkflix import access, dating, encoding, notify, services, tasks
 from gahkflix.dating import DatePrecision, DateSource, PartialDate
 from gahkflix.models import (
     MAX_DRAFTS,
@@ -3216,3 +3216,154 @@ def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
     assert response.status_code == 200
     assert response.context["form"]["cast_preview"].value() is True
     assert VideoDetailsForm(posted, video=video)["cast_preview"].value() is True
+
+
+# --- New videos within a day of one another: one notification ----------------------------------
+
+
+def come_out(owner: Resident, title: str, at: datetime, capture: Callable[..., Any], **fields: Any) -> Video:  # noqa: ANN401
+    """A video out at `at` (published then, or at its premiere then), announced as the sweep would."""
+    video = make_video(owner, title=title, **fields)
+    Video.objects.filter(pk=video.pk).update(published_at=fields.get("published_at", at))
+    with capture(execute=True):
+        assert services.announce_released() == 1
+    video.refresh_from_db()
+    assert video.out_at == at
+    return video
+
+
+@pytest.fixture
+def window_start() -> datetime:
+    return (timezone.now() - timedelta(days=3)).replace(microsecond=0)
+
+
+def test_videos_out_within_a_day_of_the_first_are_one_notification(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    first = come_out(
+        admin, "Revyen", window_start, django_capture_on_commit_callbacks, description="Årets revy"
+    )
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert (row.title, row.body) == ("Ny på GAHKFlix: Revyen", "Årets revy")
+    assert row.url == reverse("gahkflix:detail", args=[first.pk])
+    Notification.objects.filter(pk=row.pk).update(seen_at=timezone.now())
+
+    # A second short of a day after the first: still the same notification, unseen again.
+    come_out(
+        admin,
+        "Julefrokosten",
+        window_start + timedelta(hours=24, seconds=-1),
+        django_capture_on_commit_callbacks,
+    )
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: Julefrokosten og Revyen"
+    assert row.body == "Julefrokosten og Revyen"
+    assert row.url == reverse("gahkflix:home")
+    assert row.seen_at is None
+
+    # Exactly a day after the first: a new window, and a notification of its own.
+    come_out(admin, "Sommerfesten", window_start + timedelta(hours=24), django_capture_on_commit_callbacks)
+    rows = notified(admin2, categories.GAHKFLIX_NEW)
+    assert sorted(r.title for r in rows) == [
+        "Ny på GAHKFlix: Julefrokosten og Revyen",
+        "Ny på GAHKFlix: Sommerfesten",
+    ]
+    # Unrelated notifications are not grouped: none for the uploader, the cast's stay per video.
+    assert not notified(admin, categories.GAHKFLIX_NEW)
+
+
+def test_three_or_more_new_videos_name_the_newest_and_count_the_rest(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    for hours, title in enumerate(("A", "B", "C", "D")):
+        come_out(admin, title, window_start + timedelta(hours=hours), django_capture_on_commit_callbacks)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: D og 3 andre"
+    assert row.body == "D, C, B og A"
+    assert [item["name"] for item in row.actors] == ["D", "C", "B", "A"]
+
+
+def test_a_premiere_joins_the_window_it_comes_out_in(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    """The premiere counts, not the publishing: published before the window opened, out inside it."""
+    come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    early = window_start - timedelta(days=2)
+    come_out(
+        admin, "Julerevyen", window_start + timedelta(hours=23), django_capture_on_commit_callbacks,
+        published_at=early, premiere_at=window_start + timedelta(hours=23),
+    )  # fmt: skip
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: Julerevyen og Revyen"
+
+    # A premiere a day after the window opened is out in a new one, announced as a premiere.
+    come_out(
+        admin, "Nytårsrevyen", window_start + timedelta(hours=24), django_capture_on_commit_callbacks,
+        published_at=early, premiere_at=window_start + timedelta(hours=24),
+    )  # fmt: skip
+    titles = sorted(r.title for r in notified(admin2, categories.GAHKFLIX_NEW))
+    assert titles == ["Ny på GAHKFlix: Julerevyen og Revyen", "Premiere på GAHKFlix: Nytårsrevyen"]
+
+
+def test_announcing_a_video_again_does_not_add_it_twice(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    first = come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    come_out(admin, "Julefrokosten", window_start + timedelta(hours=1), django_capture_on_commit_callbacks)
+    [before] = notified(admin2, categories.GAHKFLIX_NEW)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert services.announce_released() == 0
+    notify.published(first)  # a retried job
+    [after] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert after.title == before.title == "Ny på GAHKFlix: Julefrokosten og Revyen"
+    assert [item["name"] for item in after.actors] == ["Julefrokosten", "Revyen"]
+    assert after.updated_at == before.updated_at
+
+
+def test_the_uploader_is_told_only_about_the_others_in_the_window(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    come_out(admin2, "Julefrokosten", window_start + timedelta(hours=2), django_capture_on_commit_callbacks)
+    [mine] = notified(admin, categories.GAHKFLIX_NEW)
+    assert mine.title == "Ny på GAHKFlix: Julefrokosten"
+    [theirs] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert theirs.title == "Ny på GAHKFlix: Revyen"
+
+
+def test_a_video_made_a_draft_again_leaves_the_others_in_the_notification(
+    admin: Resident,
+    admin2: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    start = (timezone.now() - timedelta(hours=5)).replace(microsecond=0)
+    first = come_out(admin, "Revyen", start, django_capture_on_commit_callbacks, description="Årets revy")
+    second = come_out(admin, "Julefrokosten", start + timedelta(hours=1), django_capture_on_commit_callbacks)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    Notification.objects.filter(pk=row.pk).update(seen_at=timezone.now())
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.unpublish(second, admin)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert (row.title, row.body) == ("Ny på GAHKFlix: Revyen", "Årets revy")
+    assert row.url == reverse("gahkflix:detail", args=[first.pk])
+    assert row.seen_at is not None  # taking one back is not news
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.unpublish(first, admin)
+    assert not notified(admin2, categories.GAHKFLIX_NEW)

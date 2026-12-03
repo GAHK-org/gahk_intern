@@ -148,7 +148,41 @@
   .topsearch input { width:100%; height:36px; border:0; border-radius:999px; padding:0 14px 0 38px; background:rgba(255,255,255,.14); color:#fff; font:inherit; font-size:14px; }
   .topsearch input::placeholder { color:rgba(255,255,255,.72); }
   .topsearch input:focus { outline:2px solid rgba(255,255,255,.5); background:rgba(255,255,255,.2); }
-  .topsearch svg { position:absolute; left:13px; top:9px; width:18px; height:18px; color:rgba(255,255,255,.75); }
+  .topsearch > svg { position:absolute; left:13px; top:9px; width:18px; height:18px; color:rgba(255,255,255,.75); }
+  .topsearch input::-webkit-search-cancel-button { filter:invert(1) brightness(2); cursor:pointer; }
+  /* The site-wide search's dropdown (search/_suggestions.html, search.ts) and its rows, which the
+     results page (search/results.html) draws too. */
+  .btn-top.topsearch-phone { display:none; padding:6px 9px; }
+  .search-suggestions { position:absolute; left:0; right:0; top:calc(100% + 8px); z-index:60; min-width:340px;
+    max-height:min(70vh, 560px); overflow:auto; padding:6px 0; background:var(--surface); color:var(--ink);
+    border:1px solid var(--border); border-radius:12px; box-shadow:0 12px 32px rgb(20 30 24 / .18); }
+  .search-suggestions[hidden] { display:none; }
+  .search-group + .search-group { border-top:1px solid var(--border); margin-top:4px; padding-top:4px; }
+  .search-group-label { padding:8px 14px 4px; font-size:10.5px; font-weight:700; letter-spacing:.13em;
+    text-transform:uppercase; color:var(--faint); }
+  .search-hit-row { display:flex; align-items:center; gap:11px; padding:7px 14px; color:var(--ink);
+    text-decoration:none; }
+  .search-hit-row:hover, .search-hit-row[aria-selected="true"] { background:var(--sunken); }
+  .search-hit-pic { width:32px; height:32px; border-radius:50%; flex:none; object-fit:cover; }
+  .search-hit-initials { display:grid; place-items:center; background:var(--brass); color:#fff; font-weight:700;
+    font-size:12px; }
+  .search-hit-icon { padding:6px; border-radius:8px; background:var(--green-050); color:var(--green-700);
+    stroke:currentColor; fill:none; box-sizing:border-box; }
+  .search-hit-text { display:flex; flex-direction:column; min-width:0; gap:1px; }
+  .search-hit-title { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .search-hit-detail { font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .search-hit-snippet { font-size:13.5px; color:var(--muted); margin-top:2px; }
+  .search-suggestions .search-hit-snippet { font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0; }
+  .search-none { margin:0; padding:10px 14px; color:var(--muted); font-size:14px; }
+  .search-all { display:block; margin-top:4px; padding:10px 14px; border-top:1px solid var(--border);
+    color:var(--green-700); font-weight:600; font-size:13.5px; text-decoration:none; }
+  .search-all:hover, .search-all[aria-selected="true"] { background:var(--sunken); }
+  .search-section { padding:14px 6px 10px; }
+  .search-section-head { display:flex; align-items:center; gap:9px; margin:0 14px 6px; font-size:15px; }
+  .search-section-head svg { width:18px; height:18px; color:var(--faint); stroke:currentColor; fill:none; }
+  .search-section .search-hit-row { border-radius:9px; padding:8px 14px; }
+  .search-section .search-hit-title, .search-section .search-hit-detail { white-space:normal; }
+  .search-more { display:inline-block; margin:6px 14px 2px; font-size:13.5px; font-weight:600; color:var(--green-700); }
   .topright { margin-left:auto; display:flex; align-items:center; gap:12px; }
   .topuser { display:flex; align-items:center; gap:9px; font-size:14px; color:#fff; }
   .avatar { width:30px; height:30px; border-radius:50%; background:var(--brass); color:#fff; display:grid; place-items:center; font-weight:700; font-size:12.5px; flex:none; }
@@ -1258,6 +1292,7 @@
     .topbar-hidden .album-selection-bar { top:8px; }
     .hamburger { display:block; }
     .topsearch { display:none; }
+    .btn-top.topsearch-phone { display:inline-flex; }
     .sidebar { position:fixed; top:0; left:0; bottom:0; width:264px; z-index:50; box-shadow:var(--shadow); transform:translateX(-100%); transition:transform .2s ease; }
     .sidebar.is-open { transform:none; }
     .backdrop { display:block; position:fixed; inset:0; background:rgba(20,30,24,.4); z-index:40; }
@@ -1265,7 +1300,9 @@
     .grid2 { grid-template-columns:1fr; }
     .page-head { flex-direction:column; align-items:flex-start; }
   }
-  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+  /* Except the picture of a GAHKFlix film in a post (gahkflix.css .flix-embed-img): its small hover zoom
+     eases in and out, where it would otherwise jump. */
+  @media (prefers-reduced-motion:reduce) { *:not(.flix-embed-img) { transition:none !important; } }
 
   /* Readable rendering for migrated CMS body HTML. */
   .prose-gahk { @apply leading-relaxed text-ink; }
@@ -1592,6 +1629,30 @@
     border-radius: 9px; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--brass-ink); }
   .feed-warn .ni { width: 17px; height: 17px; stroke: currentColor; fill: none; flex: none; margin-top: 2px; }
   .feed-warn p { margin: 3px 0 0; font-size: 12.5px; }
+
+  /* /calendar/ (calendars/settings.html): the resident's calendar subscription. */
+  .calsub-intro { margin: 0 0 16px; }
+  .calsub-section { margin-bottom: 18px; }
+  .calsub-box { display: flex; flex-direction: column; gap: 12px; }
+  .calsub-box > p, .calsub-help { margin: 0; }
+  .calsub-help, .calsub-usage { font-size: 12.5px; }
+  .calsub-address { display: flex; gap: 8px; align-items: stretch; }
+  .calsub-address input { flex: 1; min-width: 0; font-size: 13px; background: var(--sunken); }
+  .calsub-open { display: flex; flex-wrap: wrap; gap: 8px; }
+  .calsub-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .calsub-choice legend { font-weight: 700; font-size: 14px; margin-bottom: 4px; padding: 0; }
+  .calsub-choice .calsub-help { margin-top: 6px; }
+  .calsub-later { display: flex; align-items: center; gap: 8px; font-weight: 400; margin: 4px 0; color: var(--muted); }
+  .calsub-heading { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+  .calsub-app { padding: 0; margin: 10px 0; }
+  .calsub-app > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 18px; font-size: 15px; font-weight: 700; cursor: pointer; list-style: none; }
+  .calsub-app > summary::-webkit-details-marker { display: none; }
+  .calsub-app > summary::after { content: "▾"; color: var(--muted); transition: rotate .15s ease; }
+  .calsub-app[open] > summary::after { rotate: 180deg; }
+  .calsub-app > :not(summary) { margin: 0 18px 12px; font-size: 14px; }
+  .calsub-app ol { list-style: decimal; padding-left: 22px; display: grid; gap: 8px; }
+  .calsub-app a { color: var(--green-700); font-weight: 600; text-decoration: underline; }
 
   .event-form { display: flex; flex-direction: column; gap: 2px; }
   .event-field { margin-bottom: 6px; }
@@ -2202,8 +2263,12 @@
    .album-viewer { display:none; width:min(1120px, calc(100vw - 32px)); height:min(760px, calc(100vh - 32px)); max-width:none; max-height:none; margin:auto; padding:0; border:0; border-radius:8px; color:var(--ink); background:var(--surface); }
    .album-viewer::backdrop { background:rgb(5 12 9 / .88); }
    .album-viewer[open] { display:grid; grid-template-columns:minmax(0, 1fr) 260px; grid-template-rows:minmax(0, 1fr); overflow:visible; }
-   .album-viewer-stage { min-width:0; min-height:0; display:grid; place-items:center; overflow:hidden; padding:24px; box-sizing:border-box; background:#111; }
+   .album-viewer-stage { min-width:0; min-height:0; display:grid; place-items:center; overflow:hidden; padding:0; border-radius:8px 0 0 8px; background:#111; }
    .album-viewer-stage img, .album-viewer-stage video { display:block; width:100%; height:100%; min-width:0; min-height:0; max-width:100%; max-height:100%; object-fit:contain; transform-origin:center; }
+   /* Zoom (zoom.ts). The cursor is all that tells a desktop reader the picture can be magnified, so it
+      changes before the click. Zoomed in, every touch on the stage is the viewer's: pan, not scroll. */
+   .album-viewer-stage img { cursor:zoom-in; }.album-viewer-zoomed .album-viewer-stage img { cursor:grab; }.album-viewer-zoomed .album-viewer-stage img:active { cursor:grabbing; }
+   .album-viewer-zoomed .album-viewer-stage { touch-action:none; }
    .album-viewer aside { padding:28px 20px; overflow:auto; color:#f6f3ea; background:#26332d; }.album-viewer h2 { margin:0 0 18px; color:#fffdf7; font-family:Georgia, serif; font-size:22px; }.album-viewer dl { margin:0 0 24px; }.album-viewer dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer dd { margin:2px 0 0; color:#fffdf7; }
    .album-viewer-mobile-date, .album-viewer-menu, .album-viewer-menu-button { display:none; }.album-viewer-close, .album-viewer-arrow { position:absolute; display:grid; place-items:center; width:38px; height:38px; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:24px; cursor:pointer; }.album-viewer-close { top:-12px; right:-12px; }.album-viewer-arrow { top:calc(50% - 19px); }.album-viewer-previous { left:-48px; }.album-viewer-next { right:-48px; }
    /* Album tree: breadcrumbs, sub-album cards, the "this album / everything below" switch. */
@@ -2336,7 +2401,7 @@
    .album-viewer dd a, .album-viewer-menu dd a { color:#f3d58f; }
    .album-upload-notes { margin:8px 0 0; padding-left:20px; color:var(--neg); font-size:13px; }.album-upload-notes:empty { display:none; }
    .album-form-error { color:var(--neg); font-size:13px; }
-   @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; padding:58px 16px 16px; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
+   @media (max-width:720px) { .album-heading { align-items:start; flex-direction:column; }.album-actions { position:relative; align-self:stretch; }.album-menu { position:static; }.album-menu-panel { left:0; right:0; width:auto; max-width:none; }.album-upload-dialog { width:calc(100vw - 24px); }.album-upload > input { min-height:38px; }.album-media-grid { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); }.album-viewer { width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; background:#111; }.album-viewer[open] { grid-template-columns:1fr; grid-template-rows:minmax(0, 1fr) auto; overflow:hidden; }.album-viewer-stage { height:auto; border-radius:0; touch-action:pan-y; }.album-viewer-stage img { max-height:none; }.album-viewer aside { padding:12px 62px 14px 16px; overflow:visible; background:#111; }.album-viewer aside .album-eyebrow, .album-viewer aside dl, .album-viewer aside > .btn, .album-viewer aside form, .album-viewer-arrow { display:none; }.album-viewer h2 { margin:0; font-size:17px; }.album-viewer-mobile-date { display:block; margin:3px 0 0; color:#d2ddd4; font-size:13px; }.album-viewer-close { top:10px; right:10px; z-index:2; }.album-viewer-menu-button { position:absolute; z-index:2; top:10px; right:56px; display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; background:rgb(0 0 0 / .64); color:#fff; font-size:25px; line-height:1; cursor:pointer; }.album-viewer-menu { position:absolute; z-index:3; top:56px; right:10px; display:block; width:min(300px, calc(100vw - 20px)); max-height:calc(100dvh - 130px); padding:16px; overflow:auto; box-sizing:border-box; border-radius:6px; color:#fffdf7; background:#26332d; box-shadow:0 12px 32px rgb(0 0 0 / .42); }.album-viewer-menu[hidden] { display:none; }.album-viewer-menu dl { margin:0 0 18px; }.album-viewer-menu dt { margin-top:10px; color:#d2ddd4; font-size:12px; }.album-viewer-menu dd { margin:2px 0 0; }.album-viewer-menu form { margin-top:12px; } }
 
   /* THE SHARED PICTURE VIEWER: opslagstavlen and Den Hurtige both open into this one.
      Above everything, including the sticky header -- a viewer that something overlaps is a bug
@@ -2434,8 +2499,13 @@
   .notif-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px;
     padding:10px 14px; border-bottom:1px solid var(--border); font-weight:700; font-size:14px; }
   .notif-panel-head a { font-size:13px; font-weight:600; color:var(--muted); }
-  .notif-panel-foot { display:block; text-align:center; padding:10px; font-size:13px; font-weight:600;
-    border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title { font-size:14px; font-weight:700; color:var(--ink); text-decoration:none; }
+  .notif-panel-head a.notif-panel-title:hover { text-decoration:underline; }
+  /* Sticky at the bottom of the scrolling panel, so the way to the page is always in view. Opaque, or
+     the rows scrolling under it would show through. */
+  .notif-panel-foot { position:sticky; bottom:0; z-index:1; display:block; text-align:center; padding:10px;
+    font-size:13px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); text-decoration:none; }
+  .notif-panel-foot:hover { background:var(--surface-2); }
   .notif-empty { padding:14px; font-size:14px; }
 
   /* The avatar's account menu, beside the bell and styled like its panel. */
@@ -2452,11 +2522,22 @@
   .user-menu-panel a:hover, .user-menu-panel button:hover { background:var(--surface-2); }
   .user-menu-panel form { margin:0; border-top:1px solid var(--border); margin-top:6px; padding-top:6px; }
 
-  .notif-item { display:flex; align-items:flex-start; gap:10px; padding:11px 14px; text-decoration:none;
-    color:var(--ink); border-bottom:1px solid var(--border); border-left:3px solid transparent; }
+  /* A row is the link (icon, text, unseen dot) and, beside it, its own small buttons
+     (notifications/_item.html) — two siblings, since a button cannot sit inside a link. */
+  .notif-item { display:flex; align-items:flex-start; gap:4px; padding:0 8px 0 0; color:var(--ink);
+    border-bottom:1px solid var(--border); border-left:3px solid transparent; }
   .notif-item:last-child { border-bottom:none; }
   .notif-item:hover { background:var(--surface-2); color:var(--ink); }
-  .notif-item > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-link { display:flex; flex:1; min-width:0; align-items:flex-start; gap:10px; padding:11px 6px 11px 14px;
+    text-decoration:none; color:inherit; }
+  .notif-link:hover { color:inherit; }
+  .notif-link > svg { width:18px; height:18px; flex:none; margin-top:2px; color:var(--muted); stroke:currentColor; fill:none; }
+  .notif-actions { display:flex; flex:none; gap:2px; padding-top:7px; }
+  .notif-actions form { margin:0; }
+  .notif-action { display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:8px;
+    background:transparent; color:var(--muted); cursor:pointer; }
+  .notif-action:hover, .notif-action:focus-visible { background:var(--surface); color:var(--ink); }
+  .notif-action svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .notif-text { flex:1; min-width:0; font-size:14px; }
   .notif-title { display:block; font-weight:500; }
   .notif-body { display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2472,6 +2553,11 @@
     color:var(--brass-ink); margin-right:6px; }
   .notif-imp-4 .notif-level { color:var(--neg); }
 
+  .notif-tabs { display:flex; gap:4px; margin:0 0 14px; border-bottom:1px solid var(--border); }
+  .notif-tab { padding:8px 14px; margin-bottom:-1px; border-bottom:2px solid transparent; font-weight:600;
+    font-size:14px; color:var(--muted); text-decoration:none; }
+  .notif-tab:hover { color:var(--ink); }
+  .notif-tab[aria-current="page"] { color:var(--green-700); border-bottom-color:var(--green); }
   .notif-views { display:flex; gap:8px; margin:0 0 14px; }
   .notif-views .chip { text-decoration:none; }
   .notif-section { margin-bottom:16px; }
@@ -2642,7 +2728,7 @@
   .audit-op-involved { background:var(--surface-2); color:var(--muted); border-color:var(--border); }
   .audit-changes { margin-top:6px; border-collapse:collapse; font-size:13px; }
   .audit-changes th, .audit-changes td { padding:4px 12px 4px 0; text-align:left; vertical-align:top; overflow-wrap:break-word; }
-  .audit-changes td { min-width:11ch; }
+  .audit-changes td { min-width:11ch; white-space:pre-line; }
   .audit-changes thead th { font-size:11px; font-weight:650; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
   .audit-changes tbody th { font-weight:600; white-space:nowrap; }
   .audit-before { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--border-strong); }

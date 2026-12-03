@@ -60,6 +60,10 @@
         <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H9l-5 3 1.2-4.2A8 8 0 1 1 21 12z"/></symbol>
         {# iOS's Del (share) button, for the steps on /install. #}
         <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M8 10H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2"/></symbol>
+        {# A notification's own buttons (notifications/_item.html): read (an opened envelope), done (a tick) and back from done. #}
+        <symbol id="i-mail-open" viewBox="0 0 24 24"><path d="M3 10l9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10l9 6 9-6"/></symbol>
+        <symbol id="i-tick" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
       </g>
       {% comment %}
         Dannebrog, flown for a birthday — which is the only thing it marks (see .cal-birthday).
@@ -123,13 +127,29 @@
 
     <header class="topbar">
       <button class="hamburger" @click="sidebar = !sidebar" aria-label="Menu">☰</button>
-      {% if user.is_authenticated and "koekken" not in effective_roles %}{# searches the alumneliste: not for the kitchen account, nor before logging in #}
-        <form class="topsearch" method="get" action="{% url 'directory' %}" role="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-          <input type="search" name="q" placeholder="Søg beboer, studie, e-mail…" aria-label="Søg beboer">
+      {% comment %}
+        The site-wide search (search app): suggestions drop down as you type (htmx, with the arrow keys
+        handled by frontend/src/search.ts), Enter opens every result. Not before logging in. The kitchen
+        account has it too and finds only what it may open (search.views). On a phone the field has no
+        room, so the magnifier in the right-hand group opens the results page instead.
+      {% endcomment %}
+      {% if user.is_authenticated %}
+        <form class="topsearch" method="get" action="{% url 'search:results' %}" role="search" data-site-search>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input type="search" name="q" placeholder="Søg på intranettet…" aria-label="Søg på intranettet"
+                 autocomplete="off" maxlength="200" enterkeyhint="search"
+                 role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="search-suggestions"
+                 hx-get="{% url 'search:suggestions' %}" hx-trigger="input changed delay:200ms, search"
+                 hx-target="#search-suggestions" hx-sync="this:replace">
+          <div id="search-suggestions" class="search-suggestions" hidden></div>
         </form>
       {% endif %}
       <div class="topright">
+        {% if user.is_authenticated %}
+          <a href="{% url 'search:results' %}" class="btn-top topsearch-phone" aria-label="Søg">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          </a>
+        {% endif %}
         <a href="{{ public_site_url }}/" class="btn-top" title="Til GAHK-forsiden">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
           <span class="hidden sm:inline">Forsiden</span>
@@ -157,6 +177,9 @@
                 <a role="menuitem" href="{% url 'resident_profile' user.pk %}">Min profil</a>
               {% endif %}
               <a role="menuitem" href="{% url 'notifications:preferences' %}">Notifikationsindstillinger</a>
+              {% if "koekken" not in effective_roles %}{# nor a calendar of its own #}
+                <a role="menuitem" href="{% url 'calendars:settings' %}">Kalenderabonnement</a>
+              {% endif %}
               <a role="menuitem" href="{% url 'password_change' %}">Skift kodeord</a>
               <form method="post" action="{% url 'logout' %}">
                 {% csrf_token %}<button type="submit" role="menuitem">Log ud</button>
