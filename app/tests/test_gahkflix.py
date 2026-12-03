@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from gahkflix import access, dating, encoding, services, tasks
+from gahkflix import access, dating, encoding, notify, services, tasks
 from gahkflix.dating import DatePrecision, DateSource, PartialDate
 from gahkflix.models import (
     MAX_DRAFTS,
@@ -3303,3 +3303,468 @@ def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
     assert response.status_code == 200
     assert response.context["form"]["cast_preview"].value() is True
     assert VideoDetailsForm(posted, video=video)["cast_preview"].value() is True
+
+
+# --- Subtitle files an editor uploads ------------------------------------------------------------
+
+SRT = (
+    b"1\r\n00:00:01,000 --> 00:00:02,500\r\nHej <i>med</i> dig\r\n\r\n"
+    b"2\r\n00:00:03,000 --> 00:00:04,000\r\nTo linjer\r\nher\r\n"
+)
+
+
+def _post_subtitles(
+    client: Client, video: Video, content: bytes | None, name: str = "film.da.srt", **fields: str
+) -> Any:  # noqa: ANN401
+    data: dict[str, Any] = {"title": "", **fields}
+    if content is not None:
+        data["file"] = SimpleUploadedFile(name, content, content_type="application/octet-stream")
+    return client.post(reverse("gahkflix:subtitle_upload", args=[video.pk]), data, follow=True)
+
+
+def _post_language(client: Client, video: Video, **fields: str) -> Any:  # noqa: ANN401
+    return client.post(reverse("gahkflix:subtitle_language", args=[video.pk]), fields, follow=True)
+
+
+def _errors(response: Any) -> list[str]:  # noqa: ANN401
+    return [str(m) for m in response.context["messages"] if m.level_tag == "error"]
+
+
+def test_subtitle_files_are_read_as_webvtt() -> None:
+    from gahkflix import subtitle_files
+
+    vtt = subtitle_files.webvtt(subtitle_files.parse(SRT, "film.srt"))
+    assert vtt == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHej <i>med</i> dig\n\n"
+        "00:00:03.000 --> 00:00:04.000\nTo linjer\nher\n"
+    )
+    # WebVTT: hours left out, a header, a note and cue settings, and a name before a cue.
+    cues = subtitle_files.parse(
+        b"\xef\xbb\xbfWEBVTT - tekst\n\nNOTE ignored\n\nintro\n01:02.5 --> 01:03.000 align:start line:90%\nHej\n",
+        "film.vtt",
+    )
+    assert [(c.start, c.end, c.text, c.settings) for c in cues] == [
+        (62.5, 63.0, "Hej", "align:start line:90%")
+    ]
+    # Windows-1252, as Danish SRT files often are.
+    assert (
+        subtitle_files.parse("1\n00:00:01,000 --> 00:00:02,000\nÆblegrød\n".encode("cp1252"), "a.srt")[0].text
+        == "Æblegrød"
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "name", "message"),
+    [
+        (SRT, "film.ass", "Kun SRT-, WebVTT- og TTML-filer"),
+        (b"\x00\x01binary", "film.srt", "ikke en tekstfil"),
+        (b"just some text\n", "film.srt", "mangler en tidslinje"),
+        (b"", "film.srt", "ingen undertekster"),
+        (b"1\n00:00:05,000 --> 00:00:01,000\nBagvendt\n", "film.srt", "slutter, før den begynder"),
+        (b"1\n00:00:aa --> 00:00:01,000\nx\n", "film.srt", "ikke kan læses"),
+        (SRT, "film.vtt", "skal begynde med linjen"),
+    ],
+)
+def test_subtitle_files_that_are_not_are_refused(content: bytes, name: str, message: str) -> None:
+    from gahkflix import subtitle_files
+
+    with pytest.raises(ValidationError) as caught:
+        subtitle_files.parse(content, name)
+    assert message in caught.value.messages[0]
+
+
+def test_an_editor_adds_subtitles_and_viewers_play_them(
+    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    video = make_video(admin)
+    response = _post_subtitles(client_for(admin), video, SRT, title="Kommentarer")
+    assert _errors(response) == []
+    track = VideoSubtitle.objects.get()
+    assert track.is_uploaded and track.language == "dan" and track.title == "Kommentarer"
+    assert track.track.name.startswith(f"gahkflix/{video.uuid}/")
+    assert track.track.name in services.referenced_keys()
+    event = video.events.get(kind=VideoEvent.Kind.EDITED)
+    assert event.actor_id == admin.pk
+    assert event.changes == {"subtitles": {"before": "", "after": "Dansk (Kommentarer)"}}
+
+    # Anyone who may see the video gets it in the player and can load it.
+    viewer = client_for(plain)
+    config = viewer.get(reverse("gahkflix:play", args=[video.pk]), {"format": "json"}).json()
+    assert [(t["label"], t["language"]) for t in config["subtitles"]] == [("Dansk (Kommentarer)", "dan")]
+    served = viewer.get(config["subtitles"][0]["url"])
+    assert served.status_code == 200 and served["Content-Type"].startswith("text/vtt")
+    assert served.content.decode().startswith("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHej <i>med</i> dig")
+
+    # The edit page lists it, and it can be deleted again.
+    page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk]))
+    assert "Dansk (Kommentarer)" in page.content.decode() and "uploadet" in page.content.decode()
+    with django_capture_on_commit_callbacks(execute=True):
+        client_for(admin).post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    assert not VideoSubtitle.objects.exists()
+    assert not get_video_storage().exists(track.track.name)
+
+
+def test_only_editors_add_or_delete_subtitles(admin: Resident, plain: Resident, member: Resident) -> None:
+    video = make_video(admin)
+    assert _post_subtitles(client_for(plain), video, SRT).status_code == 403
+    assert not VideoSubtitle.objects.exists()
+    # An administrator who did not upload it may (Fotogruppen counts as one in GAHKFlix).
+    assert _errors(_post_subtitles(client_for(member), video, SRT)) == []
+    track = VideoSubtitle.objects.get()
+    response = client_for(plain).post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    assert response.status_code == 403
+    assert VideoSubtitle.objects.exists()
+    # A draft is not even visible to others; nor to their uploads.
+    draft = make_video(admin, title="Kladde", published=False)
+    assert _post_subtitles(client_for(plain), draft, SRT).status_code in (403, 404)
+    # GET does nothing.
+    assert client_for(admin).get(reverse("gahkflix:subtitle_upload", args=[video.pk])).status_code == 405
+
+
+def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) -> None:  # noqa: ANN401
+    video = make_video(admin)
+    client = client_for(admin)
+    assert _errors(_post_subtitles(client, video, None)) == ["Vælg en undertekstfil."]
+    assert (
+        "Kun SRT-, WebVTT- og TTML-filer" in _errors(_post_subtitles(client, video, SRT, name="film.txt"))[0]
+    )
+    settings.GAHKFLIX_SUBTITLE_MAX_MB = 1
+    big = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * (1024 * 1024) + b"\n"
+    assert _errors(_post_subtitles(client, video, big)) == ["Undertekstfilen må højst fylde 1 MB."]
+    # A language asked for: only one offered, and only for a file that waits for one.
+    assert _errors(_post_language(client, video, language="dan")) == [
+        "Undertekstfilen er ikke gemt længere. Upload den igen."
+    ]
+    _post_subtitles(client, video, SRT, name="film.srt")
+    assert _errors(_post_language(client, video, language="xxx"))  # not a language offered
+    assert _errors(_post_language(client, video)) == ["Vælg underteksternes sprog."]
+    assert not VideoSubtitle.objects.exists()
+    assert not video.events.filter(kind=VideoEvent.Kind.EDITED).exists()
+
+
+def test_the_files_own_subtitles_cannot_be_deleted_and_the_count_is_capped(admin: Resident) -> None:
+    video = make_video(admin)
+    assert video.file is not None
+    own = VideoSubtitle(file=video.file, position=0, language="eng")
+    own.track.save("1-eng.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"), save=False)
+    own.save()
+    client = client_for(admin)
+    response = client.post(reverse("gahkflix:subtitle_delete", args=[video.pk, own.pk]), follow=True)
+    assert _errors(response) == ["Underteksterne fra selve videofilen kan ikke slettes."]
+    assert VideoSubtitle.objects.filter(pk=own.pk).exists()
+    for _ in range(services.MAX_UPLOADED_SUBTITLES):
+        assert _errors(_post_subtitles(client, video, SRT)) == []
+    assert "allerede 10 uploadede" in _errors(_post_subtitles(client, video, SRT))[0]
+    # After the file's own track, in the order added.
+    assert [t.position for t in video.file.subtitles.all()] == list(range(11))
+
+
+def test_uploaded_subtitles_go_on_with_a_new_version(
+    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    client = client_for(admin)
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client, mp4_bytes())
+    video = Video.objects.get()
+    assert _errors(_post_subtitles(client, video, SRT)) == []
+    track = VideoSubtitle.objects.get()
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client, other_clip(), name="revy-v2.mp4", video=video)
+    video.refresh_from_db()
+    assert video.file is not None and video.file.original_name == "revy-v2.mp4"
+    track.refresh_from_db()
+    assert track.file_id == video.file.pk
+    assert get_video_storage().exists(track.track.name)
+
+
+TTML = b"""<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"
+    xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xml:lang="da" ttp:frameRate="25" ttp:tickRate="10000000">
+  <head><styling><style xml:id="s1" tts:color="white"/></styling></head>
+  <body><div begin="00:00:10.000">
+    <p begin="00:00:01.000" end="00:00:02.500">Hej <span tts:fontStyle="italic">med</span> dig<br/>&amp; 1 &lt; 2</p>
+    <p begin="3s" dur="500ms">Kort</p>
+    <p begin="00:00:05:05" end="60000000t">Billeder og tik</p>
+  </div></body>
+</tt>"""
+
+
+def test_ttml_files_are_read_as_webvtt() -> None:
+    from gahkflix import subtitle_files
+
+    parsed = subtitle_files.read(TTML, "film.ttml")
+    assert parsed.language == "da"
+    assert [(c.start, c.end, c.text) for c in parsed.cues] == [
+        (11.0, 12.5, "Hej <i>med</i> dig\n&amp; 1 &lt; 2"),
+        (13.0, 13.5, "Kort"),
+        (15.2, 16.0, "Billeder og tik"),  # 5 frames at 25 a second; 6 s in 10 MHz ticks
+    ]
+    # .dfxp is the same, and the old TTAF namespace is read too.
+    old = TTML.replace(b"http://www.w3.org/ns/ttml", b"http://www.w3.org/2006/10/ttaf1")
+    assert len(subtitle_files.parse(old, "film.dfxp")) == 3
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (
+            b'<!DOCTYPE tt [<!ENTITY a "aaaa">]><tt><body><p begin="1s" end="2s">&a;</p></body></tt>',
+            "DOCTYPE",
+        ),
+        (b"<tt><body><p>", "kan ikke læses som XML (linje 1)"),
+        (b"<html><body/></html>", "<tt> som yderste element"),
+        (b'<tt><body><p end="2s">x</p></body></tt>', "mangler et begyndelsestidspunkt"),
+        (b'<tt><body><p begin="1s">x</p></body></tt>', "mangler et sluttidspunkt"),
+        (b'<tt><body><p begin="soon" end="2s">x</p></body></tt>', "ikke kan læses: »soon«"),
+        (b'<tt><body><p begin="3s" end="2s">x</p></body></tt>', "slutter, før den begynder"),
+        (b"<tt><body/></tt>", "ingen undertekster"),
+        (b'<tt xmlns:ttp="p" ttp:frameRate="0"><body/></tt>', "billed- eller tick-rate"),
+    ],
+)
+def test_ttml_files_that_are_not_are_refused(content: bytes, message: str) -> None:
+    from gahkflix import subtitle_files
+
+    with pytest.raises(ValidationError) as caught:
+        subtitle_files.parse(content, "film.ttml")
+    assert message in caught.value.messages[0]
+
+
+DANISH = (
+    "Hvad laver du? Jeg ved ikke. Det er meget mærkeligt, synes jeg. Måske skal vi bare gå. Tak for i dag."
+)
+ENGLISH = (
+    "What are you doing? I don't know. It's just very strange, you know. Maybe we can go. Yes, thank you."
+)
+
+
+def _srt(text: str, times: int = 3) -> bytes:
+    return "".join(
+        f"{n}\n00:00:0{n},000 --> 00:00:0{n},900\n{text}\n\n" for n in range(1, times + 1)
+    ).encode()
+
+
+def test_the_language_is_found_in_the_file_then_its_name_and_never_guessed() -> None:
+    from gahkflix import subtitle_files
+
+    def detect(content: bytes, name: str) -> tuple[str, str] | None:
+        return subtitle_files.detect_language(subtitle_files.read(content, name), name)
+
+    assert detect(TTML, "film.en.ttml") == ("dan", "file")
+    vtt = b"WEBVTT\nKind: captions\nLanguage: en-US\n\n00:01.000 --> 00:02.000\nHej\n"
+    assert detect(vtt, "film.vtt") == ("eng", "file")
+    # A header with no blank line before the first cue.
+    assert detect(b"WEBVTT\n00:01.000 --> 00:02.000\nHej\n", "film.vtt") is None
+    assert detect(SRT, "Revy 2024.sv.srt") == ("swe", "filename")
+    assert detect(SRT, "film.dan.srt") == ("dan", "filename")
+    # Plainly Danish words are not a language: only the file or its name says one.
+    assert detect(_srt(DANISH), "Revy 2024.srt") is None
+    assert detect(_srt(ENGLISH), "film.srt") is None
+    # An unknown code, and a name that only looks like it has one.
+    assert detect(SRT, "film.srt") is None
+    assert detect(SRT, "film.xx.srt") is None
+    assert detect(SRT, "revy.final.srt") is None
+
+
+def test_the_language_comes_from_the_file_and_the_editor_is_asked_only_when_it_does_not(
+    admin: Resident, plain: Resident, member: Resident
+) -> None:
+    video = make_video(admin)
+    client = client_for(admin)
+    edit = reverse("gahkflix:edit", args=[video.pk])
+    # The upload form has no language to pick.
+    page = client.get(edit).content.decode()
+    assert 'name="language"' not in page and "Find sproget i filen" not in page
+    response = _post_subtitles(client, video, TTML, name="film.ttml")
+    assert _errors(response) == []
+    assert "»Dansk« er tilføjet. Sproget står i filen." in response.content.decode()
+    track = VideoSubtitle.objects.get()
+    assert track.language == "dan"
+    assert (
+        get_video_storage()
+        .open(track.track.name)
+        .read()
+        .decode()
+        .startswith("WEBVTT\n\n00:00:11.000 --> 00:00:12.500\nHej <i>med</i> dig\n&amp; 1 &lt; 2")
+    )
+    response = _post_subtitles(client, video, _srt(ENGLISH), name="film.en.srt")
+    assert "»Engelsk« er tilføjet. Sproget står i filnavnet." in response.content.decode()
+
+    # A file that does not say its language, however English its words, is not added yet: the page
+    # asks for the language of that file, and the upload form waits.
+    response = _post_subtitles(client, video, _srt(ENGLISH), name="english.srt", title="Kommentarer")
+    page = response.content.decode()
+    assert _errors(response) == [] and VideoSubtitle.objects.count() == 2
+    assert "Sproget står hverken i »english.srt« eller i filnavnet." in page
+    assert 'name="language"' in page and 'name="file"' not in page
+    # It waits in this editor's session: another editor is not asked, and a viewer cannot answer.
+    assert "english.srt" not in client_for(member).get(edit).content.decode()
+    assert _post_language(client_for(plain), video, language="eng").status_code == 403
+    # The answer adds it, with no new upload.
+    response = _post_language(client, video, language="eng")
+    assert _errors(response) == []
+    assert "»Engelsk (Kommentarer)« er tilføjet." in response.content.decode()
+    added = VideoSubtitle.objects.order_by("position").last()
+    assert added is not None and (added.language, added.title) == ("eng", "Kommentarer")
+    assert get_video_storage().open(added.track.name).read().decode().startswith("WEBVTT\n\n00:00:01.000")
+    assert 'name="file"' in client.get(edit).content.decode()
+
+    # Annullér drops the waiting file; so does uploading another.
+    _post_subtitles(client, video, SRT, name="film.srt")
+    response = _post_language(client, video, cancel="1")
+    assert _errors(response) == [] and 'name="file"' in response.content.decode()
+    _post_subtitles(client, video, SRT, name="a.srt")
+    _post_subtitles(client, video, SRT, name="b.srt")
+    assert "»b.srt«" in client.get(edit).content.decode()
+    _post_language(client, video, language="swe")
+    assert [t.language for t in VideoSubtitle.objects.order_by("position")] == ["dan", "eng", "eng", "swe"]
+
+
+# --- New videos within a day of one another: one notification ----------------------------------
+
+
+def come_out(owner: Resident, title: str, at: datetime, capture: Callable[..., Any], **fields: Any) -> Video:  # noqa: ANN401
+    """A video out at `at` (published then, or at its premiere then), announced as the sweep would."""
+    video = make_video(owner, title=title, **fields)
+    Video.objects.filter(pk=video.pk).update(published_at=fields.get("published_at", at))
+    with capture(execute=True):
+        assert services.announce_released() == 1
+    video.refresh_from_db()
+    assert video.out_at == at
+    return video
+
+
+@pytest.fixture
+def window_start() -> datetime:
+    return (timezone.now() - timedelta(days=3)).replace(microsecond=0)
+
+
+def test_videos_out_within_a_day_of_the_first_are_one_notification(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    first = come_out(
+        admin, "Revyen", window_start, django_capture_on_commit_callbacks, description="Årets revy"
+    )
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert (row.title, row.body) == ("Ny på GAHKFlix: Revyen", "Årets revy")
+    assert row.url == reverse("gahkflix:detail", args=[first.pk])
+    Notification.objects.filter(pk=row.pk).update(seen_at=timezone.now())
+
+    # A second short of a day after the first: still the same notification, unseen again.
+    come_out(
+        admin,
+        "Julefrokosten",
+        window_start + timedelta(hours=24, seconds=-1),
+        django_capture_on_commit_callbacks,
+    )
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: Julefrokosten og Revyen"
+    assert row.body == "Julefrokosten og Revyen"
+    assert row.url == reverse("gahkflix:home")
+    assert row.seen_at is None
+
+    # Exactly a day after the first: a new window, and a notification of its own.
+    come_out(admin, "Sommerfesten", window_start + timedelta(hours=24), django_capture_on_commit_callbacks)
+    rows = notified(admin2, categories.GAHKFLIX_NEW)
+    assert sorted(r.title for r in rows) == [
+        "Ny på GAHKFlix: Julefrokosten og Revyen",
+        "Ny på GAHKFlix: Sommerfesten",
+    ]
+    # Unrelated notifications are not grouped: none for the uploader, the cast's stay per video.
+    assert not notified(admin, categories.GAHKFLIX_NEW)
+
+
+def test_three_or_more_new_videos_name_the_newest_and_count_the_rest(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    for hours, title in enumerate(("A", "B", "C", "D")):
+        come_out(admin, title, window_start + timedelta(hours=hours), django_capture_on_commit_callbacks)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: D og 3 andre"
+    assert row.body == "D, C, B og A"
+    assert [item["name"] for item in row.actors] == ["D", "C", "B", "A"]
+
+
+def test_a_premiere_joins_the_window_it_comes_out_in(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    """The premiere counts, not the publishing: published before the window opened, out inside it."""
+    come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    early = window_start - timedelta(days=2)
+    come_out(
+        admin, "Julerevyen", window_start + timedelta(hours=23), django_capture_on_commit_callbacks,
+        published_at=early, premiere_at=window_start + timedelta(hours=23),
+    )  # fmt: skip
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.title == "Ny på GAHKFlix: Julerevyen og Revyen"
+
+    # A premiere a day after the window opened is out in a new one, announced as a premiere.
+    come_out(
+        admin, "Nytårsrevyen", window_start + timedelta(hours=24), django_capture_on_commit_callbacks,
+        published_at=early, premiere_at=window_start + timedelta(hours=24),
+    )  # fmt: skip
+    titles = sorted(r.title for r in notified(admin2, categories.GAHKFLIX_NEW))
+    assert titles == ["Ny på GAHKFlix: Julerevyen og Revyen", "Premiere på GAHKFlix: Nytårsrevyen"]
+
+
+def test_announcing_a_video_again_does_not_add_it_twice(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    first = come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    come_out(admin, "Julefrokosten", window_start + timedelta(hours=1), django_capture_on_commit_callbacks)
+    [before] = notified(admin2, categories.GAHKFLIX_NEW)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert services.announce_released() == 0
+    notify.published(first)  # a retried job
+    [after] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert after.title == before.title == "Ny på GAHKFlix: Julefrokosten og Revyen"
+    assert [item["name"] for item in after.actors] == ["Julefrokosten", "Revyen"]
+    assert after.updated_at == before.updated_at
+
+
+def test_the_uploader_is_told_only_about_the_others_in_the_window(
+    admin: Resident,
+    admin2: Resident,
+    window_start: datetime,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    come_out(admin, "Revyen", window_start, django_capture_on_commit_callbacks)
+    come_out(admin2, "Julefrokosten", window_start + timedelta(hours=2), django_capture_on_commit_callbacks)
+    [mine] = notified(admin, categories.GAHKFLIX_NEW)
+    assert mine.title == "Ny på GAHKFlix: Julefrokosten"
+    [theirs] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert theirs.title == "Ny på GAHKFlix: Revyen"
+
+
+def test_a_video_made_a_draft_again_leaves_the_others_in_the_notification(
+    admin: Resident,
+    admin2: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+) -> None:
+    start = (timezone.now() - timedelta(hours=5)).replace(microsecond=0)
+    first = come_out(admin, "Revyen", start, django_capture_on_commit_callbacks, description="Årets revy")
+    second = come_out(admin, "Julefrokosten", start + timedelta(hours=1), django_capture_on_commit_callbacks)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    Notification.objects.filter(pk=row.pk).update(seen_at=timezone.now())
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.unpublish(second, admin)
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert (row.title, row.body) == ("Ny på GAHKFlix: Revyen", "Årets revy")
+    assert row.url == reverse("gahkflix:detail", args=[first.pk])
+    assert row.seen_at is not None  # taking one back is not news
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.unpublish(first, admin)
+    assert not notified(admin2, categories.GAHKFLIX_NEW)

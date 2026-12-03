@@ -29,7 +29,7 @@ from core.job_progress import report_progress
 from photo_album.models import validate_tag_name
 from residents.models import Resident
 
-from . import dating, encoding, notify
+from . import dating, encoding, notify, subtitle_files
 from .dating import DatePrecision, DateSource, PartialDate, parse_premiere, premiere_value
 from .models import (
     BIN_RETENTION,
@@ -39,6 +39,7 @@ from .models import (
     MAX_DRAFTS,
     REQUEST_TTL,
     TRENDING_WINDOW,
+    UPLOADED_SUBTITLE_PREFIX,
     VIEW_DEDUPE_WINDOW,
     CastMember,
     ChangeRequest,
@@ -424,8 +425,9 @@ def _store_frames(video: Video, frames: list[tuple[float, Path]]) -> list[VideoF
 
 
 def _store_subtitles(video_file: VideoFile, tracks: list[tuple[encoding.SubtitleStream, Path]]) -> None:
-    """Keep the upload's text subtitles, replacing any that an earlier attempt at it stored."""
-    earlier = list(video_file.subtitles.all())
+    """Keep the upload's text subtitles, replacing any that an earlier attempt at it stored. Tracks an
+    editor uploaded (add_subtitle) stay, after the file's own."""
+    earlier = [subtitle for subtitle in video_file.subtitles.all() if not subtitle.is_uploaded]
     _delete_keys(subtitle.track.name for subtitle in earlier)
     VideoSubtitle.objects.filter(pk__in=[subtitle.pk for subtitle in earlier]).delete()
     for position, (stream, path) in enumerate(tracks):
@@ -441,8 +443,78 @@ def _store_subtitles(video_file: VideoFile, tracks: list[tuple[encoding.Subtitle
         with path.open("rb") as track:
             subtitle.track.save(f"{position + 1}-{language}.vtt", File(track), save=False)
         subtitle.save()
+    for position, subtitle in enumerate(
+        (subtitle for subtitle in video_file.subtitles.all() if subtitle.is_uploaded), start=len(tracks)
+    ):
+        VideoSubtitle.objects.filter(pk=subtitle.pk).update(position=position)
     if tracks:
         logger.info("Kept %d subtitle track(s) of %s", len(tracks), video_file.name_and_size)
+
+
+# --- Subtitles an editor uploads ------------------------------------------------------------------
+
+# Uploaded tracks per video; beyond a handful of languages it is a mistake, not a need.
+MAX_UPLOADED_SUBTITLES = 10
+
+
+def _subtitle_names(video_file: VideoFile) -> str:
+    """The tracks the player offers, as its menu names them, for a line of history."""
+    return ", ".join(
+        subtitle_files.subtitle_label(subtitle, number)
+        for number, subtitle in enumerate(video_file.subtitles.all(), start=1)
+    )
+
+
+def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resident | None) -> VideoSubtitle:
+    """An editor's subtitle file (already read as WebVTT, subtitle_files.read_upload) as one more track
+    of the video's current file, last in the player's menu. Raises ValidationError."""
+    with transaction.atomic():
+        video = Video.objects.select_for_update().get(pk=video.pk)
+        video_file = video.file
+        if video_file is None:
+            raise ValidationError("Videoen er ikke færdigbehandlet endnu.")
+        existing = list(video_file.subtitles.all())
+        if sum(subtitle.is_uploaded for subtitle in existing) >= MAX_UPLOADED_SUBTITLES:
+            raise ValidationError(
+                f"Videoen har allerede {MAX_UPLOADED_SUBTITLES} uploadede undertekster. Slet en, før du tilføjer flere."
+            )
+        before = _subtitle_names(video_file)
+        subtitle = VideoSubtitle(
+            file=video_file,
+            position=max((subtitle.position for subtitle in existing), default=-1) + 1,
+            language=language[:16],
+            title=title.strip()[:255],
+        )
+        code = "".join(c for c in language if c.isalnum()) or "und"
+        subtitle.track.save(
+            f"{UPLOADED_SUBTITLE_PREFIX}{code}-{uuid4().hex[:8]}.vtt", ContentFile(data.encode()), save=False
+        )
+        subtitle.save()
+        record_event(
+            video,
+            VideoEvent.Kind.EDITED,
+            actor,
+            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+        )
+    logger.info("Subtitle track %s added to video %s", subtitle.pk, video.pk)
+    return subtitle
+
+
+def remove_subtitle(video: Video, subtitle: VideoSubtitle, actor: Resident | None) -> None:
+    """Take an uploaded track away again. The file's own tracks belong to the file and stay."""
+    if not subtitle.is_uploaded:
+        raise ValidationError("Underteksterne fra selve videofilen kan ikke slettes.")
+    with transaction.atomic():
+        video_file = subtitle.file
+        before = _subtitle_names(video_file)
+        _delete_keys([subtitle.track.name])
+        subtitle.delete()
+        record_event(
+            video,
+            VideoEvent.Kind.EDITED,
+            actor,
+            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+        )
 
 
 def process_file(video_file: VideoFile, rng: random.Random | None = None) -> bool:
@@ -538,11 +610,21 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
         changes: dict[str, Any] = {"file": video_file.original_name, "replaced": previous is not None}
         record_event(video, VideoEvent.Kind.PROCESSED, changes=changes)
         if previous is not None and previous.pk != video_file.pk:
+            _carry_uploaded_subtitles(previous, video_file)
             _delete_keys(_file_keys(previous))
             previous.delete()
     logger.info("Video file %s ready: %s, %.0f s", video_file.pk, plan, info.duration or 0)
     notify.processed(video, revision=previous is not None)
     return True
+
+
+def _carry_uploaded_subtitles(previous: VideoFile, new: VideoFile) -> None:
+    """The tracks an editor uploaded for the version a new one replaces go on with the new one, after
+    its own: a corrected cut is mostly the same film. An editor removes any that no longer fit."""
+    start = new.subtitles.count()
+    uploaded = [subtitle for subtitle in previous.subtitles.all() if subtitle.is_uploaded]
+    for position, subtitle in enumerate(uploaded, start=start):
+        VideoSubtitle.objects.filter(pk=subtitle.pk).update(file=new, position=position)
 
 
 def _guess_date(video_file: VideoFile, info: encoding.Probe) -> None:
