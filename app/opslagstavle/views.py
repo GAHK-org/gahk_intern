@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from access.api import fragment, is_kitchen
 from core.back_navigation import not_a_write
 from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.emoji import EMOJI_SHORTLIST
@@ -33,7 +34,7 @@ from core.markdown import embed_references, image_sources, render_markdown
 from core.reactions import CREATED, apply_toggle, reaction_rows
 from core.send_once import send_once
 from core.uploads import attached_image, validate_image_upload
-from residents.permissions import current_resident, is_kitchen
+from residents.permissions import current_resident
 
 from . import embeds, live, search, services
 from .access import (
@@ -104,6 +105,12 @@ def _visible(request: HttpRequest) -> NoticeQuerySet:
     if is_kitchen(request):
         return Notice.objects.filter(author=current_resident(request))
     return Notice.objects.all()
+
+
+def visible_notices(request: HttpRequest) -> NoticeQuerySet:
+    """What the board shows this reader, for the site-wide search (search.sources.notices): a post
+    the board would not show must not turn up there either, its words least of all."""
+    return _visible(request)
 
 
 def _list_queryset(request: HttpRequest) -> NoticeQuerySet:
@@ -184,8 +191,7 @@ def events_allowed(request: HttpRequest) -> bool:
     """
     from events.access import request_allowed
 
-    # Begivenheder is closed to the kitchen account by core.middleware, which the gate cannot see.
-    return request_allowed(request) and not is_kitchen(request)
+    return request_allowed(request)
 
 
 @access_required
@@ -236,6 +242,7 @@ MAX_LIVE_CARDS = MAX_PINNED + PAGE_SIZE
 MAX_NEW_SINCE = 99
 
 
+@fragment
 def live_cards(request: HttpRequest) -> HttpResponse:
     """The cards for `?id=…&id=…`, drawn exactly as the board draws them.
 
@@ -274,6 +281,7 @@ def live_cards(request: HttpRequest) -> HttpResponse:
     )
 
 
+@fragment
 def live_detail(request: HttpRequest, pk: int) -> HttpResponse:
     """The detail page's live region: the post and its comments. 404 once the post is gone, which
     the page answers by saying so (opslagstavle-live.ts)."""

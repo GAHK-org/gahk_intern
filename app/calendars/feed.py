@@ -14,6 +14,8 @@ import datetime
 from django.conf import settings
 from django.urls import reverse
 
+from access.api import Feature, own_perm, real_roles
+from access.permissions import name as permission_name
 from core.clock import current_date, current_datetime
 from core.icalendar import date, document, escape
 from events import access
@@ -92,8 +94,20 @@ def _birthday_entries() -> list[str]:
     return lines
 
 
+def opens_calendar(resident: Account) -> bool:
+    """Whether the subscriber may open begivenheder today: the gate its pages ask (access.policy, and
+    the feature's rollout gate), asked of the account itself, since a feed has no session and no
+    preview. An account that lost it keeps a working address that carries nothing: a calendar app
+    does not report a failed refresh, and an empty calendar says more than a stale one."""
+    return own_perm(resident, permission_name(Feature.EVENTS, "view")) and access.roles_allowed(
+        real_roles(resident)
+    )
+
+
 def render(subscription: CalendarSubscription) -> str:
     resident = subscription.resident
+    if not opens_calendar(resident):
+        return document([], name=NAME)
     body = _event_entries(resident, subscription.events)
     if subscription.include_birthdays:
         body += _birthday_entries()

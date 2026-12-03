@@ -364,12 +364,38 @@ def test_deleting_a_resident_deletes_their_subscription(beboer: Account) -> None
     assert not CalendarSubscription.objects.exists()
 
 
-def test_the_kitchen_account_may_not_open_the_settings_page(make_resident: Callable[..., Account]) -> None:
-    from core.middleware import kitchen_may_open
+def test_the_kitchen_account_has_no_calendar_subscription(
+    beboer: Account, make_resident: Callable[..., Account]
+) -> None:
+    """Begivenheder is not the kitchen's (access.policy), so neither is its subscription: the page
+    is closed, and a feed made for it anyway carries nothing."""
+    kitchen = make_resident(email="koekken@gahk.dk", first_name="Køkkenet", is_kitchen=True)
+    make_event(beboer, title="Fællesspisning")
+    client = Client()
+    client.force_login(kitchen)
 
-    assert not kitchen_may_open(SETTINGS)
-    assert kitchen_may_open("/calendar/feed/abc.ics")
-    assert not kitchen_may_open("/calendar/")
+    assert client.get(SETTINGS).status_code == 403
+    assert SETTINGS not in client.get("/opslagstavle/").content.decode()  # nor in its account menu
+    assert client.post("/calendar/settings/new-link").status_code == 403
+    response = Client().get(_feed_url(kitchen))
+    assert response.status_code == 200
+    assert "BEGIN:VEVENT" not in response.content.decode()
+
+
+def test_a_feed_empties_when_its_owner_loses_begivenheder(
+    beboer: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The feed has no session to be refused, so it asks the subscriber's own access each time: the
+    gate its pages ask, rollout gate included. The address keeps working and carries nothing."""
+    from events import access
+
+    make_event(beboer, title="Fællesspisning")
+    assert "Fællesspisning" in _unfolded(beboer)
+
+    monkeypatch.setattr(access, "ACCESS_ROLES", ("inspektion",))
+    body = _unfolded(beboer)
+    assert "BEGIN:VCALENDAR" in body
+    assert "Fællesspisning" not in body
 
 
 # --- the audit trail -------------------------------------------------------------------------------
