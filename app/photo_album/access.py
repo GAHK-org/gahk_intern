@@ -5,6 +5,8 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
+from access.api import holders, holding
+from residents.models import Account, Role
 from residents.permissions import current_resident
 
 from .models import MANUAL_MAX_ALBUM_DEPTH, Album, Media, MediaStatus
@@ -30,7 +32,49 @@ def roles_allowed(_roles: Collection[str]) -> bool:
 
 
 def can_create_album(request: HttpRequest) -> bool:
+    """Fotogruppen's album work: albums made at once, sub-albums, imports, renaming, deleting."""
     return is_photo_group_member(request)
+
+
+def can_request_album(request: HttpRequest) -> bool:
+    """Anyone who uses the album may make one (photo_album.use); outside Fotogruppen it awaits
+    approval (Album.pending)."""
+    return request.user.has_perm("access.photo_album_use")
+
+
+def can_approve(request: HttpRequest) -> bool:
+    """The approval page (photo_album.approvals): photo_album.manage, Fotogruppen and administrators."""
+    return is_photo_group_member(request)
+
+
+def approvers() -> QuerySet[Account]:
+    """Who is told about uploads awaiting approval: Fotogruppen's group — or those who administer the
+    album (administrators, superusers) while nobody is in it, so a request is never told to no one."""
+    group = holding({Role.FOTO})
+    if group.exists():
+        return group
+    return holders("access.photo_album_administer")
+
+
+def is_album_creator(request: HttpRequest, album: Album) -> bool:
+    return album.created_by_id is not None and album.created_by_id == current_resident(request).pk
+
+
+def can_view_album(request: HttpRequest, album: Album) -> bool:
+    """A pending album is its maker's and Fotogruppen's until it is approved."""
+    return not album.pending or is_photo_group_member(request) or is_album_creator(request, album)
+
+
+def can_withdraw_album(request: HttpRequest, album: Album) -> bool:
+    """Its maker may take back a pending album, with everything they uploaded to it."""
+    return album.pending and is_album_creator(request, album)
+
+
+def visible_albums(request: HttpRequest, albums: QuerySet[Album]) -> QuerySet[Album]:
+    """`albums` without the pending ones this request may not see."""
+    if is_photo_group_member(request):
+        return albums
+    return albums.filter(pending=False) | albums.filter(pending=True, created_by=current_resident(request))
 
 
 def is_administrator(request: HttpRequest) -> bool:
@@ -38,13 +82,16 @@ def is_administrator(request: HttpRequest) -> bool:
 
 
 def can_upload(request: HttpRequest, album: Album) -> bool:
-    """Not into a locked album, nor into one being merged, which is about to move or to go."""
+    """Not into a locked album, nor into one being merged, which is about to move or to go. A pending
+    album takes its maker's uploads only, all of them to be approved with it."""
+    if album.pending and not is_album_creator(request, album):
+        return False
     return not album.is_locked() and album.active_merge() is None
 
 
 def can_merge_album(request: HttpRequest, album: Album) -> bool:
     """Merging this album into another, which is kept (photo_album.merge): administrators only."""
-    return is_administrator(request) and not album.is_locked()
+    return is_administrator(request) and not album.pending and not album.is_locked()
 
 
 def can_rename_album(request: HttpRequest, album: Album) -> bool:
@@ -53,8 +100,16 @@ def can_rename_album(request: HttpRequest, album: Album) -> bool:
 
 
 def can_create_sub_album(request: HttpRequest, album: Album) -> bool:
-    """By hand, sub-albums go directly under a root album; deeper trees only arrive by ZIP import."""
-    return can_create_album(request) and album.depth < MANUAL_MAX_ALBUM_DEPTH and not album.is_locked()
+    """By hand, sub-albums go directly under a root album; deeper trees only arrive by ZIP import.
+
+    Anyone who may upload to the album; outside Fotogruppen, the sub-album awaits approval. In an
+    album awaiting approval itself, only its maker, whose request it is part of.
+    """
+    if album.depth >= MANUAL_MAX_ALBUM_DEPTH or album.is_locked():
+        return False
+    if album.pending:
+        return is_album_creator(request, album)
+    return can_request_album(request)
 
 
 def can_view_album_bin(request: HttpRequest) -> bool:
@@ -78,7 +133,7 @@ def can_tag(request: HttpRequest) -> bool:
 
 def can_lock_album(request: HttpRequest, album: Album) -> bool:
     """Not when it is already closed — by its own lock, or by one an ancestor holds."""
-    return can_manage_media(request) and not album.is_locked()
+    return can_manage_media(request) and not album.pending and not album.is_locked()
 
 
 def can_unlock_album(request: HttpRequest, album: Album) -> bool:
@@ -91,6 +146,7 @@ def visible_media(
     """The live media this request may see: in `album`, in its whole subtree, or (no album) anywhere.
 
     Approved items for everyone, plus the reader's own pending uploads; Fotogruppen sees all pending.
+    A pending album holds only its maker's pending uploads (approvals), so this covers it too.
     """
     resident = current_resident(request)
     if album is None:
