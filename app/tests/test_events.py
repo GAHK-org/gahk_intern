@@ -16,6 +16,7 @@ The two that matter most:
 
 import ast
 import datetime
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -266,6 +267,20 @@ def test_an_event_cannot_start_in_the_past(client: Client, beboer: Resident) -> 
     )
 
     assert not Event.objects.exists()
+
+
+def test_the_description_is_a_markdown_textarea_for_the_visual_editor(
+    client: Client, beboer: Resident
+) -> None:
+    """The visual editor (frontend/src/post-editor.ts) mounts on the description's textarea, which
+    stays the form field and holds Markdown, as on opslagstavlen."""
+    client.force_login(beboer)
+
+    html = client.get(EVENTS + "opret").content.decode()
+
+    [tag] = re.findall(r'<textarea[^>]*name="description"[^>]*>', html)
+    assert "data-post-editor" in tag
+    assert "data-mentionable" in tag
 
 
 def test_an_organiser_can_set_a_svarfrist_from_the_form(client: Client, beboer: Resident) -> None:
