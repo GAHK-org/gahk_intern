@@ -89,6 +89,7 @@ INSTALLED_APPS = [
     "drive",
     "regnskab",
     "search",
+    "workgroups",
 ]
 
 MIDDLEWARE = [
