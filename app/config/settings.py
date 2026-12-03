@@ -837,5 +837,8 @@ GAHKFLIX_MAX_UPLOAD_GB = float(os.environ.get("GAHKFLIX_MAX_UPLOAD_GB", "5"))
 # Drive (spec/features/Drive.md): the largest file a resident may upload.
 DRIVE_MAX_UPLOAD_GB = float(os.environ.get("DRIVE_MAX_UPLOAD_GB", "5"))
 GAHKFLIX_PICTURE_MAX_MB = int(os.environ.get("GAHKFLIX_PICTURE_MAX_MB", "15"))
+# A subtitle file an editor uploads (SRT, WebVTT or TTML, gahkflix/subtitle_files.py). A whole film's
+# SRT is some 100 kB; TTML, with its markup per line, can be ten times that and more.
+GAHKFLIX_SUBTITLE_MAX_MB = int(os.environ.get("GAHKFLIX_SUBTITLE_MAX_MB", "10"))
 # Local copies of its thumbnails, banners and frames, in MEDIA_CACHE_DIR/gahkflix/ (gahkflix/cache.py).
 GAHKFLIX_CACHE_MB = int(os.environ.get("GAHKFLIX_CACHE_MB", "1024"))
