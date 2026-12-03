@@ -7,6 +7,7 @@ import pytest
 from django.contrib.sessions.backends.db import SessionStore
 from django.http import HttpRequest
 from django.test import Client
+from django.urls import reverse
 
 from access.audiences import HOUSE_AND_KITCHEN
 from core import live
@@ -17,6 +18,8 @@ from notifications import categories, services
 from notifications.models import Notification, NotificationPreference
 from opslagstavle import services as opslagstavle_services
 from opslagstavle.models import Notice
+from photo_album import access as photo_album_access
+from photo_album.models import Album
 from residents.models import Account, Role
 
 pytestmark = pytest.mark.django_db
@@ -91,6 +94,22 @@ def test_the_old_prefixes_are_no_page(kitchen: Account, path: str) -> None:
 
 def test_its_own_profile_is_closed(kitchen: Account) -> None:
     assert _client(kitchen).get(f"/beboer/{kitchen.pk}/profil").status_code == 403
+
+
+def test_it_makes_no_album_approves_nothing_and_sees_no_album_awaiting_approval(
+    kitchen: Account, beboer: Account
+) -> None:
+    """#464's approvals: making an album is photo_album.use, approving photo_album.manage, and a
+    pending album is its maker's and Fotogruppen's. The kitchen's role gives no photo album at all."""
+    pending = Album.objects.create(folder="2026", name="Afventer", pending=True, created_by=beboer)
+    c = _client(kitchen)
+    assert not kitchen.has_perm("access.photo_album_use")
+    for name, args in (("approvals", []), ("approval_albums", []), ("detail", [pending.pk])):
+        assert c.get(reverse(f"photo_album:{name}", args=args)).status_code == 403
+    c.post(reverse("photo_album:create_album"), {"folder": "2026", "name": "Køkkenets"})
+    c.post(reverse("photo_album:create_sub_album", args=[pending.pk]), {"name": "Under"})
+    assert list(Album.objects.values_list("name", flat=True)) == ["Afventer"]
+    assert kitchen not in photo_album_access.approvers()
 
 
 @pytest.mark.parametrize("path", [HOME, "/reparationer/", "/opslagstavle/", "/opslagstavle/opret"])
@@ -212,6 +231,7 @@ def test_its_settings_list_only_what_it_can_be_sent(kitchen: Account) -> None:
     assert "Køkkenet" in html and "Kommentarer og svar" in html and "Generelle beskeder" in html
     assert "Nye opslag" in html
     assert "TV-Rezz" not in html and "Nye begivenheder" not in html and "Nævnt" not in html
+    assert "Uploads og nye albummer" not in html  # the photo album's approvals
 
 
 def test_saving_its_settings_leaves_hidden_categories_alone(kitchen: Account) -> None:
@@ -219,6 +239,7 @@ def test_saving_its_settings_leaves_hidden_categories_alone(kitchen: Account) ->
     saved = set(NotificationPreference.objects.filter(resident=kitchen).values_list("category", flat=True))
     assert categories.chat_room_key("koekken") in saved and categories.POSTS_NEW in saved
     assert categories.chat_room_key("generelt") not in saved and categories.EVENTS_NEW not in saved
+    assert categories.PHOTO_ALBUM_APPROVALS not in saved
 
 
 def test_a_broadcast_reaches_it(make_resident: Callable[..., Account], kitchen: Account) -> None:
