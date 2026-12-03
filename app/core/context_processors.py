@@ -70,10 +70,17 @@ def nav_sections(roles: Collection[str], user_pk: int) -> list[NavSection]:
         vaerelser.append((reverse("soegvaerelse:admin"), "Værelsesudbud", "offer"))
     grupper: list[NavItem] = [
         (reverse("ak:index"), "AK-krydser", "check"),
+        (reverse("kitchen:market"), "Køkkenvagter", "clock"),
         (reverse("oelkaelder:my"), "Ølkælder", "beer"),
     ]
     if "ak" in roles:
         grupper.append((reverse("ak:overview"), "AK-oversigt", "check"))
+    # Inspektionen sees the overview and the forecasts, nothing else of the kitchen administration
+    # (kitchen.views.VIEW_ROLES).
+    if "kokkengruppe" in roles or "inspektion" in roles:
+        grupper.append((reverse("kitchen:dashboard"), "Køkkenoversigt", "chart"))
+    if "kokkengruppe" in roles:
+        grupper.append((reverse("kitchen:admin"), "Køkken-admin", "clock"))
     if "oelkaelder" in roles:
         # Salgsoverblik / Personoversigt are sub-pages reached from Ølkælder-admin, not separate nav items.
         grupper.append((reverse("oelkaelder:admin"), "Ølkælder-admin", "beer"))
@@ -108,7 +115,6 @@ def nav_sections(roles: Collection[str], user_pk: int) -> list[NavSection]:
         (settings.WIKI_URL, "Wiki", "book"),
         (settings.FEEDBACK_URL, "Fejl & ønsker", "bug"),
     ]
-    # kokkengruppe: no dedicated screen today (documented gap; no menu item).
     sections: list[NavSection] = [
         ("Oversigt", oversigt),
         ("Værelser", vaerelser),

@@ -29,6 +29,8 @@ import "./cms-loader"; // Hjemmeside, the gahk.dk editor: fetches its own code o
 import "./cms.css"; // its styles (small; in app.css so the lazy chunks carry no CSS)
 import "./copy"; // copy buttons ([data-copy]): the calendar subscription's address
 import "./install"; // the phone install banner, and /install's steps and install prompt
+import "./kitchen"; // køkkenvagter: confirm before taking a shift (no-op elsewhere)
+import "./kitchen-forecast"; // køkkenvagter: the balance forecast on Min køkkenkonto (no-op elsewhere)
 
 // Alpine for small client-only interactions; HTMX (imported above) auto-wires hx-* attributes.
 // NB: the ølkælder till (kiosk) is deliberately NOT an Alpine island — it runs on an iOS 10.3 iPad
