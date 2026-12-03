@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from core.admin import ReadOnlyAdmin, ReadOnlyTabularInline
 
-from .models import Event, File, FileVersion, Folder
+from .models import ApprovalRequest, Event, File, FileVersion, Folder
 
 
 @admin.register(Folder)
@@ -33,3 +33,11 @@ class EventAdmin(ReadOnlyAdmin):
     list_filter = ("action",)
     search_fields = ("name",)
     raw_id_fields = ("actor", "file", "folder")
+
+
+@admin.register(ApprovalRequest)
+class ApprovalRequestAdmin(ReadOnlyAdmin):
+    list_display = ("requested_at", "kind", "state", "name", "requested_by", "decided_by")
+    list_filter = ("kind", "state")
+    search_fields = ("name", "where")
+    raw_id_fields = ("file", "folder", "requested_by", "decided_by")
