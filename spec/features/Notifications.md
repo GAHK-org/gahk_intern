@@ -21,7 +21,10 @@ Features decide **who** is told and **with what wording**; they call
 `notifications.services.notify(...)` or `notify_grouped(...)` and never deal with delivery. What is
 no longer true is taken back with `withdraw(url=…, category_in=…)`, which also refreshes the open
 bells it was in; a withdrawn row is gone from the dropdown and both tabs, whether it was unread,
-read or done. A push already shown cannot be taken back. Features never delete rows themselves.
+read or done. `group_key=""` narrows it to ungrouped rows, so it never deletes a collected row that
+still names other things; one item comes out of those with `withdraw_collected` (see Grouping), which
+refreshes the bells too. A push already shown cannot be taken back. Features never delete rows
+themselves.
 `core.push` is the transport only (VAPID/pywebpush, device bookkeeping, daily delivery counters).
 
 ## Categories
@@ -212,6 +215,18 @@ three people on it reads "3 personer reagerede på din besked".
   new one.
 
 Grouped: replies and reactions on Den Hurtige and Opslagstavlen, and comments on events.
+
+New GAHKFlix videos are grouped the other way round — by the videos, not by who acted
+(`notify_collected`): each resident has one `gahkflix.new` row per 24-hour window, "Ny på GAHKFlix:
+Revyen", then "Ny på GAHKFlix: Julefrokosten og Revyen", from three on "Ny på GAHKFlix: Sommerfesten
+og 2 andre". A window opens when a video comes out (its publishing, or its premiere for a scheduled
+one) with no window open, and holds every video out before it is 24 hours old: 23:59:59 after the first
+joins it, exactly 24 hours after opens the next. A row holds only what that resident was told (an
+uploader is not told about their own video), a video already in it is not added or pushed again, and a
+video taken back (`withdraw_collected`) leaves the others in it, quietly. Its cast's notifications,
+and any ungrouped `gahkflix.new` row for it from before videos were collected, are taken back with
+`withdraw(…, group_key="")`; both refresh the open bells. A single video keeps its own
+title ("Premiere på GAHKFlix: …" for a premiere) and link; two or more link to GAHKFlix's front page.
 
 ## Settings page — `/notifikationer/indstillinger`
 
