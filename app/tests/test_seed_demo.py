@@ -380,6 +380,7 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
     from notifications.categories import PHOTO_ALBUM_APPROVALS, Importance
     from notifications.models import Notification
     from photo_album import approvals
+    from photo_album.access import approvers
     from photo_album.models import Album, Media, MediaStatus
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
@@ -430,7 +431,9 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
             reverse("photo_album:approval", args=[failed.album.pk, failed.uploader_pk])
         ).content.decode()
     )
-    approvals_rows = Notification.objects.filter(recipient=formand, category=PHOTO_ALBUM_APPROVALS)
+    # The bell is Fotogruppen's, from the list in effect, or the administrators' while nobody is in it.
+    approver = approvers().order_by("pk").first()
+    approvals_rows = Notification.objects.filter(recipient=approver, category=PHOTO_ALBUM_APPROVALS)
     assert approvals_rows.filter(importance=Importance.HOEJ).exists(), "the reminder, Høj"
     assert approvals_rows.exclude(group_key="").get().actors
 
