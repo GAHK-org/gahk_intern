@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from core.admin import ReadOnlyAdmin, ReadOnlyTabularInline
 
-from .models import ApprovalRequest, Event, File, FileVersion, Folder
+from .models import ApprovalRequest, Event, File, FileVersion, Folder, SharedFolder, SharedMember
 
 
 @admin.register(Folder)
@@ -41,3 +41,17 @@ class ApprovalRequestAdmin(ReadOnlyAdmin):
     list_filter = ("kind", "state")
     search_fields = ("name", "where")
     raw_id_fields = ("file", "folder", "requested_by", "decided_by")
+
+
+class SharedMemberInline(ReadOnlyTabularInline):
+    model = SharedMember
+    extra = 0
+    raw_id_fields = ("resident",)
+
+
+@admin.register(SharedFolder)
+class SharedFolderAdmin(ReadOnlyAdmin):
+    list_display = ("tag", "expires_on", "on_expiry", "archived_at")
+    list_filter = ("on_expiry",)
+    raw_id_fields = ("created_by",)
+    inlines = [SharedMemberInline]
