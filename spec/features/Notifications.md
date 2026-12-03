@@ -210,6 +210,16 @@ three people on it reads "3 personer reagerede på din besked".
 
 Grouped: replies and reactions on Den Hurtige and Opslagstavlen, and comments on events.
 
+New GAHKFlix videos are grouped the other way round — by the videos, not by who acted
+(`notify_collected`): each resident has one `gahkflix.new` row per 24-hour window, "Ny på GAHKFlix:
+Revyen", then "Ny på GAHKFlix: Julefrokosten og Revyen", from three on "Ny på GAHKFlix: Sommerfesten
+og 2 andre". A window opens when a video comes out (its publishing, or its premiere for a scheduled
+one) with no window open, and holds every video out before it is 24 hours old: 23:59:59 after the first
+joins it, exactly 24 hours after opens the next. A row holds only what that resident was told (an
+uploader is not told about their own video), a video already in it is not added or pushed again, and a
+video taken back (`withdraw_collected`) leaves the others in it, quietly. A single video keeps its own
+title ("Premiere på GAHKFlix: …" for a premiere) and link; two or more link to GAHKFlix's front page.
+
 ## Settings page — `/notifikationer/indstillinger`
 
 Personal settings for each resident. **They apply to the resident, not the device**: what you get
