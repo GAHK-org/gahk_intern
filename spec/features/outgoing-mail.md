@@ -14,7 +14,7 @@ pace the account can take, and retried when it does not go through.
 |---|---|---|---|---|
 | Haster | password reset, welcome mail | first | at once | half the password link's lifetime (1 hour) |
 | Almindelig | everything else, e.g. admissions auto-reply, debt warnings, admin mails | second | at once | 1 day |
-| Masseudsendelse | alumneregninger, ølkælder overviews | last | at most 10 mails per 5 minutes, counting every mail sent | 3 days |
+| Masseudsendelse | alumneregninger, GAHK-konto statements | last | at most 10 mails per 5 minutes, counting every mail sent | 3 days |
 
 - A mail that carries something with its own expiry can be given a shorter lifetime than its kind's.
 
@@ -29,7 +29,7 @@ pace the account can take, and retried when it does not go through.
 | password reset, welcome mail, admin mails | GAHK Intern | noreply@gahk.dk |
 | admissions auto-reply | GAHK Indstillingen | indstillingen@gahk.dk |
 | alumneregninger | GAHK Regnskabsgruppen | regnskab@gahk.dk |
-| ølkælder warnings and overviews | GAHK Ølkælderen | bierkeller@gahk.dk |
+| ølkælder debt warnings | GAHK Ølkælderen | bierkeller@gahk.dk |
 | GAHK-konto statements | GAHK Regnskabsgruppen | regnskab@gahk.dk |
 | GAHK-konto anchors (to the treasurers) | GAHK Intern | noreply@gahk.dk |
 
@@ -78,7 +78,7 @@ pace the account can take, and retried when it does not go through.
 
 ## Demo data
 
-- `task seed` fills the queue, and so Administration → Mails, with a mail of every kind and status — a bulk ølkælder overview held by
+- `task seed` fills the queue, and so Administration → Mails, with a mail of every kind and status — a bulk of GAHK-konto statements held by
   the rate limit, resets sent, waiting again and expired, failures that can and cannot be sent again,
   one being sent, one Ukendt — made by the code that sends each, then given the state delivery would
   have left it in. Seeding sends nothing. Mails left in the queue are seeded only when mail is printed,
