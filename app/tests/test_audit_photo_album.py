@@ -69,7 +69,12 @@ def test_an_album_from_creation_to_deletion_is_in_the_trail(fotogruppen: Residen
     assert all(event.actor_id == fotogruppen.pk for event in events("photo_album."))
     assert all(_subject(event) == ("photo_album.album", album.pk) for event in events("photo_album."))
     created = events("photo_album.album.created").get()
-    assert changes(created) == {"folder": [None, "2026"], "name": [None, "Fest"]}  # not its path or depth
+    assert changes(created) == {  # not its path or depth
+        "folder": [None, "2026"],
+        "name": [None, "Fest"],
+        "created_by": [None, fotogruppen.pk],
+        "pending": [None, False],  # Fotogruppen's own is approved at once
+    }
     assert changes(events("photo_album.album.renamed").get()) == {"name": ["Fest", "Sommerfest"]}
     tagged = events("photo_album.tag.added").get()
     tag = tagged.entities.get(kind="photo_album.tag")

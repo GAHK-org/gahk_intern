@@ -26,6 +26,8 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from calendars import feed
+from calendars.models import CalendarSubscription
 from core import push
 from core.models import PushSubscription
 from events import access, services
@@ -33,9 +35,9 @@ from events import icalendar as icalendar_mod
 from events.models import (
     RETENTION_AFTER_END,
     Answer,
-    CalendarFeedToken,
     Event,
     EventComment,
+    EventCommentReaction,
     EventInvite,
     Rsvp,
     Visibility,
@@ -153,7 +155,7 @@ def make_event(organiser: Resident, **extra: object) -> Event:
 
 # The gate is the same for every route; only the verb differs. Anything not listed here is POSTed,
 # so a new write route that is forgotten below still gets checked rather than silently skipped.
-GATED_GET_ROUTES = ("", "opret", "kalender", "kalender/abonnement", "1", "1/rediger", "1/ics")
+GATED_GET_ROUTES = ("", "opret", "kalender", "1", "1/rediger", "1/ics")
 
 
 @pytest.mark.parametrize(
@@ -162,8 +164,6 @@ GATED_GET_ROUTES = ("", "opret", "kalender", "kalender/abonnement", "1", "1/redi
         "",
         "opret",
         "kalender",
-        "kalender/abonnement",
-        "kalender/nyt-link",
         "1",
         "1/rediger",
         "1/slet",
@@ -172,6 +172,7 @@ GATED_GET_ROUTES = ("", "opret", "kalender", "kalender/abonnement", "1", "1/redi
         "1/kommentar",
         "1/ics",
         "kommentar/1/slet",
+        "kommentar/1/reaktion",
     ],
 )
 def test_every_route_is_closed_to_non_administrators(
@@ -181,9 +182,7 @@ def test_every_route_is_closed_to_non_administrators(
 
     Parametrised over every route so a new view cannot quietly be added outside the gate.
 
-    The site-root feed (`/kalender/<token>.ics`) is deliberately absent: it carries no auth decorator
-    at all, because a calendar client cannot log in. Its gate is the token, and
-    `test_the_feed_belongs_to_one_resident` is what pins it.
+    The calendar subscription (/calendar/settings, its own app) is not here: see test_calendars.py.
     """
     client.force_login(beboer)
     url = EVENTS + path
@@ -212,8 +211,6 @@ def test_the_route_table_covers_every_url_pattern() -> None:
         "index",
         "create",
         "calendar",
-        "feed_settings",
-        "rotate_token",
         "detail",
         "edit",
         "delete",
@@ -221,6 +218,7 @@ def test_the_route_table_covers_every_url_pattern() -> None:
         "answer",
         "create_comment",
         "delete_comment",
+        "toggle_comment_reaction",
         "event_ics",
         "live_detail",  # test_the_live_region_is_closed_quietly — a 204 gate, not a 403
     }
@@ -944,7 +942,8 @@ def test_the_private_route_table_covers_every_pk_route() -> None:
     # reach it — the url needs a comment to exist before there is an id to ask about. Its leak test
     # is test_an_outsider_cannot_delete_a_comment_on_a_private_event, named here so this meta-test
     # keeps working as a checklist rather than being loosened to a subset comparison.
-    covered |= {"delete_comment"}
+    # toggle_comment_reaction likewise: test_an_outsider_cannot_react_to_a_comment_on_a_private_event.
+    covered |= {"delete_comment", "toggle_comment_reaction"}
 
     assert pk_routes == covered, f"pk routes with no leak test: {pk_routes - covered}"
 
@@ -980,7 +979,8 @@ def test_commenting_lands_back_on_the_thread(client: Client, beboer: Resident) -
 
     response = client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Jeg tager kage med"})
 
-    assert response["Location"] == f"{EVENTS}{event.pk}#kommentarer"
+    # At the comment itself: a reply sits mid-thread, so "the end of the thread" is not enough.
+    assert response["Location"] == f"{EVENTS}{event.pk}#kommentar-{EventComment.objects.get().pk}"
 
 
 def test_a_blank_comment_is_refused(client: Client, beboer: Resident) -> None:
@@ -1190,7 +1190,7 @@ def test_a_comment_notifies_the_hosts_and_nobody_else(
     assert told(categories.EVENTS_COMMENTS) == [(beboer.pk, title), (helper.pk, title)]
     row = Notification.objects.get(recipient=beboer)
     assert row.group_key == f"events.comments:{event.pk}"
-    assert row.url == f"{EVENTS}{event.pk}"
+    assert row.url == f"{EVENTS}{event.pk}#kommentar-{EventComment.objects.get().pk}"
     assert row.actors == [{"id": other.pk, "name": other.full_name}]
     # Grouped rows are pushed one recipient at a time, tagged so the next one replaces this banner.
     assert sorted(p[0] for p in pushes) == [[beboer.pk], [helper.pk]]
@@ -1864,7 +1864,7 @@ def test_a_birthday_is_a_note_on_the_day_not_an_event(
 ) -> None:
     """The whole point of the feature, in one assertion pair: the name is on the calendar, and
     nothing was written to Event. If this ever fails the other way round, birthdays have acquired
-    an organiser, an RSVP form, a push audience and a VEVENT in sixty subscribed calendars."""
+    an organiser, an RSVP form and a push audience."""
     _celebrant(make_resident, datetime.date(2001, 9, 12), first_name="Mette", last_name="Hansen")
     client.force_login(beboer)
 
@@ -2027,19 +2027,6 @@ def test_a_birthday_only_day_can_still_be_tapped_open(
     assert "dag=2026-09-12" in body
 
 
-def test_a_birthday_never_reaches_a_subscribed_calendar(
-    client: Client, beboer: Resident, make_resident: Callable[..., Resident]
-) -> None:
-    """The .ics feed is the one place where "it is only a note" stops being a rendering detail: an
-    entry that lands there is copied into Google and Apple and outlives anything done here."""
-    _celebrant(make_resident, datetime.date(2001, 9, 12), first_name="Mette", last_name="Hansen")
-
-    body = client.get(_feed_url(beboer)).content.decode()
-
-    assert "Mette" not in body
-    assert "BEGIN:VEVENT" not in body
-
-
 def test_an_unbelievable_birth_year_shows_no_age(
     client: Client, beboer: Resident, make_resident: Callable[..., Resident]
 ) -> None:
@@ -2176,7 +2163,7 @@ def test_the_uid_is_stable_and_identical_in_download_and_feed(beboer: Resident) 
     event.save()
 
     after = icalendar_mod.one_event(event)
-    in_feed = icalendar_mod.feed([(event, False)], name="test")
+    in_feed = feed.render(CalendarSubscription.for_resident(beboer))
     uid = f"UID:begivenhed-{event.pk}@gahk.dk"
     assert uid in before
     assert uid in after
@@ -2247,126 +2234,6 @@ def test_the_output_parses_with_an_independent_implementation(beboer: Resident) 
     assert str(vevent["SUMMARY"]) == "Fællesspisning; grøn karry"
     assert str(vevent["LOCATION"]) == "Køkkenet, 1. sal"
     assert str(vevent["UID"]) == event.ical_uid
-
-
-# --- the subscribable feed --------------------------------------------------------------------------
-
-
-def _feed_url(resident: Resident) -> str:
-    return f"/kalender/{CalendarFeedToken.for_resident(resident).token}.ics"
-
-
-def test_the_feed_needs_no_session(client: Client, beboer: Resident) -> None:
-    """The whole point. Google's servers fetch this, not the subscriber's browser — no cookies, no
-    login form, no redirect to follow. Behind @login_required this would 200 with the login page's
-    HTML and Google would show an empty calendar with no error anywhere."""
-    make_event(beboer)
-    url = _feed_url(beboer)
-
-    response = Client().get(url)  # deliberately not logged in
-
-    assert response.status_code == 200
-    assert response["Content-Type"] == "text/calendar; charset=utf-8"
-
-
-def test_the_feed_contains_only_what_i_said_ja_to(client: Client, beboer: Resident) -> None:
-    mine = make_event(beboer, title="Jeg kommer")
-    make_event(beboer, title="Ikke svaret")
-    declined = make_event(beboer, title="Sagt nej")
-    services.set_answer(mine.pk, beboer, Answer.JA)
-    services.set_answer(declined.pk, beboer, Answer.NEJ)
-
-    body = Client().get(_feed_url(beboer)).content.decode()
-
-    assert "Jeg kommer" in body
-    assert "Ikke svaret" not in body
-    assert "Sagt nej" not in body
-
-
-def test_a_waitlisted_event_is_tentative_and_transparent(beboer: Resident, other: Resident) -> None:
-    """It shows in the calendar but does not block the time — queuing for a trip should not make you
-    look busy for an afternoon you may not get."""
-    event = make_event(beboer, capacity=1, title="Fuld tur")
-    services.set_answer(event.pk, other, Answer.JA)
-    services.set_answer(event.pk, beboer, Answer.JA)  # beboer is second, so queued
-
-    body = Client().get(_feed_url(beboer)).content.decode()
-
-    assert "STATUS:TENTATIVE" in body
-    assert "TRANSP:TRANSPARENT" in body
-
-
-def test_the_feed_never_contains_a_private_event_i_was_not_invited_to(
-    beboer: Resident, other: Resident
-) -> None:
-    """The leak that would matter most, because the file leaves the building."""
-    event = make_private(other, [], title="Hemmelig fest")
-    Rsvp.objects.create(event=event, resident=beboer, answer=Answer.JA, answered_at=timezone.now())
-
-    body = Client().get(_feed_url(beboer)).content.decode()
-
-    assert "Hemmelig fest" not in body
-
-
-def test_the_calendar_declares_a_name_and_a_refresh_interval(beboer: Resident) -> None:
-    """Both spellings of the name: NAME is RFC 7986, X-WR-CALNAME is what Apple and Google read.
-    Without them the subscription is called "gahk.dk"."""
-    body = Client().get(_feed_url(beboer)).content.decode()
-
-    assert "X-WR-CALNAME:GAHK" in body
-    assert "REFRESH-INTERVAL;VALUE=DURATION:PT1H" in body
-
-
-def test_an_unknown_token_is_404_not_403(client: Client) -> None:
-    """403 would confirm a token once existed."""
-    assert Client().get("/kalender/ikke-et-rigtigt-token.ics").status_code == 404
-
-
-def test_a_rotated_token_stops_working_and_the_new_one_works(beboer: Resident) -> None:
-    old_url = _feed_url(beboer)
-    CalendarFeedToken.for_resident(beboer).rotate()
-
-    assert Client().get(old_url).status_code == 404
-    assert Client().get(_feed_url(beboer)).status_code == 200
-
-
-def test_the_feed_response_refuses_to_be_cached_or_indexed(beboer: Resident) -> None:
-    """The URL is a bearer credential, so it must not sit in a proxy or turn up in a crawler."""
-    response = Client().get(_feed_url(beboer))
-
-    assert "no-store" in response["Cache-Control"]
-    assert response["X-Robots-Tag"] == "noindex, nofollow"
-    assert response["Referrer-Policy"] == "no-referrer"
-    # inline, not attachment: a subscribing client GETs this, and attachment would make a resident
-    # who pastes the URL into a browser download a file instead of seeing it work.
-    assert response["Content-Disposition"].startswith("inline")
-
-
-def test_last_used_is_recorded_at_most_once_an_hour(beboer: Resident) -> None:
-    """A write on every GET turns a read endpoint into a write storm — sixty phones, hourly."""
-    url = _feed_url(beboer)
-    Client().get(url)
-    first = CalendarFeedToken.objects.get(resident=beboer).last_used_at
-    assert first is not None
-
-    Client().get(url)
-    assert CalendarFeedToken.objects.get(resident=beboer).last_used_at == first
-
-
-def test_the_token_appears_on_no_page_but_the_subscription_page(client: Client, beboer: Resident) -> None:
-    make_event(beboer)
-    token = CalendarFeedToken.for_resident(beboer).token
-    client.force_login(beboer)
-
-    assert token in client.get(f"{EVENTS}kalender/abonnement").content.decode()
-    for path in (EVENTS, f"{EVENTS}kalender"):
-        assert token not in client.get(path).content.decode()
-
-
-def test_deleting_a_resident_deletes_their_token(beboer: Resident) -> None:
-    CalendarFeedToken.for_resident(beboer)
-    beboer.delete()
-    assert not CalendarFeedToken.objects.exists()
 
 
 # --- the deadline reminder ----------------------------------------------------------------------------
@@ -2588,35 +2455,11 @@ def test_event_pages_leak_no_template_syntax(client: Client, beboer: Resident) -
         f"{EVENTS}opret",
         f"{EVENTS}{event.pk}/rediger",
         f"{EVENTS}kalender",
-        f"{EVENTS}kalender/abonnement",
     ):
         body = client.get(path).content.decode()
         assert "Begivenhed" in body, f"{path} rendered nothing — the check would be vacuous"
         for leaked in ("{#", "#}", "{%", "%}", "{{", "}}"):
             assert leaked not in body, f"{path} leaked {leaked!r}"
-
-
-def test_a_calendar_token_is_minted_lazily_and_is_unique(beboer: Resident, other: Resident) -> None:
-    """Never backfilled by a migration: sixty secrets for people who may never use the feature, and
-    a RunPython calling secrets.token_urlsafe bakes a non-deterministic step into the history."""
-    assert not CalendarFeedToken.objects.exists()
-
-    mine = CalendarFeedToken.for_resident(beboer)
-    theirs = CalendarFeedToken.for_resident(other)
-
-    assert mine.token != theirs.token
-    assert len(mine.token) >= 32
-    assert CalendarFeedToken.for_resident(beboer).pk == mine.pk  # get_or_create, not a second row
-
-
-def test_rotating_a_token_changes_it(beboer: Resident) -> None:
-    token = CalendarFeedToken.for_resident(beboer)
-    before = token.token
-
-    after = token.rotate()
-
-    assert after != before
-    assert token.rotated_at is not None
 
 
 # --- the other end of the link, on the event page ----------------------------------------------------
@@ -2671,3 +2514,138 @@ def test_no_board_link_for_somebody_who_cannot_open_the_board(
 
     assert response.context["notices"] == []
     assert "Omtalt på opslagstavlen" not in response.content.decode()
+
+
+# --- replies and reactions on comments ------------------------------------------------------------
+#
+# Same thread shape as opslagstavlen (core.comment_threads): one level of replies, and a reaction row
+# per comment. The event itself still takes no reactions — see EventComment's docstring.
+
+
+def test_a_reply_to_a_reply_joins_the_thread_of_the_comment(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    event = make_event(beboer)
+    top = EventComment.objects.create(event=event, author=other, body="Kan man tage børn med?")
+    client.force_login(beboer)
+    response = client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Ja da", "parent": top.pk})
+    answer = EventComment.objects.get(body="Ja da")
+    assert answer.parent_id == top.pk
+    assert response["Location"] == f"{EVENTS}{event.pk}#kommentar-{answer.pk}"
+
+    client.force_login(other)
+    client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Super", "parent": answer.pk})
+
+    assert EventComment.objects.get(body="Super").parent_id == top.pk
+
+
+def test_replies_are_drawn_under_their_comment_on_the_event_page(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    event = make_event(beboer)
+    first = EventComment.objects.create(event=event, author=other, body="Kommentar et")
+    EventComment.objects.create(event=event, author=other, body="Kommentar to")
+    reply = EventComment.objects.create(event=event, author=beboer, body="Svar på et", parent=first)
+    client.force_login(other)
+
+    page = client.get(f"{EVENTS}{event.pk}").content.decode()
+
+    assert page.index("Kommentar et") < page.index("Svar på et") < page.index("Kommentar to")
+    assert f'class="reply is-reply" id="kommentar-{reply.pk}"' in page
+    assert f'id="svar-{first.pk}"' in page
+    assert f'id="reactions-kommentar-{first.pk}"' in page
+    assert "3 kommentarer" in page
+
+
+def test_a_reply_tells_the_guest_it_answers_and_the_hosts(
+    client: Client, beboer: Resident, other: Resident, third: Resident, pushes: list
+) -> None:
+    """A guest's question is answered for the guest: the reply tells them, host or not."""
+    for who in (beboer, other, third):
+        subscribe(who, f"https://push.example/{who.pk}")
+    event = make_event(beboer)
+    top = EventComment.objects.create(event=event, author=other, body="Hvad skal man tage med?")
+    client.force_login(third)
+
+    client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Godt humør", "parent": top.pk})
+
+    reply = EventComment.objects.get(body="Godt humør")
+    to_guest = Notification.objects.get(recipient=other)
+    assert to_guest.category == categories.EVENTS_COMMENTS
+    assert to_guest.group_key == f"events.comments:comment:{top.pk}"
+    assert to_guest.title == f"{third.full_name} svarede på din kommentar"
+    assert to_guest.url == f"{EVENTS}{event.pk}#kommentar-{reply.pk}"
+    assert told(categories.EVENTS_COMMENTS) == [
+        (beboer.pk, f"{third.full_name} kommenterede"),
+        (other.pk, f"{third.full_name} svarede på din kommentar"),
+    ]
+
+
+def test_a_host_answering_a_guest_is_not_told_about_their_own_answer(
+    client: Client, beboer: Resident, other: Resident, pushes: list
+) -> None:
+    for who in (beboer, other):
+        subscribe(who, f"https://push.example/{who.pk}")
+    event = make_event(beboer)
+    top = EventComment.objects.create(event=event, author=other, body="Er der plads?")
+    client.force_login(beboer)
+
+    client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Ja", "parent": top.pk})
+
+    assert told(categories.EVENTS_COMMENTS) == [(other.pk, f"{beboer.full_name} svarede på din kommentar")]
+
+
+def test_a_comment_reaction_toggles_and_tells_the_comment_author(
+    client: Client, beboer: Resident, other: Resident, third: Resident, pushes: list
+) -> None:
+    for who in (beboer, other):
+        subscribe(who, f"https://push.example/{who.pk}")
+    event = make_event(beboer)
+    comment = EventComment.objects.create(event=event, author=other, body="Jeg tager kage med")
+    client.force_login(third)
+
+    response = client.post(f"{EVENTS}kommentar/{comment.pk}/reaktion", {"emoji": "🍰"})
+
+    assert response.status_code == 200
+    assert f'id="reactions-kommentar-{comment.pk}"' in response.content.decode()
+    assert EventCommentReaction.objects.get().emoji == "🍰"
+    assert not event.rsvps.exists(), "a reaction is not an answer"
+    row = Notification.objects.get()
+    assert row.recipient_id == other.pk
+    assert row.category == categories.EVENTS_LIKES
+    assert row.importance == categories.Importance.LAV
+    assert row.group_key == f"events.likes:comment:{comment.pk}"
+    assert row.title == f"{third.full_name} reagerede på din kommentar"
+
+    client.post(f"{EVENTS}kommentar/{comment.pk}/reaktion", {"emoji": "🍰"})
+    assert not EventCommentReaction.objects.exists()
+    assert Notification.objects.count() == 1, "clearing a reaction is not news"
+
+
+def test_an_outsider_cannot_react_to_a_comment_on_a_private_event(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    """404, through views._visible_comment, for the reason the delete test gives. Named in
+    test_the_private_route_table_covers_every_pk_route."""
+    event = make_private(beboer, [])
+    comment = EventComment.objects.create(event=event, author=beboer, body="Hemmeligt")
+    client.force_login(other)
+
+    response = client.post(f"{EVENTS}kommentar/{comment.pk}/reaktion", {"emoji": "👍"})
+
+    assert response.status_code == 404
+    assert not EventCommentReaction.objects.exists()
+
+
+def test_a_reply_to_a_comment_on_another_event_is_not_a_reply(
+    client: Client, beboer: Resident, other: Resident
+) -> None:
+    """`parent` is looked up among this event's comments only — including, so, not a private one's."""
+    hidden = EventComment.objects.create(event=make_private(beboer, []), author=beboer, body="Hemmeligt")
+    event = make_event(beboer)
+    client.force_login(other)
+
+    client.post(f"{EVENTS}{event.pk}/kommentar", {"body": "Hej", "parent": hidden.pk})
+
+    comment = EventComment.objects.get(body="Hej")
+    assert (comment.event_id, comment.parent_id) == (event.pk, None)

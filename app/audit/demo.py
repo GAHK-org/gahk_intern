@@ -74,7 +74,7 @@ class Moment:
     "system" outside both, as a shell or a management command."""
 
     at: datetime
-    play: Callable[[], None]
+    play: Callable[[], object]  # what it returns is not used
     actor: Resident | None = None
     ip: str | None = HOUSE
     path: str = "/"
@@ -310,7 +310,7 @@ def _passwords(cast: _Cast, now: datetime) -> list[Moment]:
             _new_password(oel, "auth.password_reset.completed", oel),
             oel,
             PHONES[1],
-            "/admin/reset/done",
+            reverse("password_reset_complete"),
         ),
     ]
 

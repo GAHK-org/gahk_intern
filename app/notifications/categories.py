@@ -88,6 +88,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("events", "Begivenheder"),
     ("repairs", "Reparationer"),
     ("gahkflix", "GAHKFlix"),
+    ("photo_album", "Fotoalbum"),
     ("mentions", "Nævnt"),
     ("system", "System"),
     ("general", "Generelt"),
@@ -102,6 +103,7 @@ GROUP_ICONS: dict[str, str] = {
     "events": "calendar",
     "repairs": "wrench",
     "gahkflix": "film",
+    "photo_album": "photo",
     "mentions": "users",
 }
 
@@ -118,12 +120,14 @@ EVENTS_NEW = "events.new"
 EVENTS_CHANGES = "events.changes"
 EVENTS_PERSONAL = "events.personal"
 EVENTS_COMMENTS = "events.comments"
+EVENTS_LIKES = "events.likes"
 REPAIRS = "repairs"
 GAHKFLIX_NEW = "gahkflix.new"
 GAHKFLIX_CAST = "gahkflix.cast"
 GAHKFLIX_UPLOADS = "gahkflix.uploads"
 GAHKFLIX_APPROVALS = "gahkflix.approvals"
 GAHKFLIX_DRAFTS = "gahkflix.drafts"
+PHOTO_ALBUM_APPROVALS = "photo_album.approvals"
 MENTIONS = "mentions"
 
 # The prefix of a Den Hurtige room's category. One category per room, generated from the channel
@@ -160,12 +164,17 @@ def _build() -> tuple[Category, ...]:
             importance=Importance.LAV,
         ),
         Category(POSTS_NEW, "Nye opslag", "posts", "Når nogen slår op på tavlen."),
-        Category(POSTS_REPLIES, "Kommentarer på dine opslag", "posts", "Når nogen kommenterer dit opslag."),
+        Category(
+            POSTS_REPLIES,
+            "Kommentarer og svar",
+            "posts",
+            "Når nogen kommenterer dit opslag eller svarer på din kommentar.",
+        ),
         Category(
             POSTS_LIKES,
-            "Reaktioner på dine opslag",
+            "Reaktioner på dine opslag og kommentarer",
             "posts",
-            "Når nogen reagerer på dit opslag.",
+            "Når nogen reagerer på dit opslag eller din kommentar.",
             importance=Importance.LAV,
         ),
         Category(EVENTS_NEW, "Nye begivenheder", "events", "Når der oprettes en begivenhed, du kan se."),
@@ -185,9 +194,16 @@ def _build() -> tuple[Category, ...]:
         ),
         Category(
             EVENTS_COMMENTS,
-            "Kommentarer på dine begivenheder",
+            "Kommentarer og svar",
             "events",
-            "Når nogen kommenterer en begivenhed, du er vært for.",
+            "Når nogen kommenterer en begivenhed, du er vært for, eller svarer på din kommentar.",
+        ),
+        Category(
+            EVENTS_LIKES,
+            "Reaktioner på dine kommentarer",
+            "events",
+            "Når nogen reagerer på din kommentar til en begivenhed.",
+            importance=Importance.LAV,
         ),
         Category(REPAIRS, "Reparationer", "repairs", "Nye og overdragede reparationer for din gruppe."),
         Category(GAHKFLIX_NEW, "Nye videoer", "gahkflix", "Når en ny video udgives på GAHKFlix."),
@@ -212,6 +228,13 @@ def _build() -> tuple[Category, ...]:
             "Kladder, der ikke er udgivet",
             "gahkflix",
             "Ugentligt overblik over upublicerede kladder, og besked dagen før en slettes. Til administratorer.",
+            in_app_optional=False,
+        ),
+        Category(
+            PHOTO_ALBUM_APPROVALS,
+            "Godkendelser",
+            "photo_album",
+            "Uploads og nye albummer, der venter på godkendelse, og en daglig påmindelse om dem, der stadig venter. Til Fotogruppen.",
             in_app_optional=False,
         ),
         Category(

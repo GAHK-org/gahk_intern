@@ -33,6 +33,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.db.models.base import ModelBase
@@ -58,6 +59,17 @@ REQUEST_TTL = timedelta(days=30)
 # A draft never published is deleted this many days after the day it was uploaded. Counted in
 # calendar days, so its deletion date is one date anybody can be told (Video.draft_deleted_on).
 DRAFT_TTL_DAYS = 90
+# An episode may come in parts, I to X, written after a dot: "1.II". Episode 0 is a trailer, so a
+# season's trailers are "0.I", "0.II" (Video.part, Video.episode_number).
+PART_MAX = 10
+ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
+
+
+def roman(part: int) -> str:
+    """A part as the Roman numeral it is shown as: 2 → "II"."""
+    return ROMAN[part - 1]
+
+
 # Drafts older than this are in the weekly reminders; nobody is nagged about one they just uploaded.
 DRAFT_REMINDER_AFTER = timedelta(days=7)
 # How many unpublished drafts one resident may have at a time; uploads still being processed count.
@@ -260,6 +272,10 @@ class Video(models.Model):
         default=PremiereBlur.NONE,
         verbose_name="Miniature før premieren",
     )
+    # Whether the residents credited in it (CastMember.resident) may watch it before its premiere,
+    # as its uploader and the administrators may (access.can_preview_as_cast). Off unless the uploader
+    # or an administrator turns it on; it does nothing for a draft, nor once the video is out.
+    cast_preview = models.BooleanField(default=False, verbose_name="Medvirkende må se den før premieren")
     # When everybody was told it is out: when it was published, or at its premiere (services.announce).
     announced_at = models.DateTimeField(null=True, blank=True)
     # When it was last made a draft again (services.unpublish). Its time as a draft — the deletion date,
@@ -269,7 +285,16 @@ class Video(models.Model):
         Series, null=True, blank=True, on_delete=models.PROTECT, related_name="videos", verbose_name="Serie"
     )
     season = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Sæson")
+    # 0 is the season's trailer.
     episode = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Afsnit")
+    # Which part of the episode, 1–10, shown as I–X after a dot ("1.II", trailer "0.I"); null for an
+    # episode in one piece, as every episode was before parts. Only an episode has parts.
+    part = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(PART_MAX)],
+        verbose_name="Del",
+    )
     tags = models.ManyToManyField(Tag, blank=True, related_name="videos")
     # The version that plays. Null until the first upload has been processed.
     file = models.OneToOneField(
@@ -302,6 +327,14 @@ class Video(models.Model):
 
     class Meta:
         ordering = ["-published_at", "-pk"]
+        constraints = [
+            # Which numbers a season may hold is the form's to say (forms.VideoDetailsForm.clean): no
+            # unique constraint, as videos from before it was checked may share one.
+            models.CheckConstraint(
+                condition=Q(part__isnull=True) | (Q(episode__isnull=False) & Q(part__range=(1, PART_MAX))),
+                name="gahkflix_video_part",
+            )
+        ]
 
     def __str__(self) -> str:
         return self.title
@@ -341,8 +374,9 @@ class Video(models.Model):
 
     @property
     def take_back_until(self) -> datetime | None:
-        """Until when it may be made a draft again, or given a premiere later; None while nobody has
-        seen it (a draft, or an upcoming premiere, which may be taken back at any time)."""
+        """Until when it may be made a draft again, or given a premiere later; None while it is not
+        out (a draft, or an upcoming premiere, which may be taken back at any time — its cast's early
+        look included, which is a preview of something not yet out)."""
         out_at = self.out_at
         return out_at + TAKE_BACK_WINDOW if out_at else None
 
@@ -368,9 +402,9 @@ class Video(models.Model):
 
     @property
     def window_start(self) -> datetime:
-        """Where the time windows run from: the upload, or the premiere it comes out at. Nobody sees a
-        premiere before its minute, so until then it is open as a draft is, and its windows run from
-        then."""
+        """Where the time windows run from: the upload, or the premiere it comes out at. Nobody but its cast
+        (cast_preview) sees a premiere before its minute, and they are shown it early, not given it: until
+        then it is open as a draft is, and its windows run from then."""
         if self.comes_out_at_premiere and self.premiere_at is not None:
             return self.premiere_at
         return self.created_at
@@ -424,15 +458,41 @@ class Video(models.Model):
         return release.month if release is not None else self.display_date.month
 
     @property
+    def is_trailer(self) -> bool:
+        return self.episode == 0
+
+    @property
+    def episode_number(self) -> str:
+        """ "3", "1.II", "0.I", or "" — the episode with its part, if it has one."""
+        if self.episode is None:
+            return ""
+        return f"{self.episode}.{roman(self.part)}" if self.part else str(self.episode)
+
+    @property
     def episode_label(self) -> str:
-        """ "S2:E3", "Afsnit 3", or "" — Netflix's short form."""
+        """ "S2:A3", "Afsnit 3", "S1:A1.II", or "" — Netflix's short form. A trailer is called one:
+        "S1:Trailer", or with its number when the season has more of them, "S1:Trailer 0.II"."""
+        if self.is_trailer:
+            name = f"Trailer {self.episode_number}" if self.part else "Trailer"
+            return f"S{self.season}:{name}" if self.season else name
         if self.season and self.episode:
-            return f"S{self.season}:A{self.episode}"
+            return f"S{self.season}:A{self.episode_number}"
         if self.episode:
-            return f"Afsnit {self.episode}"
+            return f"Afsnit {self.episode_number}"
         if self.season:
             return f"Sæson {self.season}"
         return ""
+
+    @property
+    def cast_may_preview(self) -> bool:
+        """Whether anybody may watch it early as its cast (access.can_preview_as_cast): the preview is
+        on, and a resident is credited — a name alone lets nobody in. What the pages tell the uploader."""
+        return self.cast_preview and self.cast.exclude(resident=None).exists()
+
+    @property
+    def part_numeral(self) -> str:
+        """ "II", or "" for an episode in one piece."""
+        return roman(self.part) if self.part else ""
 
     @property
     def has_pictures(self) -> bool:
@@ -441,6 +501,20 @@ class Video(models.Model):
     @property
     def duration(self) -> float | None:
         return self.file.duration if self.file_id and self.file else None
+
+
+def episode_number_clash(
+    series: Series, season: int | None, episode: int, part: int | None, *, exclude_pk: int
+) -> Video | None:
+    """The video already holding this number in the season, if one does. Within a season an episode
+    number is used once in one piece, or only in parts, each part once: 1, or 1.I and 1.II — never 1
+    beside 1.I, which would leave it unclear which comes first. So, too, a season's trailers: one "0",
+    or "0.I", "0.II". Asked by the edit form, and again when a proposal is approved (services.
+    apply_changes), as the number may have been taken while it waited."""
+    same_number = Video.objects.filter(
+        series=series, season=season, episode=episode, deleted_at__isnull=True
+    ).exclude(pk=exclude_pk)
+    return (same_number if part is None else same_number.filter(Q(part=part) | Q(part=None))).first()
 
 
 class FileState(models.TextChoices):
@@ -525,12 +599,18 @@ class VideoFile(models.Model):
         return f"{self.original_name} ({filesizeformat(self.size)})"
 
 
+# The stored name of a track an editor uploaded (services.add_subtitle), as opposed to one read from
+# the video file: processing the file again leaves those, and a new version of the file takes them on.
+UPLOADED_SUBTITLE_PREFIX = "uploaded-"
+
+
 class VideoSubtitle(models.Model):
     """One text subtitle track of an upload, kept as WebVTT, the format a browser's player reads.
 
-    Read from the file when it is processed, in the file's own order. The player does not offer them
-    yet; they are kept so it can without processing every video again. Picture subtitles (DVD,
-    Blu-ray) cannot become text, so only the original keeps those.
+    Read from the file when it is processed, in the file's own order, and offered by the player's
+    subtitles menu (views.subtitles serves them). Picture subtitles (DVD, Blu-ray) cannot become
+    text, so only the original keeps those. An editor may add more from SRT or WebVTT files
+    (services.add_subtitle), after the file's own; `is_uploaded` tells those apart.
     """
 
     file = models.ForeignKey(VideoFile, on_delete=models.CASCADE, related_name="subtitles")
@@ -548,6 +628,10 @@ class VideoSubtitle(models.Model):
 
     def __str__(self) -> str:
         return self.title or self.language or f"Spor {self.position + 1}"
+
+    @property
+    def is_uploaded(self) -> bool:
+        return Path(self.track.name or "").name.startswith(UPLOADED_SUBTITLE_PREFIX)
 
 
 class VideoFrame(models.Model):

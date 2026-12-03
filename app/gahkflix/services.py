@@ -28,7 +28,7 @@ from core.job_progress import report_progress
 from photo_album.models import validate_tag_name
 from residents.models import Resident
 
-from . import dating, encoding, notify
+from . import dating, encoding, notify, subtitle_files
 from .dating import DatePrecision, DateSource, PartialDate, parse_premiere, premiere_value
 from .models import (
     BIN_RETENTION,
@@ -38,6 +38,7 @@ from .models import (
     MAX_DRAFTS,
     REQUEST_TTL,
     TRENDING_WINDOW,
+    UPLOADED_SUBTITLE_PREFIX,
     VIEW_DEDUPE_WINDOW,
     CastMember,
     ChangeRequest,
@@ -52,6 +53,7 @@ from .models import (
     VideoSubtitle,
     ViewEvent,
     Watch,
+    episode_number_clash,
     key_of,
     normalize_name,
     original_key,
@@ -412,8 +414,9 @@ def _store_frames(video: Video, frames: list[tuple[float, Path]]) -> list[VideoF
 
 
 def _store_subtitles(video_file: VideoFile, tracks: list[tuple[encoding.SubtitleStream, Path]]) -> None:
-    """Keep the upload's text subtitles, replacing any that an earlier attempt at it stored."""
-    earlier = list(video_file.subtitles.all())
+    """Keep the upload's text subtitles, replacing any that an earlier attempt at it stored. Tracks an
+    editor uploaded (add_subtitle) stay, after the file's own."""
+    earlier = [subtitle for subtitle in video_file.subtitles.all() if not subtitle.is_uploaded]
     _delete_keys(subtitle.track.name for subtitle in earlier)
     VideoSubtitle.objects.filter(pk__in=[subtitle.pk for subtitle in earlier]).delete()
     for position, (stream, path) in enumerate(tracks):
@@ -429,8 +432,78 @@ def _store_subtitles(video_file: VideoFile, tracks: list[tuple[encoding.Subtitle
         with path.open("rb") as track:
             subtitle.track.save(f"{position + 1}-{language}.vtt", File(track), save=False)
         subtitle.save()
+    for position, subtitle in enumerate(
+        (subtitle for subtitle in video_file.subtitles.all() if subtitle.is_uploaded), start=len(tracks)
+    ):
+        VideoSubtitle.objects.filter(pk=subtitle.pk).update(position=position)
     if tracks:
         logger.info("Kept %d subtitle track(s) of %s", len(tracks), video_file.name_and_size)
+
+
+# --- Subtitles an editor uploads ------------------------------------------------------------------
+
+# Uploaded tracks per video; beyond a handful of languages it is a mistake, not a need.
+MAX_UPLOADED_SUBTITLES = 10
+
+
+def _subtitle_names(video_file: VideoFile) -> str:
+    """The tracks the player offers, as its menu names them, for a line of history."""
+    return ", ".join(
+        subtitle_files.subtitle_label(subtitle, number)
+        for number, subtitle in enumerate(video_file.subtitles.all(), start=1)
+    )
+
+
+def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resident | None) -> VideoSubtitle:
+    """An editor's subtitle file (already read as WebVTT, subtitle_files.read_upload) as one more track
+    of the video's current file, last in the player's menu. Raises ValidationError."""
+    with transaction.atomic():
+        video = Video.objects.select_for_update().get(pk=video.pk)
+        video_file = video.file
+        if video_file is None:
+            raise ValidationError("Videoen er ikke færdigbehandlet endnu.")
+        existing = list(video_file.subtitles.all())
+        if sum(subtitle.is_uploaded for subtitle in existing) >= MAX_UPLOADED_SUBTITLES:
+            raise ValidationError(
+                f"Videoen har allerede {MAX_UPLOADED_SUBTITLES} uploadede undertekster. Slet en, før du tilføjer flere."
+            )
+        before = _subtitle_names(video_file)
+        subtitle = VideoSubtitle(
+            file=video_file,
+            position=max((subtitle.position for subtitle in existing), default=-1) + 1,
+            language=language[:16],
+            title=title.strip()[:255],
+        )
+        code = "".join(c for c in language if c.isalnum()) or "und"
+        subtitle.track.save(
+            f"{UPLOADED_SUBTITLE_PREFIX}{code}-{uuid4().hex[:8]}.vtt", ContentFile(data.encode()), save=False
+        )
+        subtitle.save()
+        record_event(
+            video,
+            VideoEvent.Kind.EDITED,
+            actor,
+            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+        )
+    logger.info("Subtitle track %s added to video %s", subtitle.pk, video.pk)
+    return subtitle
+
+
+def remove_subtitle(video: Video, subtitle: VideoSubtitle, actor: Resident | None) -> None:
+    """Take an uploaded track away again. The file's own tracks belong to the file and stay."""
+    if not subtitle.is_uploaded:
+        raise ValidationError("Underteksterne fra selve videofilen kan ikke slettes.")
+    with transaction.atomic():
+        video_file = subtitle.file
+        before = _subtitle_names(video_file)
+        _delete_keys([subtitle.track.name])
+        subtitle.delete()
+        record_event(
+            video,
+            VideoEvent.Kind.EDITED,
+            actor,
+            changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
+        )
 
 
 def process_file(video_file: VideoFile, rng: random.Random | None = None) -> bool:
@@ -524,11 +597,21 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
         changes: dict[str, Any] = {"file": video_file.original_name, "replaced": previous is not None}
         record_event(video, VideoEvent.Kind.PROCESSED, changes=changes)
         if previous is not None and previous.pk != video_file.pk:
+            _carry_uploaded_subtitles(previous, video_file)
             _delete_keys(_file_keys(previous))
             previous.delete()
     logger.info("Video file %s ready: %s, %.0f s", video_file.pk, plan, info.duration or 0)
     notify.processed(video, revision=previous is not None)
     return True
+
+
+def _carry_uploaded_subtitles(previous: VideoFile, new: VideoFile) -> None:
+    """The tracks an editor uploaded for the version a new one replaces go on with the new one, after
+    its own: a corrected cut is mostly the same film. An editor removes any that no longer fit."""
+    start = new.subtitles.count()
+    uploaded = [subtitle for subtitle in previous.subtitles.all() if subtitle.is_uploaded]
+    for position, subtitle in enumerate(uploaded, start=start):
+        VideoSubtitle.objects.filter(pk=subtitle.pk).update(file=new, position=position)
 
 
 def _guess_date(video_file: VideoFile, info: encoding.Probe) -> None:
@@ -760,9 +843,11 @@ DETAIL_FIELDS = (
     "released_on",
     "premiere_at",
     "premiere_blur",
+    "cast_preview",
     "series",
     "season",
     "episode",
+    "part",
     "cast",
     "tags",
 )
@@ -782,9 +867,11 @@ def snapshot(video: Video) -> dict[str, Any]:
         "released_on": release.iso() if (release := video.release) else None,
         "premiere_at": premiere_value(video.premiere_at),
         "premiere_blur": video.premiere_blur,
+        "cast_preview": video.cast_preview,
         "series": video.series_id,
         "season": video.season,
         "episode": video.episode,
+        "part": video.part,
         "cast": cast_list(video),
         "tags": sorted(video.tags.values_list("name", flat=True), key=str.lower),
     }
@@ -859,10 +946,16 @@ def apply_changes(
     }
     notes: list[str] = []
     fields: list[str] = []
-    for name in ("title", "description", "season", "episode", "premiere_blur"):
+    number_before = (video.season, video.episode, video.part)
+    for name in ("title", "description", "season", "episode", "part", "premiere_blur", "cast_preview"):
         if name in changes:
             setattr(video, name, changes[name])
             fields.append(name)
+    if video.part is not None and video.episode is None:
+        # A part proposed for the episode it had, which has since lost its number: no part without one.
+        video.part = None
+        fields.append("part")
+        notes.append("Videoen har ikke længere et afsnitsnummer, så delen er ikke sat.")
     if "released_on" in changes:
         release = PartialDate.parse(changes["released_on"])
         video.released_on = release.start if release else None
@@ -887,6 +980,8 @@ def apply_changes(
             notes.append("Serien findes ikke længere, så videoen er ikke lagt i den.")
         video.series = series
         fields.append("series")
+    if NUMBER_FIELDS & changes.keys():
+        fields += _keep_number_free(video, number_before, notes, moved="series" in changes)
     for kind in pictures_before:
         getattr(video, kind).name = changes[kind]["key"]
         frame_id = changes[kind].get("frame")
@@ -919,6 +1014,33 @@ def apply_changes(
     if history:
         record_event(video, VideoEvent.Kind.EDITED, resident, changes=history, request=request)
     return notes
+
+
+NUMBER_FIELDS = {"series", "season", "episode", "part"}
+
+
+def _keep_number_free(
+    video: Video, number_before: tuple[int | None, ...], notes: list[str], *, moved: bool
+) -> list[str]:
+    """The form refuses a number another video holds (models.episode_number_clash), but a proposal
+    waits for its votes, and the number may be taken meanwhile. Then the video keeps the number it
+    had, or none where it has moved series and that number is taken in the new one. Returns the
+    fields it set."""
+    if video.series is None or video.episode is None:
+        return []
+    clash = episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    if clash is None:
+        return []
+    asked = video.episode_label
+    video.season, video.episode, video.part = number_before
+    if (
+        moved
+        and video.episode is not None
+        and episode_number_clash(video.series, video.season, video.episode, video.part, exclude_pk=video.pk)
+    ):
+        video.episode = video.part = None
+    notes.append(f"{asked} findes allerede i {video.series} ({clash.title}), så nummeret er ikke ændret.")
+    return ["season", "episode", "part"]
 
 
 def edit_video(
@@ -1684,16 +1806,38 @@ def search(query: str) -> QuerySet[Video]:
     return videos.distinct()
 
 
+def episode_counts(series_list: Iterable[Series]) -> dict[int, int]:
+    """How many episodes each series has out or coming, as its card says: an episode in parts is one
+    episode, and a trailer is none. Videos without a number count one each."""
+    numbers: dict[int, set[tuple[int | None, int | None, int]]] = defaultdict(set)
+    rows = (
+        published().filter(series__in=list(series_list)).values_list("series_id", "season", "episode", "pk")
+    )
+    for series_id, season, episode, pk in rows:
+        if episode != 0:
+            numbers[series_id].add((season, episode, pk) if episode is None else (season, episode, 0))
+    return {series_id: len(keys) for series_id, keys in numbers.items()}
+
+
 def series_with_episodes() -> QuerySet[Series]:
     """Series with a published episode, an upcoming premiere included."""
     return Series.objects.filter(videos__in=Video.objects.published()).distinct()
 
 
 def episodes(series: Series) -> list[tuple[int | None, list[Video]]]:
-    """The published episodes, upcoming premieres included, season by season, in order."""
+    """The published episodes, upcoming premieres included, season by season, in order: by number,
+    the trailer (0) first, an episode in one piece before its parts and the parts I to X ("0", "0.I",
+    "0.II", "1", "1.I", "2" …); those without a number last, oldest first. Autoplay goes on in this
+    order (next_episode)."""
     ordered = sorted(
         published().filter(series=series),
-        key=lambda v: (v.season or 0, v.episode or 10**6, v.display_date, v.pk),
+        key=lambda v: (
+            v.season or 0,
+            10**6 if v.episode is None else v.episode,
+            v.part or 0,
+            v.display_date,
+            v.pk,
+        ),
     )
     seasons: dict[int | None, list[Video]] = defaultdict(list)
     for video in ordered:
@@ -1705,6 +1849,9 @@ def series_cover(series: Series) -> Video | None:
     """The episode whose pictures stand for the whole series: the first one out, else the first
     upcoming premiere (whose thumbnail is shown as it is before its premiere, and no banner)."""
     flat = [video for _season, videos in episodes(series) for video in videos]
+    # A trailer comes first in its season, but the series starts with its first episode: a trailer
+    # stands for it only where there is nothing else.
+    flat.sort(key=lambda video: video.is_trailer)
     return next((video for video in flat if video.is_released), flat[0] if flat else None)
 
 
