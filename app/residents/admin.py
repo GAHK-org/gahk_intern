@@ -1,4 +1,4 @@
-"""Accounts, people and residents, to read — with the two switches nothing else on the site has.
+"""Accounts, people and residents, to read — with the one switch nothing else on the site has.
 
 Everything else about them has a page of its own: Indstillingen edit a resident's details (person,
 residency facts and login together) and the monthly list (room, embedsgruppe, rengøring), the
@@ -20,17 +20,16 @@ from .models import Account, Person, Residency, Resident
 
 @admin.register(Account)
 class AccountAdmin(ReadOnlyAdmin):
-    """`is_active` closes a login (nothing else does), and `is_kitchen` marks the shared kitchen
-    account, which gives it the kitchen's role (access.roles, access.policy). No adding or deleting: accounts come from the
-    monthly list, and deleting one would take every post, comment and picture it made with it.
-    The password hash is left out of the page altogether."""
+    """`is_active` closes a login (nothing else does). No adding or deleting: accounts come from the
+    monthly list (and the kitchen's shared login from access 0004), and deleting one would take every
+    post, comment and picture it made with it. The password hash is left out of the page altogether."""
 
-    list_display = ("email", "first_name", "last_name", "is_staff", "is_active", "is_kitchen")
-    list_filter = ("is_kitchen", "is_active")
+    list_display = ("email", "first_name", "last_name", "is_staff", "is_active")
+    list_filter = ("is_active",)
     search_fields = ("email", "first_name", "last_name")
     ordering = ("first_name", "last_name")
     exclude = ("password",)
-    editable_fields = ("is_active", "is_kitchen")
+    editable_fields = ("is_active",)
 
 
 @admin.register(Person)
