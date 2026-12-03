@@ -46,7 +46,7 @@ class Feature(StrEnum):
     OPSLAGSTAVLE = "opslagstavle"  # manage: moderate and pin
     EVENTS = "events"  # Begivenheder
     REPARATIONER = "reparationer"  # manage: the whole board; extra "move": triage
-    PHOTO_ALBUM = "photo_album"  # manage: Fotogruppen's curating
+    PHOTO_ALBUM = "photo_album"  # manage: Fotogruppen's curating and approvals
     GAHKFLIX = "gahkflix"  # manage: publishing films
     AK = "ak"  # use: one's own AK page; manage: the AK-gruppe's overview
     OELKAELDER = "oelkaelder"  # use: one's own balance; manage: the till and the accounts
