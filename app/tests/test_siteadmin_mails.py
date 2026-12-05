@@ -13,7 +13,7 @@ from django.utils import timezone
 from core import mail as outbox
 from core.admin_summary import compose
 from core.models import OutgoingMail
-from residents.models import Resident, Role
+from residents.models import Account, Role
 
 Status = OutgoingMail.Status
 Kind = OutgoingMail.Kind
@@ -26,7 +26,7 @@ def _queued(mail_stays_queued: None) -> None:
 
 
 @pytest.fixture
-def admin(client: Client, make_resident: Callable[..., Resident]) -> Client:
+def admin(client: Client, make_resident: Callable[..., Account]) -> Client:
     client.force_login(make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,)))
     return client
 
@@ -42,7 +42,7 @@ def _mail(to: str, status: str = Status.QUEUED, kind: str = Kind.NORMAL, **field
 
 @pytest.mark.django_db
 def test_the_mail_pages_are_for_administrators_only(
-    client: Client, make_resident: Callable[..., Resident]
+    client: Client, make_resident: Callable[..., Account]
 ) -> None:
     mail = _mail("a@gahk.dk", Status.FAILED)
     client.force_login(make_resident())

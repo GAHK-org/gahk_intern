@@ -14,7 +14,7 @@ from django.utils import timezone
 from core import job_memory, job_progress, worker_logs
 from core.job_progress import FLUSH_INTERVAL, tick
 from core.models import WorkerJobLog
-from residents.models import Resident, Role
+from residents.models import Account, Role
 
 MB = 1 << 20
 
@@ -124,7 +124,7 @@ def test_memory_that_grows_by_less_than_a_mib_is_not_written_again(
 
 
 @pytest.mark.django_db
-def test_a_jobs_page_shows_its_peak_memory(client: Client, make_resident: Callable[..., Resident]) -> None:
+def test_a_jobs_page_shows_its_peak_memory(client: Client, make_resident: Callable[..., Account]) -> None:
     started = timezone.now() - timedelta(hours=3)
     WorkerJobLog.objects.create(
         task_id="measured",

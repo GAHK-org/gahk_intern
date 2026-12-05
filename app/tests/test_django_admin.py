@@ -10,7 +10,7 @@ import pytest
 from django.contrib import admin
 from django.test import Client, RequestFactory
 
-from residents.models import AdminAccessGrant, Resident, Role
+from residents.models import Account, AdminAccessGrant, Role
 
 # (add, change, delete) for a superuser; every registered model not listed is (False, False, False).
 EXCEPTIONS = {
@@ -19,7 +19,7 @@ EXCEPTIONS = {
     "core.cleaning": (True, True, False),
     "photo_album.tag": (True, True, True),
     "gahkflix.tag": (True, True, True),
-    "residents.resident": (False, True, False),  # is_active and is_kitchen only
+    "residents.account": (False, True, False),  # is_active and is_kitchen only
     "events.rsvp": (False, True, False),  # answered_at only
     "opslagstavle.noticeimage": (False, True, False),  # notice only
     "admissions.application": (False, False, True),
@@ -36,19 +36,19 @@ ACTIONS: dict[str, set[str]] = {}
 
 
 @pytest.fixture
-def superuser(make_resident: Callable) -> Resident:
+def superuser(make_resident: Callable) -> Account:
     return make_resident(email="super@gahk.dk", is_superuser=True, is_staff=True)
 
 
 @pytest.fixture
-def administrator(make_resident: Callable) -> Resident:
+def administrator(make_resident: Callable) -> Account:
     admin_ = make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,))
     AdminAccessGrant.objects.filter(resident=admin_).update(status=AdminAccessGrant.Status.APPROVED)
     return admin_
 
 
 @pytest.mark.django_db
-def test_only_the_listed_models_can_be_changed(superuser: Resident) -> None:
+def test_only_the_listed_models_can_be_changed(superuser: Account) -> None:
     request = RequestFactory().get("/django-admin/")
     request.user = superuser
     seen = set()
@@ -69,7 +69,7 @@ def test_only_the_listed_models_can_be_changed(superuser: Resident) -> None:
 
 
 @pytest.mark.django_db
-def test_every_inline_is_read_only(superuser: Resident) -> None:
+def test_every_inline_is_read_only(superuser: Account) -> None:
     request = RequestFactory().get("/django-admin/")
     request.user = superuser
     for model, model_admin in admin.site._registry.items():
@@ -80,7 +80,7 @@ def test_every_inline_is_read_only(superuser: Resident) -> None:
 
 
 @pytest.mark.django_db
-def test_every_admin_page_opens(superuser: Resident, administrator: Resident) -> None:
+def test_every_admin_page_opens(superuser: Account, administrator: Account) -> None:
     """Changelists and the add page (where there is one) render for both kinds of admin."""
     for user in (superuser, administrator):
         c = Client()
@@ -94,13 +94,13 @@ def test_every_admin_page_opens(superuser: Resident, administrator: Resident) ->
 
 
 @pytest.mark.django_db
-def test_a_resident_change_only_touches_the_two_switches(
-    administrator: Resident, make_resident: Callable
+def test_an_account_change_only_touches_the_two_switches(
+    administrator: Account, make_resident: Callable
 ) -> None:
     target = make_resident(email="target@gahk.dk", first_name="Tove")
     c = Client()
     c.force_login(administrator)
-    url = f"/django-admin/residents/resident/{target.pk}/change/"
+    url = f"/django-admin/residents/account/{target.pk}/change/"
 
     page = c.get(url).content.decode()
     assert target.password not in page
@@ -118,11 +118,11 @@ def test_a_resident_change_only_touches_the_two_switches(
 
 
 @pytest.mark.django_db
-def test_an_administrator_cannot_make_themselves_superuser(administrator: Resident) -> None:
+def test_an_administrator_cannot_make_themselves_superuser(administrator: Account) -> None:
     c = Client()
     c.force_login(administrator)
     c.post(
-        f"/django-admin/residents/resident/{administrator.pk}/change/",
+        f"/django-admin/residents/account/{administrator.pk}/change/",
         {"is_active": "on", "is_superuser": "on"},
     )
     administrator.refresh_from_db()
@@ -130,7 +130,7 @@ def test_an_administrator_cannot_make_themselves_superuser(administrator: Reside
 
 
 @pytest.mark.django_db
-def test_a_room_keeps_its_numbers_once_it_exists(superuser: Resident) -> None:
+def test_a_room_keeps_its_numbers_once_it_exists(superuser: Account) -> None:
     from core.models import Room
 
     room = Room.objects.create(number=999, legacy_index=999, floor="stuen", side="mod gaden")
@@ -146,7 +146,7 @@ def test_a_room_keeps_its_numbers_once_it_exists(superuser: Resident) -> None:
 
 
 @pytest.mark.django_db
-def test_comment_replies_and_their_reactions_open_read_only(superuser: Resident) -> None:
+def test_comment_replies_and_their_reactions_open_read_only(superuser: Account) -> None:
     """A reply is a comment with a `parent`; it and the reactions on comments are read here, never
     written. Deleting an event comment (allowed) takes its replies with it."""
     import datetime

@@ -11,7 +11,7 @@ from audit import trail
 from audit.models import AuditEvent
 from den_hurtige.models import QuickPost
 from oelkaelder.models import Shopper
-from residents.models import Resident, active_period
+from residents.models import Account, active_period
 from residents.permissions import real_roles
 
 
@@ -22,14 +22,14 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
     # 12 seeded residents, one of whom then moves out and is replaced by a newly created one, so the
     # current month stays full (see _seed_residencies). That keeps a leaver for the regnskab page
     # without leaving the alumneliste a person short.
-    first_count = Resident.objects.count()
+    first_count = Account.objects.count()
     assert first_count == 13
     first_trail = AuditEvent.objects.count()
 
     # Re-running with --fresh must not duplicate or raise (idempotent).
     # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    assert Resident.objects.count() == first_count
+    assert Account.objects.count() == first_count
     # The append-only trail too: emptied and written again, not doubled.
     assert AuditEvent.objects.count() == first_trail
 
@@ -41,13 +41,13 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
     assert (year, month) == (today.year, today.month)
 
     # Documented logins exist with the expected roles and password.
-    formand = Resident.objects.get(email="formand@gahk.dk")
+    formand = Account.objects.get(email="formand@gahk.dk")
     assert "administrator" in real_roles(formand)
     assert formand.check_password("demo1234")
 
     # Two alumni in the current month lack an e-conomic kontonr., for trying the regnskab page's
     # "Mangler e-conomic kontonr." list; everyone else has one.
-    missing = Resident.objects.filter(economic_account_number__isnull=True)
+    missing = Account.objects.filter(economic_account_number__isnull=True)
     assert missing.count() == 2
     assert all(r.residencies.filter(year=year, month=month).exists() for r in missing)
 
@@ -61,7 +61,7 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
 
     from residents.models import Residency
 
-    leavers = [r for r in Resident.objects.all() if r.move_out_date is not None]
+    leavers = [r for r in Account.objects.all() if r.move_out_date is not None]
     assert len(leavers) == 1
     leaver = leavers[0]
     assert not leaver.residencies.filter(year=year, month=month).exists(), "a leaver is off this month"
@@ -69,12 +69,12 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
 
     this_month = Residency.objects.filter(year=year, month=month)
     # Everyone except the one leaver is on this month's list: a full alumneliste, not one short.
-    assert this_month.count() == Resident.objects.count() - 1
-    assert not this_month.filter(resident=leaver).exists()
+    assert this_month.count() == Account.objects.count() - 1
+    assert not this_month.filter(resident=leaver.house).exists()
     room_ids = list(this_month.values_list("room_id", flat=True))
     assert len(room_ids) == len(set(room_ids)), "one resident per room this month"
-    newcomer = Resident.objects.get(move_in_date=date(year, month, 1))
-    assert this_month.filter(resident=newcomer).exists()
+    newcomer = Account.objects.get(person__resident__move_in_date=date(year, month, 1))
+    assert this_month.filter(resident=newcomer.house).exists()
 
 
 @pytest.mark.django_db
@@ -136,7 +136,7 @@ def test_seed_demo_gives_the_gahkflix_player_everything_it_offers() -> None:
     assert upright.height > upright.width
     # Long enough for `Næste afsnit` (the last 20 seconds) to come after the start, and to resume in.
     assert Video.objects.get(title="Pilot").duration > 20
-    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    beboer = Account.objects.get(email="beboer@gahk.dk")
     assert services.continue_watching(beboer) == [revy]
     assert services.resume_position(revy, beboer) == 12.0
 
@@ -163,7 +163,7 @@ def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     from notifications.models import Notification
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    beboer = Account.objects.get(email="beboer@gahk.dk")
     # Leave out what GAHKFlix tells beboer@ about their own uploads (gahkflix.demo): this test is about
     # the rows notifications.demo seeds.
     uploads = Notification.objects.filter(recipient=beboer, category=categories.GAHKFLIX_UPLOADS)
@@ -252,10 +252,10 @@ def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa
         RoleAssignment.objects.filter(role=Role.ADMINISTRATOR).values_list("resident__email", flat=True)
     ) == {"formand@gahk.dk"}
     for email in ("ak@gahk.dk", "oel@gahk.dk"):
-        assert Resident.objects.get(email=email).check_password("demo1234")
+        assert Account.objects.get(email=email).check_password("demo1234")
 
     client = Client()
-    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    client.force_login(Account.objects.get(email="formand@gahk.dk"))
     page = client.get("/admin/audit").content.decode()
     assert "Ældre" in page, "more than one page of history"
     assert "mislykket login" in page
@@ -271,7 +271,7 @@ def test_seed_demo_has_a_match_for_every_search_group() -> None:
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     client = Client()
-    client.force_login(Resident.objects.get(email="formand@gahk.dk"))  # a CMS editor: Hjemmeside too
+    client.force_login(Account.objects.get(email="formand@gahk.dk"))  # a CMS editor: Hjemmeside too
 
     def groups(q: str) -> dict[str, list[str]]:
         sections = client.get(reverse("search:results"), {"q": q}).context["sections"]
@@ -339,7 +339,7 @@ def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits(settings: Any)
     assert Page.objects.get(slug="arkiv/gamle-sider").redirects.filter(old_path="arkiv/gammel-side").exists()
 
     client = Client()
-    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    client.force_login(Account.objects.get(email="formand@gahk.dk"))
     log = reverse("cms:change_log")
     page = client.get(log).content.decode()
     assert "Gendannede siden" in page and "Uden for editoren" in page
@@ -360,8 +360,8 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
     from photo_album.models import Album, Media, MediaStatus
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    formand = Resident.objects.get(email="formand@gahk.dk")
-    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    formand = Account.objects.get(email="formand@gahk.dk")
+    beboer = Account.objects.get(email="beboer@gahk.dk")
     requests = approvals.pending_requests()
     by_album: dict[str, list[approvals.Request]] = {}
     for request in requests:
@@ -414,14 +414,14 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
     # A pending album is its maker's (and Fotogruppen's) alone.
     client.force_login(beboer)
     assert client.get(reverse("photo_album:detail", args=[halloween.album.pk])).status_code == 200
-    client.force_login(Resident.objects.get(email="ak@gahk.dk"))
+    client.force_login(Account.objects.get(email="ak@gahk.dk"))
     assert client.get(reverse("photo_album:detail", args=[halloween.album.pk])).status_code == 404
 
     # A re-seed adds nothing.
     from photo_album import demo
 
     notifications = Notification.objects.count()
-    assert demo.seed(list(Resident.objects.order_by("pk")), timezone.now(), None) == 0  # type: ignore[arg-type]
+    assert demo.seed(list(Account.objects.order_by("pk")), timezone.now(), None) == 0  # type: ignore[arg-type]
     assert len(approvals.pending_requests()) == len(requests)
     assert Notification.objects.count() == notifications
 
@@ -450,7 +450,7 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
     assert django_mail.outbox == []
     assert {m.status for m in mails} == set(Status.values)
     assert {m.kind for m in mails} == set(Kind.values)
-    residents = set(Resident.objects.values_list("email", flat=True))
+    residents = set(Account.objects.values_list("email", flat=True))
     assert all(m.recipients in residents for m in mails.exclude(subject__contains="henvendelse"))
 
     # The bulk send under way: the window full, three overviews held back by it.
@@ -508,7 +508,7 @@ def test_seed_demo_gives_the_logins_calendar_subscriptions_in_each_state() -> No
 
     def page(email: str) -> str:
         client = Client()
-        client.force_login(Resident.objects.get(email=email))
+        client.force_login(Account.objects.get(email=email))
         return client.get(reverse("calendars:settings")).content.decode()
 
     assert "Sidst hentet" in page("beboer@gahk.dk")
@@ -541,7 +541,7 @@ def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
     settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the test above
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     client = Client()
-    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    client.force_login(Account.objects.get(email="formand@gahk.dk"))
 
     page = client.get(reverse("siteadmin:mails")).content.decode()
 
@@ -620,7 +620,7 @@ def test_seed_demo_fills_the_worker_jobs_page_in_every_state(client: Client) -> 
     assert child_counts == {"SUCCESS": 17}
     assert all(child.task_context.startswith("Medie: ") for child in children)
 
-    client.force_login(Resident.objects.get(email="formand@gahk.dk"))
+    client.force_login(Account.objects.get(email="formand@gahk.dk"))
     assert client.get(reverse("siteadmin:worker_jobs")).status_code == 200
     page = client.get(reverse("siteadmin:worker_job_detail", args=[task_id("encode-running")]))
     assert "(ffmpeg) · indtil nu" in page.content.decode()
@@ -666,7 +666,7 @@ def test_seed_demo_gives_gahkflix_premieres_partial_dates_and_drafts_in_every_st
     assert precisions == {DatePrecision.DAY, DatePrecision.MONTH, DatePrecision.YEAR}
 
     # beboer@'s drafts, one of each kind, with room left to upload more.
-    beboer = Resident.objects.get(email="beboer@gahk.dk")
+    beboer = Account.objects.get(email="beboer@gahk.dk")
     drafts = Video.objects.drafts().filter(uploaded_by=beboer)
     assert 1 <= MAX_DRAFTS - drafts.count() < MAX_DRAFTS
     states = {draft.title: draft.files.get().state for draft in drafts}

@@ -47,7 +47,7 @@ from gahkflix.storage import get_video_storage
 from notifications import categories
 from notifications.categories import Importance
 from notifications.models import Notification
-from residents.models import Resident, Role
+from residents.models import Account, Role
 
 from .media_samples import broken_audio_mpg_bytes, jpeg_bytes, mp4_bytes, subtitled_mkv_bytes
 
@@ -64,28 +64,28 @@ def _media(settings: Any, tmp_path: Path) -> None:  # noqa: ANN401
 
 
 @pytest.fixture
-def admin(make_resident: Callable[..., Resident]) -> Resident:
+def admin(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,), first_name="Ada")
 
 
 @pytest.fixture
-def admin2(make_resident: Callable[..., Resident]) -> Resident:
+def admin2(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="admin2@gahk.dk", roles=(Role.ADMINISTRATOR,), first_name="Bo")
 
 
 @pytest.fixture
-def admin3(make_resident: Callable[..., Resident]) -> Resident:
+def admin3(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="admin3@gahk.dk", roles=(Role.FOTO,), first_name="Cille")
 
 
 @pytest.fixture
-def member(make_resident: Callable[..., Resident]) -> Resident:
+def member(make_resident: Callable[..., Account]) -> Account:
     """Fotogruppen: an "administrator" in GAHKFlix's sense."""
     return make_resident(email="foto@gahk.dk", roles=(Role.FOTO,), first_name="Dorte")
 
 
 @pytest.fixture
-def plain(make_resident: Callable[..., Resident]) -> Resident:
+def plain(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="beboer@gahk.dk", first_name="Erik", last_name="Hansen")
 
 
@@ -102,14 +102,14 @@ def gate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(access, "ACCESS_ROLES", (Role.ADMINISTRATOR, Role.FOTO))
 
 
-def client_for(resident: Resident) -> Client:
+def client_for(resident: Account) -> Client:
     client = Client()
     client.force_login(resident)
     return client
 
 
 def make_video(
-    owner: Resident,
+    owner: Account,
     *,
     title: str = "Revy 2026",
     published: bool = True,
@@ -204,7 +204,7 @@ def upload(
     return client.post(reverse("gahkflix:upload_commit"), {"token": token}, content_type="application/json")
 
 
-def notified(resident: Resident, category: str) -> list[Notification]:
+def notified(resident: Account, category: str) -> list[Notification]:
     return list(Notification.objects.filter(recipient=resident, category=category))
 
 
@@ -247,15 +247,15 @@ def details(video: Video, **changes: Any) -> dict[str, str]:  # noqa: ANN401
 
 
 def test_gate_admits_administrators_and_fotogruppen_only(
-    gate_limited: None, admin: Resident, member: Resident, plain: Resident
+    gate_limited: None, admin: Account, member: Account, plain: Account
 ) -> None:
     assert client_for(admin).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(member).get(reverse("gahkflix:home")).status_code == 200
     assert client_for(plain).get(reverse("gahkflix:home")).status_code == 403
 
 
-def test_sidebar_entry_follows_the_gate(gate_limited: None, admin: Resident, plain: Resident) -> None:
-    def urls(resident: Resident) -> list[str]:
+def test_sidebar_entry_follows_the_gate(gate_limited: None, admin: Account, plain: Account) -> None:
+    def urls(resident: Account) -> list[str]:
         nav = client_for(resident).get("/").context["nav_intern"]
         return [url for _section, items in nav for url, _label, _icon in items]
 
@@ -263,7 +263,7 @@ def test_sidebar_entry_follows_the_gate(gate_limited: None, admin: Resident, pla
     assert "/gahkflix/" not in urls(plain)
 
 
-def test_every_resident_is_let_in_as_shipped(plain: Resident) -> None:
+def test_every_resident_is_let_in_as_shipped(plain: Account) -> None:
     """The trial is over: no fixture here, so this asserts the shipped ACCESS_ROLES."""
     client = client_for(plain)
     page = client.get(reverse("gahkflix:home"))
@@ -272,10 +272,10 @@ def test_every_resident_is_let_in_as_shipped(plain: Resident) -> None:
     assert "/gahkflix/" in [url for _s, items in client.get("/").context["nav_intern"] for url, *_ in items]
     # Inside, a resident is still a resident: none of the administrators' pages.
     assert client.get(reverse("gahkflix:drafts")).status_code == 403
-    assert plain in access.audience(Resident.objects.all())
+    assert plain in access.audience(Account.objects.all())
 
 
-def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
+def test_sidebar_entry_wears_the_gahkflix_brand(plain: Account) -> None:
     """The left menu's GAHKFlix entry shows GAHKFlix's own icon and red wordmark, not the generic film
     icon, and is still an ordinary link named "GAHKFlix" — on a phone's drawer too, which is the same
     menu."""
@@ -299,7 +299,7 @@ def test_sidebar_entry_wears_the_gahkflix_brand(plain: Resident) -> None:
 
 
 def test_upload_is_encoded_and_offers_frames(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -323,7 +323,7 @@ def test_upload_is_encoded_and_offers_frames(
     assert notified(admin, categories.GAHKFLIX_UPLOADS)
 
 
-def test_the_edit_page_offers_the_files_date_and_the_original(admin: Resident) -> None:
+def test_the_edit_page_offers_the_files_date_and_the_original(admin: Account) -> None:
     """The date the file suggests fills nothing in by itself: a button puts it in the fields."""
     video = make_video(admin, published=False, released_on=None)
     client = client_for(admin)
@@ -354,7 +354,7 @@ def test_the_edit_page_offers_the_files_date_and_the_original(admin: Resident) -
 
 
 def test_a_release_date_once_given_stays_and_an_older_video_without_one_can_still_be_edited(
-    admin: Resident,
+    admin: Account,
 ) -> None:
     """From before the date was filled in by hand: a typo is fixed without making up a year."""
     old = make_video(admin, title="Revyn", released_on=None, days_old=3)
@@ -375,7 +375,7 @@ def test_a_release_date_once_given_stays_and_an_older_video_without_one_can_stil
 
 
 def test_a_draft_is_published_once_it_has_pictures(
-    admin: Resident, admin2: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, plain: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -422,7 +422,7 @@ def test_a_draft_is_published_once_it_has_pictures(
     ],
 )
 def test_a_custom_thumbnail_or_banner_becomes_16_by_9(
-    admin: Resident, kind: str, size: tuple[int, int]
+    admin: Account, kind: str, size: tuple[int, int]
 ) -> None:
     video = make_video(admin, published=False)
     response = client_for(admin).post(
@@ -441,7 +441,7 @@ def test_a_custom_thumbnail_or_banner_becomes_16_by_9(
     assert getattr(video, f"{kind}_frame") is None
 
 
-def test_the_upload_page_shows_your_unpublished_videos(admin: Resident, member: Resident) -> None:
+def test_the_upload_page_shows_your_unpublished_videos(admin: Account, member: Account) -> None:
     make_video(admin, title="Min halvfærdige revy", published=False)
     make_video(admin, title="Allerede ude", days_old=30)
     make_video(member, title="Andens kladde", published=False)
@@ -451,7 +451,7 @@ def test_the_upload_page_shows_your_unpublished_videos(admin: Resident, member: 
     assert "Allerede ude" not in page and "Andens kladde" not in page
 
 
-def test_the_upload_page_lists_your_recent_videos(admin: Resident) -> None:
+def test_the_upload_page_lists_your_recent_videos(admin: Account) -> None:
     recent = make_video(admin, title="Revy, lige udgivet", days_old=2)
     processing = make_video(admin, title="Sketch, behandles", published=False)
     VideoFile.objects.filter(video=processing).update(state=FileState.PROCESSING, progress=40)
@@ -463,13 +463,13 @@ def test_the_upload_page_lists_your_recent_videos(admin: Resident) -> None:
     assert "ny version" not in page.lower()
 
 
-def test_the_new_version_section_says_it_is_for_corrections(admin: Resident) -> None:
+def test_the_new_version_section_says_it_is_for_corrections(admin: Account) -> None:
     recent = make_video(admin, days_old=2)
     edit = client_for(admin).get(reverse("gahkflix:edit", args=[recent.pk])).content.decode()
     assert 'id="ny-version"' in edit and "Upload den rettede fil her" in edit
 
 
-def test_after_seven_days_the_edit_page_says_why_there_is_no_new_version(admin: Resident) -> None:
+def test_after_seven_days_the_edit_page_says_why_there_is_no_new_version(admin: Account) -> None:
     old = make_video(admin, days_old=10)
     edit = client_for(admin).get(reverse("gahkflix:edit", args=[old.pk])).content.decode()
     assert "kan kun skiftes de første 7 dage" in edit
@@ -477,7 +477,7 @@ def test_after_seven_days_the_edit_page_says_why_there_is_no_new_version(admin: 
 
 
 def test_pick_a_moment_yourself(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -522,7 +522,7 @@ def test_ffmpeg_reads_stored_files_over_the_loopback() -> None:
         assert refused.value.code == 416
 
 
-def test_season_and_episode_fields(admin: Resident, member: Resident) -> None:
+def test_season_and_episode_fields(admin: Account, member: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Pilot", series=series, season=1, episode=1)
     make_video(member, title="Hemmelig", series=series, season=1, episode=2, published=False)
@@ -536,7 +536,7 @@ def test_season_and_episode_fields(admin: Resident, member: Resident) -> None:
 
 
 def test_season_and_episode_titles_of_drafts_you_cannot_see(
-    open_gate: None, admin: Resident, plain: Resident
+    open_gate: None, admin: Account, plain: Account
 ) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Hemmelig", series=series, season=1, episode=2, published=False)
@@ -550,7 +550,7 @@ def test_season_and_episode_titles_of_drafts_you_cannot_see(
 
 
 def test_up_to_ten_drafts_even_while_one_is_processing(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     processing = make_video(admin, title="Behandles stadig", published=False)
     VideoFile.objects.filter(video=processing).update(state=FileState.PROCESSING)
@@ -586,7 +586,7 @@ def test_up_to_ten_drafts_even_while_one_is_processing(
     assert "Kladder" in client.get(reverse("gahkflix:mine")).content.decode()
 
 
-def test_the_lists_of_uploads_follow_the_processing(admin: Resident) -> None:
+def test_the_lists_of_uploads_follow_the_processing(admin: Account) -> None:
     """The upload page and Mine videoer fetch their lists again while anything in them is processed,
     and the upload page as each file arrives (gahkflix.ts, initLiveLists)."""
     busy = make_video(admin, title="Behandles", published=False)
@@ -608,7 +608,7 @@ def test_the_lists_of_uploads_follow_the_processing(admin: Resident) -> None:
     assert "data-flix-live" in client.get(reverse("gahkflix:upload")).content.decode()
 
 
-def test_an_upload_waiting_its_turn_says_so(admin: Resident, admin2: Resident) -> None:
+def test_an_upload_waiting_its_turn_says_so(admin: Account, admin2: Account) -> None:
     encoding_now = make_video(admin2, title="Andens revy", published=False)
     VideoFile.objects.filter(video=encoding_now).update(state=FileState.PROCESSING, progress=40)
     waiting = make_video(admin, title="Min revy", published=False)
@@ -628,7 +628,7 @@ def test_an_upload_waiting_its_turn_says_so(admin: Resident, admin2: Resident) -
     assert "I kø · den næste" in client.get(reverse("gahkflix:mine")).content.decode()
 
 
-def test_the_same_file_is_refused_before_it_is_sent(admin: Resident, member: Resident) -> None:
+def test_the_same_file_is_refused_before_it_is_sent(admin: Account, member: Account) -> None:
     existing = make_video(admin, title="Julerevy")
     existing_file = existing.file
     assert existing_file is not None
@@ -638,7 +638,7 @@ def test_the_same_file_is_refused_before_it_is_sent(admin: Resident, member: Res
 
 
 def test_a_duplicate_the_fingerprint_missed_is_caught_by_the_worker(
-    admin: Resident, member: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, member: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         upload(client_for(admin), mp4_bytes())
@@ -654,7 +654,7 @@ def test_a_duplicate_the_fingerprint_missed_is_caught_by_the_worker(
     ("name", "size", "message"),
     [("revy.pdf", 10, "Filtypen"), ("revy.mp4", 0, "tom"), ("revy.mp4", 10 * 1024**3, "for stor")],
 )
-def test_begin_checks_the_file(admin: Resident, name: str, size: int, message: str) -> None:
+def test_begin_checks_the_file(admin: Account, name: str, size: int, message: str) -> None:
     response = client_for(admin).post(
         reverse("gahkflix:upload_begin"),
         {"name": name, "size": size, "type": "", "fingerprint": "a" * 64},
@@ -664,14 +664,14 @@ def test_begin_checks_the_file(admin: Resident, name: str, size: int, message: s
     assert message in response.json()["error"]
 
 
-def test_commit_refuses_a_file_that_did_not_arrive_whole(admin: Resident) -> None:
+def test_commit_refuses_a_file_that_did_not_arrive_whole(admin: Account) -> None:
     response = upload(client_for(admin), b"short", declared_size=1000)
     assert response.status_code == 409
     assert not Video.objects.exists()
     assert not list((Path(get_video_storage().location) / "gahkflix").rglob("*.mp4"))  # type: ignore[attr-defined]
 
 
-def test_commit_refuses_somebody_elses_token(admin: Resident, member: Resident) -> None:
+def test_commit_refuses_somebody_elses_token(admin: Account, member: Account) -> None:
     begin = client_for(admin).post(
         reverse("gahkflix:upload_begin"),
         {"name": "revy.mp4", "size": 5, "type": "video/mp4", "fingerprint": "b" * 64},
@@ -684,7 +684,7 @@ def test_commit_refuses_somebody_elses_token(admin: Resident, member: Resident) 
 
 
 def test_a_file_without_video_fails_and_says_so(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         upload(client_for(admin), b"not a video at all" * 100)
@@ -695,7 +695,7 @@ def test_a_file_without_video_fails_and_says_so(
 
 
 def test_a_new_version_replaces_the_file_and_keeps_the_rest(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -717,7 +717,7 @@ def test_a_new_version_replaces_the_file_and_keeps_the_rest(
     assert Video.objects.count() == 1
 
 
-def test_no_new_version_after_seven_days(admin: Resident) -> None:
+def test_no_new_version_after_seven_days(admin: Account) -> None:
     video = make_video(admin, days_old=8)
     response = client_for(admin).post(
         reverse("gahkflix:upload_begin"),
@@ -731,7 +731,7 @@ def test_no_new_version_after_seven_days(admin: Resident) -> None:
 
 
 def test_a_draft_is_seen_only_by_its_uploader_and_administrators(
-    open_gate: None, plain: Resident, admin: Resident, make_resident: Callable[..., Resident]
+    open_gate: None, plain: Account, admin: Account, make_resident: Callable[..., Account]
 ) -> None:
     draft = make_video(plain, published=False)
     other = make_resident(email="anden@gahk.dk")
@@ -741,7 +741,7 @@ def test_a_draft_is_seen_only_by_its_uploader_and_administrators(
     assert client_for(other).get(reverse("gahkflix:picture", args=[draft.pk, "thumbnail"])).status_code == 404
 
 
-def test_files_are_served_after_the_access_check(admin: Resident) -> None:
+def test_files_are_served_after_the_access_check(admin: Account) -> None:
     video = make_video(admin)
     client = client_for(admin)
     stream = client.get(reverse("gahkflix:stream", args=[video.pk, "hd"]))
@@ -750,7 +750,7 @@ def test_files_are_served_after_the_access_check(admin: Resident) -> None:
     assert client.get(reverse("gahkflix:picture", args=[video.pk, "banner"])).status_code == 200
 
 
-def test_download_in_hd_full_hd_or_the_original(admin: Resident) -> None:
+def test_download_in_hd_full_hd_or_the_original(admin: Account) -> None:
     video = make_video(admin, title='Revy: "Den store"')
     client = client_for(admin)
 
@@ -776,7 +776,7 @@ def test_download_in_hd_full_hd_or_the_original(admin: Resident) -> None:
     assert page.count("2\xa0bytes") == 2 and "3\xa0bytes" in page  # HD, Full HD, and the original
 
 
-def test_the_player_config_for_the_overlay(admin: Resident) -> None:
+def test_the_player_config_for_the_overlay(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     first = make_video(admin, title="En", series=series, season=1, episode=1)
     second = make_video(admin, title="To", series=series, season=1, episode=2)
@@ -832,7 +832,7 @@ def test_subtitle_labels_name_the_language_and_what_else_the_file_says() -> None
 
 
 def test_edits_within_30_days_apply_directly(
-    admin: Resident, member: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, member: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, days_old=10)
     cast = [
@@ -864,9 +864,9 @@ def test_edits_within_30_days_apply_directly(
 
 
 def test_after_30_days_an_edit_needs_another_administrator(
-    admin: Resident,
-    admin2: Resident,
-    member: Resident,
+    admin: Account,
+    admin2: Account,
+    member: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     video = make_video(member, days_old=31)
@@ -899,7 +899,7 @@ def test_after_30_days_an_edit_needs_another_administrator(
 
 
 def test_a_rejected_picture_proposal_is_thrown_away(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, days_old=40)
     frame = VideoFrame(video=video, at_seconds=1.0)
@@ -928,7 +928,7 @@ def test_a_rejected_picture_proposal_is_thrown_away(
     assert not get_video_storage().exists(proposed)
 
 
-def test_episode_numbers_are_unique_within_a_series(admin: Resident) -> None:
+def test_episode_numbers_are_unique_within_a_series(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Pilot", series=series, season=1, episode=1)
     second = make_video(admin, title="Afsnit to", series=series)
@@ -940,7 +940,7 @@ def test_episode_numbers_are_unique_within_a_series(admin: Resident) -> None:
 
 
 def test_publishing_saves_what_was_typed_first(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     """The publish button belongs to the details form: a draft is never published under the title
     it had before, while the one typed is lost."""
@@ -966,7 +966,7 @@ def test_publishing_saves_what_was_typed_first(
 
 
 def test_new_frames_are_drawn_without_leaving_the_page(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -979,7 +979,7 @@ def test_new_frames_are_drawn_without_leaving_the_page(
     assert services.frame_batch(video) == 2 and len(services.current_frames(video)) >= 1
 
 
-def test_a_series_made_from_the_edit_page_is_picked(admin: Resident) -> None:
+def test_a_series_made_from_the_edit_page_is_picked(admin: Account) -> None:
     video = make_video(admin, published=False)
     client = client_for(admin)
     assert "data-flix-series-dialog" in client.get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
@@ -1007,7 +1007,7 @@ def test_a_series_made_from_the_edit_page_is_picked(admin: Resident) -> None:
     ("released_on", "label"),
     [("2015", "2015"), ("2015-03", "marts 2015"), ("2015-03-12", "12. marts 2015")],
 )
-def test_a_release_date_needs_only_its_year(admin: Resident, released_on: str, label: str) -> None:
+def test_a_release_date_needs_only_its_year(admin: Account, released_on: str, label: str) -> None:
     video = make_video(admin, published=False)
     client = client_for(admin)
     response = client.post(reverse("gahkflix:edit", args=[video.pk]), details(video, released_on=released_on))
@@ -1038,7 +1038,7 @@ def test_a_release_date_needs_only_its_year(admin: Resident, released_on: str, l
     ],
 )
 def test_a_release_date_that_cannot_be(
-    admin: Resident, posted: dict[str, str], field: str, message: str
+    admin: Account, posted: dict[str, str], field: str, message: str
 ) -> None:
     from gahkflix.forms import VideoDetailsForm
 
@@ -1049,7 +1049,7 @@ def test_a_release_date_that_cannot_be(
     assert message in " ".join(form.errors[field])
 
 
-def test_a_cleared_release_date_falls_back_to_the_upload(admin: Resident) -> None:
+def test_a_cleared_release_date_falls_back_to_the_upload(admin: Account) -> None:
     video = make_video(admin, published=False)
     services.apply_changes(video, {"released_on": "2015-03"}, admin)
     services.apply_changes(video, {"released_on": None}, admin)
@@ -1058,7 +1058,7 @@ def test_a_cleared_release_date_falls_back_to_the_upload(admin: Resident) -> Non
     assert video.date_label == date_format(timezone.localdate(video.created_at), "j. F Y")
 
 
-def test_the_timeline_files_a_film_known_only_by_its_year_after_the_months(admin: Resident) -> None:
+def test_the_timeline_files_a_film_known_only_by_its_year_after_the_months(admin: Account) -> None:
     for title, released_on in (("Forårsfest", "2015-03-12"), ("Revyen", "2015"), ("Nytår", "2015-01")):
         services.apply_changes(make_video(admin, title=title), {"released_on": released_on}, admin)
     [(year, months)] = services.timeline()
@@ -1072,7 +1072,7 @@ def test_the_timeline_files_a_film_known_only_by_its_year_after_the_months(admin
     assert page.index("Marts") < page.index("Januar") < page.index("Uden måned")
 
 
-def test_a_proposed_release_date_reads_as_a_date(admin: Resident, admin2: Resident) -> None:
+def test_a_proposed_release_date_reads_as_a_date(admin: Account, admin2: Account) -> None:
     video = make_video(admin, days_old=40)
     change = services.propose(video, {"released_on": "2015-03"}, admin)
     page = client_for(admin2).get(reverse("gahkflix:request", args=[change.pk])).content.decode()
@@ -1080,7 +1080,7 @@ def test_a_proposed_release_date_reads_as_a_date(admin: Resident, admin2: Reside
 
 
 def test_a_date_set_by_hand_is_not_guessed_over_by_a_new_version(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -1183,7 +1183,7 @@ def content_of(response: Any) -> bytes:  # noqa: ANN401
     return b"".join(response.streaming_content) if response.streaming else response.content
 
 
-def test_a_future_release_date_needs_a_premiere_with_a_time(admin: Resident) -> None:
+def test_a_future_release_date_needs_a_premiere_with_a_time(admin: Account) -> None:
     from gahkflix.forms import VideoDetailsForm
 
     video = make_video(admin, published=False)
@@ -1217,7 +1217,7 @@ def test_a_future_release_date_needs_a_premiere_with_a_time(admin: Resident) -> 
 
 
 def test_a_premiere_already_past_is_released_at_once(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, title="Revyen", published=False)
     with django_capture_on_commit_callbacks(execute=True):
@@ -1237,9 +1237,9 @@ def test_a_premiere_already_past_is_released_at_once(
 
 def test_an_upcoming_premiere_is_listed_but_not_opened(
     open_gate: None,
-    admin: Resident,
-    admin2: Resident,
-    plain: Resident,
+    admin: Account,
+    admin2: Account,
+    plain: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
@@ -1306,7 +1306,7 @@ def test_an_upcoming_premiere_is_listed_but_not_opened(
 
 
 def test_an_upcoming_premiere_shows_its_thumbnail_blurred(
-    open_gate: None, admin: Resident, plain: Resident
+    open_gate: None, admin: Account, plain: Account
 ) -> None:
     from gahkflix.templatetags.gahkflix import picture_url
 
@@ -1340,9 +1340,9 @@ def test_an_upcoming_premiere_shows_its_thumbnail_blurred(
 
 
 def test_a_premiere_is_announced_when_it_comes(
-    admin: Resident,
-    admin2: Resident,
-    member: Resident,
+    admin: Account,
+    admin2: Account,
+    member: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     video = make_video(admin, title="Julerevyen", published=False)
@@ -1380,7 +1380,7 @@ def lined_up(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
 
 
 def test_a_premiere_is_announced_on_its_minute_without_a_job_every_minute(
-    admin: Resident, lined_up: list[datetime], django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, lined_up: list[datetime], django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     later = make_video(admin, title="Om et døgn", published=False)
@@ -1405,7 +1405,7 @@ def test_a_premiere_is_announced_on_its_minute_without_a_job_every_minute(
 
 
 def test_a_premiere_taken_away_is_announced_at_once(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, title="Revyen", published=False)
     client = client_for(admin)
@@ -1425,7 +1425,7 @@ def test_a_premiere_taken_away_is_announced_at_once(
     assert not video.events.filter(kind=VideoEvent.Kind.PREMIERED).exists()
 
 
-def test_a_video_out_for_more_than_a_day_cannot_premiere_later(admin: Resident) -> None:
+def test_a_video_out_for_more_than_a_day_cannot_premiere_later(admin: Account) -> None:
     video = make_video(admin, days_old=2)
     response = client_for(admin).post(
         reverse("gahkflix:edit", args=[video.pk]), details(video, premiere_at=evening(2))
@@ -1445,9 +1445,9 @@ def publish_now(client: Client, video: Video, capture: Callable[..., Any], **cha
 
 
 def test_a_video_out_less_than_a_day_can_be_made_a_draft_again(
-    admin: Resident,
-    admin2: Resident,
-    member: Resident,
+    admin: Account,
+    admin2: Account,
+    member: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     video = make_video(admin, title="Revyen", published=False, days_old=120)  # uploaded long ago
@@ -1487,7 +1487,7 @@ def test_a_video_out_less_than_a_day_can_be_made_a_draft_again(
 
 
 def test_a_video_out_less_than_a_day_can_get_a_premiere_later(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     """Published by mistake, with a wrong year at that: within the day it can still be a premiere."""
     video = make_video(admin, title="Revyen", published=False)
@@ -1513,7 +1513,7 @@ def test_a_video_out_less_than_a_day_can_get_a_premiere_later(
 
 
 def test_a_published_video_cannot_be_given_a_premiere_already_past_after_it_came_out(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     """It would seem to have come out then: its time windows would open again, and it would be first
     under the newest, as often as anybody liked."""
@@ -1549,7 +1549,7 @@ def test_a_published_video_cannot_be_given_a_premiere_already_past_after_it_came
     assert response.status_code == 200 and "Fjern fluebenet ved Premiere" in response.content.decode()
 
 
-def test_an_upcoming_premiere_can_be_made_a_draft_again_at_any_time(admin: Resident) -> None:
+def test_an_upcoming_premiere_can_be_made_a_draft_again_at_any_time(admin: Account) -> None:
     video = make_video(admin, days_old=10, premiere_at=evening(3))
     assert video.is_upcoming and video.can_be_taken_back
     assert client_for(admin).post(reverse("gahkflix:unpublish", args=[video.pk])).status_code == 302
@@ -1558,7 +1558,7 @@ def test_an_upcoming_premiere_can_be_made_a_draft_again_at_any_time(admin: Resid
 
 
 def test_uploaders_are_warned_daily_about_unpublished_premieres(
-    admin: Resident, admin2: Resident, member: Resident
+    admin: Account, admin2: Account, member: Account
 ) -> None:
     soon = make_video(
         admin, title="Julerevyen", published=False, premiere_at=timezone.now() + timedelta(hours=5)
@@ -1582,7 +1582,7 @@ def test_uploaders_are_warned_daily_about_unpublished_premieres(
     assert one.expires_at <= timezone.now() + timedelta(days=1)
 
 
-def test_a_premiere_is_open_as_a_draft_until_it_comes_and_its_windows_run_from_it(admin: Resident) -> None:
+def test_a_premiere_is_open_as_a_draft_until_it_comes_and_its_windows_run_from_it(admin: Account) -> None:
     """Uploaded 40 days ago for a premiere still to come: nobody has seen it, so a new version, binning
     and free edits are open; once it is out, the 7 and 30 days run from the premiere."""
     video = make_video(admin, days_old=40, premiere_at=evening(5))
@@ -1626,7 +1626,7 @@ def test_a_premiere_is_open_as_a_draft_until_it_comes_and_its_windows_run_from_i
     assert not old.windows_from_premiere and access.edit_needs_approval(old)
 
 
-def test_an_upcoming_premiere_may_be_binned_directly(admin: Resident) -> None:
+def test_an_upcoming_premiere_may_be_binned_directly(admin: Account) -> None:
     video = make_video(admin, days_old=40, premiere_at=evening(5))
     client_for(admin).post(reverse("gahkflix:delete", args=[video.pk]))
     video.refresh_from_db()
@@ -1644,7 +1644,7 @@ def test_the_blur_levels() -> None:
 
 
 def test_the_history_says_who_did_what_and_when(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -1690,7 +1690,7 @@ def test_the_history_says_who_did_what_and_when(
 
 
 def test_an_approved_proposal_is_in_the_history_as_the_proposers(
-    admin: Resident, admin2: Resident, member: Resident
+    admin: Account, admin2: Account, member: Account
 ) -> None:
     video = make_video(member, days_old=40)
     change = services.propose(video, {"title": "Ny titel"}, member)
@@ -1707,7 +1707,7 @@ def test_an_approved_proposal_is_in_the_history_as_the_proposers(
 
 
 def test_only_the_uploader_and_administrators_see_the_history(
-    open_gate: None, plain: Resident, admin: Resident, make_resident: Callable[..., Resident]
+    open_gate: None, plain: Account, admin: Account, make_resident: Callable[..., Account]
 ) -> None:
     video = make_video(plain)
     url = reverse("gahkflix:history", args=[video.pk])
@@ -1717,7 +1717,7 @@ def test_only_the_uploader_and_administrators_see_the_history(
 
 
 def test_an_earlier_picture_is_kept_and_can_be_brought_back(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, published=False)
     first = video.thumbnail.name
@@ -1762,7 +1762,7 @@ def test_an_earlier_picture_is_kept_and_can_be_brought_back(
 
 
 def test_bringing_an_old_picture_back_after_30_days_is_a_proposal(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, days_old=40)
     first = video.thumbnail.name
@@ -1784,9 +1784,7 @@ def test_bringing_an_old_picture_back_after_30_days_is_a_proposal(
 # --- Deleting -----------------------------------------------------------------------------------
 
 
-def test_the_uploader_bins_a_video_within_seven_days(
-    open_gate: None, plain: Resident, admin: Resident
-) -> None:
+def test_the_uploader_bins_a_video_within_seven_days(open_gate: None, plain: Account, admin: Account) -> None:
     video = make_video(plain, days_old=3)
     assert client_for(plain).post(reverse("gahkflix:delete", args=[video.pk])).status_code == 302
     video.refresh_from_db()
@@ -1797,16 +1795,16 @@ def test_the_uploader_bins_a_video_within_seven_days(
     assert not video.is_binned
 
 
-def test_after_seven_days_only_administrators_may_ask(open_gate: None, plain: Resident) -> None:
+def test_after_seven_days_only_administrators_may_ask(open_gate: None, plain: Account) -> None:
     video = make_video(plain, days_old=8)
     assert client_for(plain).post(reverse("gahkflix:delete", args=[video.pk])).status_code == 403
     assert client_for(plain).get(reverse("gahkflix:request_deletion", args=[video.pk])).status_code == 403
 
 
 def test_deleting_an_old_video_takes_two_other_administrators(
-    admin: Resident,
-    admin2: Resident,
-    admin3: Resident,
+    admin: Account,
+    admin2: Account,
+    admin3: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     video = make_video(admin2, days_old=60)
@@ -1828,7 +1826,7 @@ def test_deleting_an_old_video_takes_two_other_administrators(
     assert notified(admin, categories.GAHKFLIX_UPLOADS)
 
 
-def test_one_rejection_closes_a_deletion_request(admin: Resident, admin2: Resident) -> None:
+def test_one_rejection_closes_a_deletion_request(admin: Account, admin2: Account) -> None:
     video = make_video(admin2, days_old=60)
     change = services.request_deletion(video, admin, "Dublet")
     services.vote(change, admin2, approve=False)
@@ -1838,7 +1836,7 @@ def test_one_rejection_closes_a_deletion_request(admin: Resident, admin2: Reside
 
 
 def test_a_draft_is_deleted_outright(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin, published=False, days_old=20)
     keys = [video.thumbnail.name, video.file.original.name]  # type: ignore[union-attr]
@@ -1849,7 +1847,7 @@ def test_a_draft_is_deleted_outright(
 
 
 def test_the_nightly_sweep(
-    admin: Resident, admin2: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, admin2: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     binned = make_video(admin, title="Gammel")
     services.bin_video(binned, admin)
@@ -1871,7 +1869,7 @@ def test_the_nightly_sweep(
     assert notified(admin, categories.GAHKFLIX_UPLOADS)
 
 
-def test_a_draft_is_deleted_90_calendar_days_after_its_upload(admin: Resident) -> None:
+def test_a_draft_is_deleted_90_calendar_days_after_its_upload(admin: Account) -> None:
     video = make_video(admin, published=False)
     today = timezone.localdate()
     uploaded = timezone.make_aware(datetime.combine(today - timedelta(days=89), time(23, 59)))
@@ -1885,7 +1883,7 @@ def test_a_draft_is_deleted_90_calendar_days_after_its_upload(admin: Resident) -
 
 
 def test_weekly_reminders_about_unpublished_drafts(
-    admin: Resident, admin2: Resident, member: Resident, open_gate: None, plain: Resident
+    admin: Account, admin2: Account, member: Account, open_gate: None, plain: Account
 ) -> None:
     make_video(plain, title="Første", published=False, days_old=20)
     make_video(plain, title="Anden", published=False, days_old=10)
@@ -1909,7 +1907,7 @@ def test_weekly_reminders_about_unpublished_drafts(
 
 
 def test_a_last_warning_the_day_before_a_draft_is_deleted(
-    admin: Resident, admin2: Resident, member: Resident
+    admin: Account, admin2: Account, member: Account
 ) -> None:
     expiring = make_video(member, title="Sidste chance", published=False, days_old=89)
     make_video(member, title="Masser af tid", published=False, days_old=60)
@@ -1926,7 +1924,7 @@ def test_a_last_warning_the_day_before_a_draft_is_deleted(
     assert not notified(member, categories.GAHKFLIX_DRAFTS)  # the uploader is told once, as uploader
 
 
-def test_the_drafts_page_is_for_administrators(admin: Resident, open_gate: None, plain: Resident) -> None:
+def test_the_drafts_page_is_for_administrators(admin: Account, open_gate: None, plain: Account) -> None:
     make_video(plain, title="Halvfærdig", published=False, days_old=12)
     page = client_for(admin).get(reverse("gahkflix:drafts"))
     assert page.status_code == 200 and "Halvfærdig" in page.content.decode()
@@ -1944,7 +1942,7 @@ def _store_aged(key: str, days: float) -> str:
     return name
 
 
-def test_files_nothing_refers_to_are_swept_after_two_days(admin: Resident, admin2: Resident) -> None:
+def test_files_nothing_refers_to_are_swept_after_two_days(admin: Account, admin2: Account) -> None:
     video = make_video(admin, days_old=40)
     abandoned = _store_aged("gahkflix/0b7d/0c1e/original/aflyst.mp4", days=3)
     in_flight = _store_aged("gahkflix/0b7d/0c1f/original/undervejs.mp4", days=1)
@@ -1966,7 +1964,7 @@ def test_files_nothing_refers_to_are_swept_after_two_days(admin: Resident, admin
     assert all(storage.exists(name) for name in keep)
 
 
-def test_the_sweep_refuses_when_the_database_does_not_match_the_bucket(admin: Resident) -> None:
+def test_the_sweep_refuses_when_the_database_does_not_match_the_bucket(admin: Account) -> None:
     make_video(admin)
     stray = [_store_aged(f"gahkflix/{index:04x}/original/fremmed.mp4", days=10) for index in range(25)]
     result = services.sweep_orphans()
@@ -1974,7 +1972,7 @@ def test_the_sweep_refuses_when_the_database_does_not_match_the_bucket(admin: Re
     assert all(get_video_storage().exists(name) for name in stray)
 
 
-def test_a_refused_picture_proposal_does_not_leave_its_file_behind(admin: Resident, admin2: Resident) -> None:
+def test_a_refused_picture_proposal_does_not_leave_its_file_behind(admin: Account, admin2: Account) -> None:
     video = make_video(admin, days_old=40)
     services.propose(video, {"title": "Andet navn"}, admin2)
     key = services.store_picture(video, "thumbnail", jpeg_bytes())
@@ -1986,7 +1984,7 @@ def test_a_refused_picture_proposal_does_not_leave_its_file_behind(admin: Reside
 # --- Watching -----------------------------------------------------------------------------------
 
 
-def test_views_count_once_per_ten_minutes(admin: Resident) -> None:
+def test_views_count_once_per_ten_minutes(admin: Account) -> None:
     video = make_video(admin)
     now = timezone.now()
     assert services.record_view(video, admin, now)
@@ -1997,15 +1995,13 @@ def test_views_count_once_per_ten_minutes(admin: Resident) -> None:
     assert stats.views == 2 and stats.viewers == 1 and stats.peak >= 1
 
 
-def test_a_draft_is_not_counted(admin: Resident) -> None:
+def test_a_draft_is_not_counted(admin: Account) -> None:
     video = make_video(admin, published=False)
     response = client_for(admin).post(reverse("gahkflix:record_view", args=[video.pk]))
     assert response.json() == {"counted": False}
 
 
-def test_trending_ranks_by_unique_viewers_this_week(
-    admin: Resident, admin2: Resident, member: Resident
-) -> None:
+def test_trending_ranks_by_unique_viewers_this_week(admin: Account, admin2: Account, member: Account) -> None:
     popular = make_video(admin, title="Populær")
     quiet = make_video(admin, title="Stille")
     for resident in (admin, admin2, member):
@@ -2017,7 +2013,7 @@ def test_trending_ranks_by_unique_viewers_this_week(
     assert [video.title for video in services.trending()] == ["Populær", "Stille"]
 
 
-def test_resume_where_you_stopped(admin: Resident) -> None:
+def test_resume_where_you_stopped(admin: Account) -> None:
     video = make_video(admin, duration=600)
     client = client_for(admin)
     client.post(
@@ -2038,7 +2034,7 @@ def test_resume_where_you_stopped(admin: Resident) -> None:
     assert bad.status_code == 400
 
 
-def test_a_viewing_from_opening_the_player_to_the_end(admin: Resident) -> None:
+def test_a_viewing_from_opening_the_player_to_the_end(admin: Account) -> None:
     video = make_video(admin, duration=600)
     client = client_for(admin)
 
@@ -2069,7 +2065,7 @@ def test_a_viewing_from_opening_the_player_to_the_end(admin: Resident) -> None:
     assert "Åbnet i afspilleren" in page and "Gennemsnitlig set tid" in page and "69 % af videoen" in page
 
 
-def test_opening_the_player_again_soon_goes_on_with_the_same_viewing(admin: Resident) -> None:
+def test_opening_the_player_again_soon_goes_on_with_the_same_viewing(admin: Account) -> None:
     video = make_video(admin, duration=600)
     now = timezone.now()
     first = services.open_viewing(video, admin, now)
@@ -2078,7 +2074,7 @@ def test_opening_the_player_again_soon_goes_on_with_the_same_viewing(admin: Resi
     assert services.open_viewing(video, admin, now + timedelta(minutes=30)) != first
 
 
-def test_the_player_reports_only_on_its_own_viewing(admin: Resident, admin2: Resident) -> None:
+def test_the_player_reports_only_on_its_own_viewing(admin: Account, admin2: Account) -> None:
     video = make_video(admin, duration=600)
     someone_elses = services.open_viewing(video, admin2)
     own = services.open_viewing(video, admin)
@@ -2098,7 +2094,7 @@ def test_the_player_reports_only_on_its_own_viewing(admin: Resident, admin2: Res
     assert client.get(reverse("gahkflix:play", args=[draft.pk]), {"format": "json"}).json()["viewing"] is None
 
 
-def test_views_from_before_their_time_was_measured(admin: Resident) -> None:
+def test_views_from_before_their_time_was_measured(admin: Account) -> None:
     video = make_video(admin, duration=600)
     services.record_view(video, admin)  # as every view before the player reported its viewings
     viewing = services.open_viewing(video, admin, timezone.now() + timedelta(hours=1))
@@ -2111,7 +2107,7 @@ def test_views_from_before_their_time_was_measured(admin: Resident) -> None:
 # --- Browsing -----------------------------------------------------------------------------------
 
 
-def test_search_finds_titles_tags_credits_and_series(admin: Resident, plain: Resident) -> None:
+def test_search_finds_titles_tags_credits_and_series(admin: Account, plain: Account) -> None:
     series = Series.objects.create(title="Kollegiekanalen", created_by=admin)
     video = make_video(admin, title="Sommerfest", series=series, episode=1)
     services.apply_changes(
@@ -2134,7 +2130,7 @@ def test_search_finds_titles_tags_credits_and_series(admin: Resident, plain: Res
 
 
 def test_cast_pages_and_the_profile_strip(
-    admin: Resident, plain: Resident, monkeypatch: pytest.MonkeyPatch
+    admin: Account, plain: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     video = make_video(admin, title="Revy")
     CastMember.objects.create(video=video, resident=plain, name=plain.full_name, role="Hamlet")
@@ -2155,7 +2151,7 @@ def test_cast_pages_and_the_profile_strip(
     )
 
 
-def test_series_episodes_and_next_episode(admin: Resident) -> None:
+def test_series_episodes_and_next_episode(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     second = make_video(admin, title="To", series=series, season=1, episode=2)
     first = make_video(admin, title="En", series=series, season=1, episode=1)
@@ -2171,7 +2167,7 @@ def test_series_episodes_and_next_episode(admin: Resident) -> None:
     assert services.series_cover(series) == first
 
 
-def test_up_next_is_the_next_episode_else_a_film_not_yet_watched(admin: Resident, admin2: Resident) -> None:
+def test_up_next_is_the_next_episode_else_a_film_not_yet_watched(admin: Account, admin2: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     first = make_video(admin, title="En", series=series, season=1, episode=1, days_old=9)
     second = make_video(admin, title="To", series=series, season=1, episode=2, days_old=9)
@@ -2234,7 +2230,7 @@ def test_episode_labels_with_trailers_and_parts(
     assert video.is_trailer == (episode == 0)
 
 
-def test_episode_zero_is_accepted_as_a_trailer(admin: Resident) -> None:
+def test_episode_zero_is_accepted_as_a_trailer(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     video = make_video(admin, title="Teaser", series=series, season=1, episode=1)
     response = client_for(admin).post(
@@ -2250,7 +2246,7 @@ def test_episode_zero_is_accepted_as_a_trailer(admin: Resident) -> None:
 
 
 @pytest.mark.parametrize(("part", "accepted"), [("0", False), ("1", True), ("10", True), ("11", False)])
-def test_a_part_is_one_to_ten(admin: Resident, part: str, accepted: bool) -> None:
+def test_a_part_is_one_to_ten(admin: Account, part: str, accepted: bool) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     video = make_video(admin, series=series, season=1, episode=1)
     response = client_for(admin).post(
@@ -2265,7 +2261,7 @@ def test_a_part_is_one_to_ten(admin: Resident, part: str, accepted: bool) -> Non
         assert video.part is None
 
 
-def test_a_part_needs_an_episode_and_the_database_keeps_it_in_range(admin: Resident) -> None:
+def test_a_part_needs_an_episode_and_the_database_keeps_it_in_range(admin: Account) -> None:
     from django.db import IntegrityError, transaction
 
     series = Series.objects.create(title="Gangen", created_by=admin)
@@ -2281,7 +2277,7 @@ def test_a_part_needs_an_episode_and_the_database_keeps_it_in_range(admin: Resid
         Video(title="Revy", uploaded_by=admin, episode=1, part=11).full_clean()
 
 
-def test_the_edit_page_offers_parts_one_to_ten_in_roman_numerals(admin: Resident) -> None:
+def test_the_edit_page_offers_parts_one_to_ten_in_roman_numerals(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     video = make_video(admin, series=series, season=1, episode=1, part=2)
     page = client_for(admin).get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
@@ -2296,7 +2292,7 @@ def test_the_edit_page_offers_parts_one_to_ten_in_roman_numerals(admin: Resident
     assert other.pk
 
 
-def test_episode_numbers_are_unique_counting_the_part(admin: Resident) -> None:
+def test_episode_numbers_are_unique_counting_the_part(admin: Account) -> None:
     """Within a season, an episode number is used once without a part, or only in parts."""
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Trailer en", series=series, season=1, episode=0, part=1)
@@ -2324,7 +2320,7 @@ def test_episode_numbers_are_unique_counting_the_part(admin: Resident) -> None:
     assert client.post(url, details(video, series=series.pk, season=2, episode=1, part=1)).status_code == 302
 
 
-def test_trailers_and_parts_are_in_numeric_order_and_autoplay_follows_it(admin: Resident) -> None:
+def test_trailers_and_parts_are_in_numeric_order_and_autoplay_follows_it(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     two = make_video(admin, title="2", series=series, season=1, episode=2)
     one_b = make_video(admin, title="1.II", series=series, season=1, episode=1, part=2)
@@ -2346,7 +2342,7 @@ def test_trailers_and_parts_are_in_numeric_order_and_autoplay_follows_it(admin: 
     assert config.status_code == 200
 
 
-def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None:
+def test_series_and_video_pages_show_trailers_and_parts(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     trailer = make_video(admin, title="Første trailer", series=series, season=1, episode=0, part=1)
     make_video(admin, title="Anden trailer", series=series, season=1, episode=0, part=2)
@@ -2363,7 +2359,7 @@ def test_series_and_video_pages_show_trailers_and_parts(admin: Resident) -> None
     assert "S1:A1.II" in client.get(reverse("gahkflix:detail", args=[part.pk])).content.decode()
 
 
-def test_the_part_select_is_hidden_until_it_is_needed(admin: Resident) -> None:
+def test_the_part_select_is_hidden_until_it_is_needed(admin: Account) -> None:
     """Most episodes are in one piece: "Del" starts hidden, unless the video already has a part (the
     page's script also shows it once the episode number is taken in the season)."""
     series = Series.objects.create(title="Gangen", created_by=admin)
@@ -2380,7 +2376,7 @@ def test_the_part_select_is_hidden_until_it_is_needed(admin: Resident) -> None:
 
 
 def test_a_late_change_of_part_is_proposed_and_applied_with_it(
-    admin: Resident, admin2: Resident, member: Resident
+    admin: Account, admin2: Account, member: Account
 ) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     video = make_video(member, title="Pilot", series=series, season=1, episode=1, days_old=40)
@@ -2404,7 +2400,7 @@ def test_a_late_change_of_part_is_proposed_and_applied_with_it(
 
 
 def test_a_number_taken_while_a_proposal_waits_is_not_applied(
-    admin: Resident, admin2: Resident, member: Resident
+    admin: Account, admin2: Account, member: Account
 ) -> None:
     """The form checks the number when the change is proposed; approving it later checks again, so
     it never makes 1 beside 1.I."""
@@ -2424,7 +2420,7 @@ def test_a_number_taken_while_a_proposal_waits_is_not_applied(
     assert "S1:A1.I findes allerede i Gangen (Hele piloten)" in change.note
 
 
-def test_a_series_starts_with_its_first_episode_not_its_trailer(admin: Resident) -> None:
+def test_a_series_starts_with_its_first_episode_not_its_trailer(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Trailer", series=series, season=1, episode=0)
     first = make_video(admin, title="Pilot", series=series, season=1, episode=1)
@@ -2436,7 +2432,7 @@ def test_a_series_starts_with_its_first_episode_not_its_trailer(admin: Resident)
     assert services.series_cover(only_trailer) == trailer
 
 
-def test_a_series_card_counts_episodes_not_trailers_or_parts(admin: Resident) -> None:
+def test_a_series_card_counts_episodes_not_trailers_or_parts(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     for episode, part in [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (2, None)]:
         make_video(admin, title=f"{episode}.{part}", series=series, season=1, episode=episode, part=part)
@@ -2446,14 +2442,14 @@ def test_a_series_card_counts_episodes_not_trailers_or_parts(admin: Resident) ->
     assert ">3 afsnit<" in page
 
 
-def test_an_upcoming_trailer_is_marked_as_one(admin: Resident) -> None:
+def test_an_upcoming_trailer_is_marked_as_one(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Trailer", series=series, season=1, episode=0, premiere_at=evening(2))
     page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
     assert ">Trailer · Premiere<" in page
 
 
-def test_a_long_episode_number_may_break_after_its_dot(admin: Resident) -> None:
+def test_a_long_episode_number_may_break_after_its_dot(admin: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     make_video(admin, title="Lang", series=series, season=1, episode=999, part=8)
     page = client_for(admin).get(reverse("gahkflix:series", args=[series.pk])).content.decode()
@@ -2461,7 +2457,7 @@ def test_a_long_episode_number_may_break_after_its_dot(admin: Resident) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_part_migration_keeps_existing_episodes_unsuffixed(admin: Resident) -> None:
+def test_the_part_migration_keeps_existing_episodes_unsuffixed(admin: Account) -> None:
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
@@ -2490,7 +2486,7 @@ def test_the_part_migration_keeps_existing_episodes_unsuffixed(admin: Resident) 
     assert Video.objects.get(pk=film.pk).part is None
 
 
-def test_series_rules(open_gate: None, plain: Resident, make_resident: Callable[..., Resident]) -> None:
+def test_series_rules(open_gate: None, plain: Account, make_resident: Callable[..., Account]) -> None:
     client = client_for(plain)
     client.post(reverse("gahkflix:series_create"), {"title": "Sketches", "description": ""})
     series = Series.objects.get()
@@ -2507,7 +2503,7 @@ def test_series_rules(open_gate: None, plain: Resident, make_resident: Callable[
     assert ChangeRequest.objects.get().series == series
 
 
-def test_pages_render(admin: Resident, admin2: Resident) -> None:
+def test_pages_render(admin: Account, admin2: Account) -> None:
     series = Series.objects.create(title="Gangen", created_by=admin)
     video = make_video(admin, series=series, season=1, episode=1)
     services.apply_changes(video, {"tags": ["revy"]}, admin)
@@ -2558,7 +2554,7 @@ def dispatched(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]]:
     yield sent
 
 
-def test_a_stalled_encode_is_sent_again_then_given_up(admin: Resident, dispatched: list[int]) -> None:
+def test_a_stalled_encode_is_sent_again_then_given_up(admin: Account, dispatched: list[int]) -> None:
     video = make_video(admin, published=False)
     stalled = video.files.get()
     old = timezone.now() - timedelta(minutes=20)
@@ -2573,13 +2569,13 @@ def test_a_stalled_encode_is_sent_again_then_given_up(admin: Resident, dispatche
     assert stalled.state == FileState.FAILED
 
 
-def test_a_claimed_file_is_not_processed_twice(admin: Resident) -> None:
+def test_a_claimed_file_is_not_processed_twice(admin: Account) -> None:
     video = make_video(admin, published=False)
     VideoFile.objects.filter(video=video).update(state=FileState.PROCESSING)
     assert tasks.process_video_file(video.files.get().pk) is False
 
 
-def test_a_job_sent_again_after_its_worker_died_is_a_failed_job(admin: Resident) -> None:
+def test_a_job_sent_again_after_its_worker_died_is_a_failed_job(admin: Account) -> None:
     """Celery sends a killed worker's job again; it finds the file claimed under its own id."""
     video_file = make_video(admin, published=False).files.get()
     VideoFile.objects.filter(pk=video_file.pk).update(
@@ -2594,7 +2590,7 @@ def test_a_job_sent_again_after_its_worker_died_is_a_failed_job(admin: Resident)
     assert (video_file.state, video_file.attempts) == (FileState.PROCESSING, 1)
 
 
-def test_a_file_ffmpeg_refuses_is_a_failed_job(admin: Resident, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_file_ffmpeg_refuses_is_a_failed_job(admin: Account, monkeypatch: pytest.MonkeyPatch) -> None:
     upload(client_for(admin), mp4_bytes())  # committed; outside on_commit, its job is not sent
     video_file = VideoFile.objects.get()
 
@@ -2610,7 +2606,7 @@ def test_a_file_ffmpeg_refuses_is_a_failed_job(admin: Resident, monkeypatch: pyt
 
 
 def test_ffmpeg_stopped_by_a_signal_is_tried_again_not_blamed_on_the_file(
-    admin: Resident, monkeypatch: pytest.MonkeyPatch
+    admin: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upload(client_for(admin), mp4_bytes())
     video_file = VideoFile.objects.get()
@@ -2627,7 +2623,7 @@ def test_ffmpeg_stopped_by_a_signal_is_tried_again_not_blamed_on_the_file(
 
 
 def test_an_encode_past_its_time_limit_is_a_failed_job(
-    admin: Resident, monkeypatch: pytest.MonkeyPatch
+    admin: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upload(client_for(admin), mp4_bytes())
     video_file = VideoFile.objects.get()
@@ -2643,7 +2639,7 @@ def test_an_encode_past_its_time_limit_is_a_failed_job(
 
 
 def test_the_sound_is_the_track_with_most_channels_not_a_broken_first_one(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     """An old camera's MPEG: an AC3 track ffmpeg makes out as "0 channels" before its real sound.
     Taking the first track failed the whole encode."""
@@ -2655,7 +2651,7 @@ def test_the_sound_is_the_track_with_most_channels_not_a_broken_first_one(
 
 
 def test_text_subtitles_are_kept_as_webvtt_and_offered(
-    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, plain: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         upload(client_for(admin), subtitled_mkv_bytes(), name="film.mkv")
@@ -2696,7 +2692,7 @@ def test_text_subtitles_are_kept_as_webvtt_and_offered(
 
 
 def test_the_player_keeps_to_what_a_premiere_or_a_draft_may_show(
-    open_gate: None, admin: Resident, plain: Resident
+    open_gate: None, admin: Account, plain: Account
 ) -> None:
     """Before its premiere, and as a draft, a video plays only for its uploader and the
     administrators: its streams and subtitles too, no viewing is counted, and it is never the next
@@ -2745,7 +2741,7 @@ def test_the_player_keeps_to_what_a_premiere_or_a_draft_may_show(
     assert config["next"] is None or config["next"]["title"] not in ("Afsnit 2", "Kladden")
 
 
-def test_the_jobs_page_names_what_a_gahkflix_job_works_on(admin: Resident) -> None:
+def test_the_jobs_page_names_what_a_gahkflix_job_works_on(admin: Account) -> None:
     from residents.views_admin import Job, _add_task_context
 
     video = make_video(admin, title="Julefrokost")
@@ -2896,18 +2892,18 @@ def test_frame_times_are_spread_across_the_film() -> None:
 
 
 @pytest.fixture
-def neighbour(make_resident: Callable[..., Resident]) -> Resident:
+def neighbour(make_resident: Callable[..., Account]) -> Account:
     """A resident with access to GAHKFlix who is not in the film."""
     return make_resident(email="nabo@gahk.dk", first_name="Frida", last_name="Nielsen")
 
 
 @pytest.fixture
-def uploader(make_resident: Callable[..., Resident]) -> Resident:
+def uploader(make_resident: Callable[..., Account]) -> Account:
     """An uploader who is no administrator, so their rights are their own."""
     return make_resident(email="filmer@gahk.dk", first_name="Gorm", last_name="Jensen")
 
 
-def premiere_with_cast(owner: Resident, *cast: Resident, **fields: Any) -> Video:  # noqa: ANN401
+def premiere_with_cast(owner: Account, *cast: Account, **fields: Any) -> Video:  # noqa: ANN401
     """An upcoming premiere two days ahead, with a subtitle track, crediting `cast` (and somebody
     from outside, known only by name)."""
     fields.setdefault("premiere_at", evening(2))
@@ -2949,7 +2945,7 @@ def download_urls(video: Video) -> list[str]:
     return [reverse("gahkflix:download", args=[video.pk, variant]) for variant in ("hd", "original")]
 
 
-def can_watch(resident: Resident, video: Video) -> bool:
+def can_watch(resident: Account, video: Video) -> bool:
     """Whether every part of watching opens for `resident`; asserts it is all or nothing."""
     client = client_for(resident)
     opened = [client.get(url).status_code in (200, 302) for url in watch_urls(video)]
@@ -2961,14 +2957,14 @@ def can_watch(resident: Resident, video: Video) -> bool:
     return opened[0]
 
 
-def can_download(resident: Resident, video: Video) -> bool:
+def can_download(resident: Account, video: Video) -> bool:
     client = client_for(resident)
     got = [client.get(url).status_code in (200, 302) for url in download_urls(video)]
     assert len(set(got)) == 1, got
     return got[0]
 
 
-def test_cast_preview_is_off_by_default(admin: Resident) -> None:
+def test_cast_preview_is_off_by_default(admin: Account) -> None:
     from gahkflix.forms import VideoDetailsForm
 
     assert Video._meta.get_field("cast_preview").default is False
@@ -2985,7 +2981,7 @@ def test_cast_preview_is_off_by_default(admin: Resident) -> None:
 
 
 def test_the_cast_may_watch_an_upcoming_premiere_early(
-    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+    open_gate: None, uploader: Account, plain: Account, neighbour: Account
 ) -> None:
     video = premiere_with_cast(uploader, plain)
     assert video.is_upcoming and video.cast_preview
@@ -3006,9 +3002,7 @@ def test_the_cast_may_watch_an_upcoming_premiere_early(
     assert f'href="{detail}"' not in client_for(neighbour).get(reverse("gahkflix:home")).content.decode()
 
 
-def test_the_cast_gets_nothing_more_than_watching(
-    open_gate: None, uploader: Resident, plain: Resident
-) -> None:
+def test_the_cast_gets_nothing_more_than_watching(open_gate: None, uploader: Account, plain: Account) -> None:
     """No "Hent" — they are shown it, not handed it — no editing, no history, no statistics."""
     video = premiere_with_cast(uploader, plain)
     reader = client_for(plain)
@@ -3034,7 +3028,7 @@ def test_the_cast_gets_nothing_more_than_watching(
 
 
 def test_the_cast_may_not_watch_early_when_it_is_turned_off(
-    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+    open_gate: None, uploader: Account, plain: Account, neighbour: Account
 ) -> None:
     video = premiere_with_cast(uploader, plain, cast_preview=False)
     for resident in (plain, neighbour):
@@ -3045,7 +3039,7 @@ def test_the_cast_may_not_watch_early_when_it_is_turned_off(
     assert f'href="{detail}"' not in client_for(plain).get(reverse("gahkflix:home")).content.decode()
 
 
-def test_a_credit_by_name_only_opens_nothing(open_gate: None, uploader: Resident, plain: Resident) -> None:
+def test_a_credit_by_name_only_opens_nothing(open_gate: None, uploader: Account, plain: Account) -> None:
     """Somebody credited by name, not as a resident, is nobody's account — even if the name is theirs."""
     video = premiere_with_cast(uploader)
     CastMember.objects.create(video=video, resident=None, name=plain.full_name, role="Nisse")
@@ -3053,7 +3047,7 @@ def test_a_credit_by_name_only_opens_nothing(open_gate: None, uploader: Resident
 
 
 def test_the_cast_of_a_draft_or_a_binned_premiere_gets_nothing(
-    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+    open_gate: None, uploader: Account, admin: Account, plain: Account
 ) -> None:
     draft = premiere_with_cast(uploader, plain)
     Video.objects.filter(pk=draft.pk).update(published_at=None)
@@ -3072,7 +3066,7 @@ def test_the_cast_of_a_draft_or_a_binned_premiere_gets_nothing(
 
 
 def test_the_uploader_and_the_administrators_watch_a_premiere_either_way(
-    open_gate: None, uploader: Resident, admin: Resident, member: Resident, plain: Resident
+    open_gate: None, uploader: Account, admin: Account, member: Account, plain: Account
 ) -> None:
     for on in (True, False):
         video = premiere_with_cast(uploader, plain, cast_preview=on)
@@ -3082,7 +3076,7 @@ def test_the_uploader_and_the_administrators_watch_a_premiere_either_way(
 
 
 def test_at_its_premiere_everybody_watches_whatever_the_setting(
-    open_gate: None, uploader: Resident, plain: Resident, neighbour: Resident
+    open_gate: None, uploader: Account, plain: Account, neighbour: Account
 ) -> None:
     for on in (True, False):
         moment = evening(2)
@@ -3102,7 +3096,7 @@ def test_at_its_premiere_everybody_watches_whatever_the_setting(
 
 
 def test_the_uploader_turns_cast_preview_off_and_on_in_the_form(
-    open_gate: None, uploader: Resident, plain: Resident
+    open_gate: None, uploader: Account, plain: Account
 ) -> None:
     video = premiere_with_cast(uploader, plain)
     client = client_for(uploader)
@@ -3121,7 +3115,7 @@ def test_the_uploader_turns_cast_preview_off_and_on_in_the_form(
 
 
 def test_an_administrator_may_turn_cast_preview_off(
-    open_gate: None, uploader: Resident, admin: Resident, plain: Resident
+    open_gate: None, uploader: Account, admin: Account, plain: Account
 ) -> None:
     video = premiere_with_cast(uploader, plain)
     edit = reverse("gahkflix:edit", args=[video.pk])
@@ -3130,7 +3124,7 @@ def test_an_administrator_may_turn_cast_preview_off(
     assert video.cast_preview is False
 
 
-def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: Resident) -> None:
+def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: Account) -> None:
     """The box shows only with a premiere: a video saved without one keeps the setting it has, so
     giving it a premiere later starts from it."""
     video = make_video(uploader, released_on=date(2020, 1, 1), cast_preview=True)
@@ -3142,7 +3136,7 @@ def test_cast_preview_left_alone_without_a_premiere(open_gate: None, uploader: R
     assert video.cast_preview is True
 
 
-def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) -> None:
+def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Account) -> None:
     from gahkflix.views import describe
 
     video = make_video(admin, premiere_at=evening(2), cast_preview=True)
@@ -3152,7 +3146,7 @@ def test_a_late_proposal_carries_cast_preview(open_gate: None, admin: Resident) 
 
 
 def test_what_the_cast_fetches_early_is_never_cached(
-    open_gate: None, uploader: Resident, plain: Resident
+    open_gate: None, uploader: Account, plain: Account
 ) -> None:
     """Turning the preview off, or taking somebody out of the cast, holds from their next request:
     their browser keeps no banner, stream redirect or subtitles from before. The uploader's may."""
@@ -3172,7 +3166,7 @@ def test_what_the_cast_fetches_early_is_never_cached(
 
 
 def test_premiere_cards_ask_about_the_cast_once_per_page(
-    open_gate: None, uploader: Resident, plain: Resident
+    open_gate: None, uploader: Account, plain: Account
 ) -> None:
     from django.db import connection
     from django.test import RequestFactory
@@ -3191,7 +3185,7 @@ def test_premiere_cards_ask_about_the_cast_once_per_page(
 
 
 def test_the_pages_promise_the_cast_only_when_a_resident_is_in_it(
-    open_gate: None, uploader: Resident, plain: Resident
+    open_gate: None, uploader: Account, plain: Account
 ) -> None:
     named_only = premiere_with_cast(uploader)  # a credit by name only lets nobody in
     with_resident = premiere_with_cast(uploader, plain)
@@ -3203,7 +3197,7 @@ def test_the_pages_promise_the_cast_only_when_a_resident_is_in_it(
 
 
 def test_cast_preview_survives_a_form_drawn_again_without_a_premiere(
-    open_gate: None, uploader: Resident
+    open_gate: None, uploader: Account
 ) -> None:
     """The box is hidden without a premiere, so it is not sent: the form drawn again after an error
     shows what is stored, and ticking Premiere then does not turn it off."""
@@ -3287,7 +3281,7 @@ def test_subtitle_files_that_are_not_are_refused(content: bytes, name: str, mess
 
 
 def test_an_editor_adds_subtitles_and_viewers_play_them(
-    admin: Resident, plain: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, plain: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     video = make_video(admin)
     response = _post_subtitles(client_for(admin), video, SRT, title="Kommentarer")
@@ -3317,7 +3311,7 @@ def test_an_editor_adds_subtitles_and_viewers_play_them(
     assert not get_video_storage().exists(track.track.name)
 
 
-def test_only_editors_add_or_delete_subtitles(admin: Resident, plain: Resident, member: Resident) -> None:
+def test_only_editors_add_or_delete_subtitles(admin: Account, plain: Account, member: Account) -> None:
     video = make_video(admin)
     assert _post_subtitles(client_for(plain), video, SRT).status_code == 403
     assert not VideoSubtitle.objects.exists()
@@ -3334,7 +3328,7 @@ def test_only_editors_add_or_delete_subtitles(admin: Resident, plain: Resident, 
     assert client_for(admin).get(reverse("gahkflix:subtitle_upload", args=[video.pk])).status_code == 405
 
 
-def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) -> None:  # noqa: ANN401
+def test_bad_subtitle_uploads_say_why_in_danish(admin: Account, settings: Any) -> None:  # noqa: ANN401
     video = make_video(admin)
     client = client_for(admin)
     assert _errors(_post_subtitles(client, video, None)) == ["Vælg en undertekstfil."]
@@ -3355,7 +3349,7 @@ def test_bad_subtitle_uploads_say_why_in_danish(admin: Resident, settings: Any) 
     assert not video.events.filter(kind=VideoEvent.Kind.EDITED).exists()
 
 
-def test_the_files_own_subtitles_cannot_be_deleted_and_the_count_is_capped(admin: Resident) -> None:
+def test_the_files_own_subtitles_cannot_be_deleted_and_the_count_is_capped(admin: Account) -> None:
     video = make_video(admin)
     assert video.file is not None
     own = VideoSubtitle(file=video.file, position=0, language="eng")
@@ -3373,7 +3367,7 @@ def test_the_files_own_subtitles_cannot_be_deleted_and_the_count_is_capped(admin
 
 
 def test_uploaded_subtitles_go_on_with_a_new_version(
-    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+    admin: Account, django_capture_on_commit_callbacks: Callable[..., Any]
 ) -> None:
     client = client_for(admin)
     with django_capture_on_commit_callbacks(execute=True):
@@ -3479,7 +3473,7 @@ def test_the_language_is_found_in_the_file_then_its_name_and_never_guessed() -> 
 
 
 def test_the_language_comes_from_the_file_and_the_editor_is_asked_only_when_it_does_not(
-    admin: Resident, plain: Resident, member: Resident
+    admin: Account, plain: Account, member: Account
 ) -> None:
     video = make_video(admin)
     client = client_for(admin)
@@ -3535,7 +3529,7 @@ def test_the_language_comes_from_the_file_and_the_editor_is_asked_only_when_it_d
 # --- New videos within a day of one another: one notification ----------------------------------
 
 
-def come_out(owner: Resident, title: str, at: datetime, capture: Callable[..., Any], **fields: Any) -> Video:  # noqa: ANN401
+def come_out(owner: Account, title: str, at: datetime, capture: Callable[..., Any], **fields: Any) -> Video:  # noqa: ANN401
     """A video out at `at` (published then, or at its premiere then), announced as the sweep would."""
     video = make_video(owner, title=title, **fields)
     Video.objects.filter(pk=video.pk).update(published_at=fields.get("published_at", at))
@@ -3552,8 +3546,8 @@ def window_start() -> datetime:
 
 
 def test_videos_out_within_a_day_of_the_first_are_one_notification(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     window_start: datetime,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
@@ -3590,8 +3584,8 @@ def test_videos_out_within_a_day_of_the_first_are_one_notification(
 
 
 def test_three_or_more_new_videos_name_the_newest_and_count_the_rest(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     window_start: datetime,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
@@ -3604,8 +3598,8 @@ def test_three_or_more_new_videos_name_the_newest_and_count_the_rest(
 
 
 def test_a_premiere_joins_the_window_it_comes_out_in(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     window_start: datetime,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
@@ -3629,8 +3623,8 @@ def test_a_premiere_joins_the_window_it_comes_out_in(
 
 
 def test_announcing_a_video_again_does_not_add_it_twice(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     window_start: datetime,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
@@ -3647,8 +3641,8 @@ def test_announcing_a_video_again_does_not_add_it_twice(
 
 
 def test_the_uploader_is_told_only_about_the_others_in_the_window(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     window_start: datetime,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
@@ -3661,8 +3655,8 @@ def test_the_uploader_is_told_only_about_the_others_in_the_window(
 
 
 def test_a_video_made_a_draft_again_leaves_the_others_in_the_notification(
-    admin: Resident,
-    admin2: Resident,
+    admin: Account,
+    admin2: Account,
     django_capture_on_commit_callbacks: Callable[..., Any],
 ) -> None:
     start = (timezone.now() - timedelta(hours=5)).replace(microsecond=0)

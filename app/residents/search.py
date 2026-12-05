@@ -22,10 +22,10 @@ def matching(qs: QuerySet[Residency], query: str) -> QuerySet[Residency]:
     """`qs` narrowed to the residencies matching every word of `query` (unchanged for a blank one)."""
     for word in words(query):
         match = (
-            Q(resident__first_name__icontains=word)
-            | Q(resident__last_name__icontains=word)
+            Q(resident__person__first_name__icontains=word)
+            | Q(resident__person__last_name__icontains=word)
             | Q(resident__study__icontains=word)
-            | Q(resident__email__icontains=word)
+            | Q(resident__person__account__email__icontains=word)
             | Q(workgroup__name__icontains=word)
         )
         if word.isdigit():

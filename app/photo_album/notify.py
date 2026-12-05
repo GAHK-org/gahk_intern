@@ -11,7 +11,7 @@ from django.utils.formats import date_format
 from notifications import categories
 from notifications.categories import Importance
 from notifications.services import notify, notify_grouped
-from residents.models import Resident
+from residents.models import Account
 
 from . import access
 from .models import Album, AlbumImport
@@ -66,7 +66,7 @@ def _album_url(album: Album) -> str:
     return reverse("photo_album:detail", args=[album.pk])
 
 
-def approval_requested(uploader: Resident, album: Album) -> None:
+def approval_requested(uploader: Account, album: Album) -> None:
     """A request has started: a new album, or a first upload awaiting approval to an album tree.
 
     `album` is the one made or uploaded to. One row per member of Fotogruppen, which the next
@@ -112,7 +112,7 @@ def approvals_waiting(requests: "list[Request]", *, urgent: bool) -> None:
 
 
 def approval_decided(
-    uploader: Resident, request: "Request", decision: "Decision", *, note: str, rejected: bool = False
+    uploader: Account, request: "Request", decision: "Decision", *, note: str, rejected: bool = False
 ) -> None:
     """Tell the uploader how their request was decided, with the approver's note if there is one."""
     root = decision.root
