@@ -20,6 +20,7 @@ import "./events"; // begivenheder guest-list picker (no-op elsewhere)
 import "./findable-select"; // the alumneliste editor's selects, findable with Ctrl+F (no-op elsewhere)
 import "./reparationer"; // reparationer kanban drag-and-drop (no-op elsewhere)
 import "./mention"; // @-mention picker on every [data-mentionable] field (no-op without one)
+import "./drafts"; // a new or edited event or post kept as a draft in this browser (no-op elsewhere)
 import "./imageviewer"; // full-screen picture viewer: opslagstavlen, Den Hurtige
 import "./photo-album"; // photo album gallery viewer (no-op outside album pages)
 import "./photo-album-approval"; // the photo album's approval page (no-op elsewhere)

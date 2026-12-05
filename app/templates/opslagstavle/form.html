@@ -13,7 +13,13 @@
 
   <form method="post" class="card-flat card-pad board-compose" id="js-md-editor"
         action="{% if notice %}{% url 'opslagstavle:edit' notice.pk %}{% else %}{% url 'opslagstavle:create' %}{% endif %}"
-        data-upload-url="{% url 'opslagstavle:upload_image' %}">
+        data-upload-url="{% url 'opslagstavle:upload_image' %}"
+        data-draft="{{ draft_scope }}" data-draft-user="{{ user.pk }}" data-draft-noun="opslaget"
+        {% if form.is_bound %}data-draft-bound{% endif %}>
+    {% comment %}
+      data-draft*: the draft this form keeps in the author's browser while it is written, so a reload
+      or a closed tab loses nothing (frontend/src/drafts.ts, core/drafts.py).
+    {% endcomment %}
     {% csrf_token %}{% send_token %}
     {% if form.non_field_errors %}
       <div class="errorlist">{{ form.non_field_errors }}</div>
@@ -38,9 +44,9 @@
       of the places they do. The only JS on this page is the toolbar and the image upload.
     {% endcomment %}
     <div class="md-tabs">
-      <input type="radio" name="md-tab" id="md-tab-write" checked>
+      <input type="radio" name="md-tab" id="md-tab-write" checked data-draft-skip>
       <label class="md-tab" for="md-tab-write">Skriv</label>
-      <input type="radio" name="md-tab" id="md-tab-preview">
+      <input type="radio" name="md-tab" id="md-tab-preview" data-draft-skip>
       <label class="md-tab" for="md-tab-preview"
              hx-post="{% url 'opslagstavle:preview' %}"
              hx-include="#{{ form.body.id_for_label }}"
@@ -120,7 +126,8 @@
 
     <div class="flex items-center gap-3 mt-4">
       <button type="submit" class="btn">{% if notice %}Gem ændringer{% else %}Slå op{% endif %}</button>
-      <a href="{% if notice %}{% url 'opslagstavle:detail' notice.pk %}{% else %}{% url 'opslagstavle:board' %}{% endif %}">Annullér</a>
+      <a data-draft-discard href="{% if notice %}{% url 'opslagstavle:detail' notice.pk %}{% else %}{% url 'opslagstavle:board' %}{% endif %}">Annullér</a>
+      <span class="muted text-sm" data-draft-status aria-live="polite"></span>
     </div>
   </form>
 
