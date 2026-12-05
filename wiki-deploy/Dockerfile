@@ -15,7 +15,7 @@
 # AFTER DEPLOYING A NEW MINOR VERSION, run the schema migration once (back up the DB first):
 #     docker exec -u www-data <container> php maintenance/run.php update --quick
 
-FROM mediawiki:1.43.11
+FROM mediawiki:1.43.12
 
 # pdo_pgsql: GahkAuthLogin authenticates against the Django app's PostgreSQL (residents_resident)
 # instead of a frozen copy of the retired intern_alumne table, so a password reset in the app takes
