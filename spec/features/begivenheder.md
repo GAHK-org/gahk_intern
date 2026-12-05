@@ -377,6 +377,20 @@ What the format decisions are, and why:
   link, since Google and Outlook never show `URL:`. A calendar has no more use for `**bold**` than a
   lock screen does, and `X-ALT-DESC` is Outlook-only.
 
+## Audit trail
+
+- Creating, editing, cancelling and deleting an event, its guest list, every ja and nej (and whom a
+  nej let in from the venteliste), and comments posted, answered and deleted are in the audit trail
+  (audit-trail.md). A reply names the comment it answers; deleting a comment records its replies
+  going with it. The same answer given twice records nothing. The calendar address is the calendar
+  subscription's (calendar-subscription.md).
+- An event deleted by the purge keeps its lines in the trail, with its answers and comments.
+- The purge is one event, by nobody, with how many events it removed. A page load whose purge finds
+  nothing records nothing.
+- Left out: reactions on comments (as everywhere).
+- Left out, as bookkeeping kept by code: the calendar SEQUENCE, the "Redigeret" stamp, the deadline
+  reminder's marker, and when an answer was given (the event has the time).
+
 ## Decisions and rejected alternatives
 
 | Decision | Rejected alternative, and why it lost |
