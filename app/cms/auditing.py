@@ -45,6 +45,9 @@ trail.register(
         "body": "Tekst",
         "background_image": "Baggrundsbillede",
         "description": "Beskrivelse",
+        # A typed page's texts (cms.page_types); the change log shows each one on its own line.
+        "fields": "Faste felter",
+        "page_type": "Sidetype",
     },
 )
 trail.register(
