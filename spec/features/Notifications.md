@@ -18,7 +18,13 @@ Now there is one `notifications` app that owns all of it:
 Some notifications are both in-app and push; some are **push only** (see Categories).
 
 Features decide **who** is told and **with what wording**; they call
-`notifications.services.notify(...)` or `notify_grouped(...)` and never deal with delivery.
+`notifications.services.notify(...)` or `notify_grouped(...)` and never deal with delivery. What is
+no longer true is taken back with `withdraw(url=…, category_in=…)`, which also refreshes the open
+bells it was in; a withdrawn row is gone from the dropdown and both tabs, whether it was unread,
+read or done. `group_key=""` narrows it to ungrouped rows, so it never deletes a collected row that
+still names other things; one item comes out of those with `withdraw_collected` (see Grouping), which
+refreshes the bells too. A push already shown cannot be taken back. Features never delete rows
+themselves.
 `core.push` is the transport only (VAPID/pywebpush, device bookkeeping, daily delivery counters).
 
 ## Categories
@@ -224,7 +230,9 @@ og 2 andre". A window opens when a video comes out (its publishing, or its premi
 one) with no window open, and holds every video out before it is 24 hours old: 23:59:59 after the first
 joins it, exactly 24 hours after opens the next. A row holds only what that resident was told (an
 uploader is not told about their own video), a video already in it is not added or pushed again, and a
-video taken back (`withdraw_collected`) leaves the others in it, quietly. A single video keeps its own
+video taken back (`withdraw_collected`) leaves the others in it, quietly. Its cast's notifications,
+and any ungrouped `gahkflix.new` row for it from before videos were collected, are taken back with
+`withdraw(…, group_key="")`; both refresh the open bells. A single video keeps its own
 title ("Premiere på GAHKFlix: …" for a premiere) and link; two or more link to GAHKFlix's front page.
 
 ## Settings page — `/notifikationer/indstillinger`
