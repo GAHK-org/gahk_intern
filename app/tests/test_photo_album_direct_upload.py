@@ -290,6 +290,34 @@ def test_a_file_sent_to_the_bucket_is_refused_as_loudly_as_one_sent_with_the_for
 
 
 @pytest.mark.django_db
+def test_a_commit_sent_again_leaves_the_photo_it_stored_alone(
+    client: Client, bucket: Stubber, make_resident: Callable[..., Resident]
+) -> None:
+    """A retry or a double submit of a commit that went through: the ticket is still good, but its
+    key is now the stored item's original, and must not be deleted as a duplicate (NET-34)."""
+    resident = make_resident()
+    album = Album.objects.create(folder="2004", name="Fest")
+    client.force_login(resident)
+    content = jpeg_bytes()
+    ticket, key = _begin_media(client, album, "IMG 1.JPG", len(content))
+    _arrived(bucket, key, content)
+    assert _commit(client, album, ticket).status_code == 201
+
+    bucket.add_response("head_object", {"ContentLength": len(content)}, {"Bucket": "test-bucket", "Key": key})
+    again = _commit(client, album, ticket)  # the bucket stub refuses any delete_object
+
+    assert again.status_code == 201
+    assert again.json() == {"uploaded": 1, "skipped": [], "warnings": []}
+    assert Media.objects.get().original.name == key
+
+    # Nor when the same ticket is sent to another album.
+    bucket.add_response("head_object", {"ContentLength": len(content)}, {"Bucket": "test-bucket", "Key": key})
+    other = Album.objects.create(folder="2004", name="Andet album")
+    assert _commit(client, other, ticket).status_code == 400
+    assert Media.objects.get().original.name == key
+
+
+@pytest.mark.django_db
 def test_a_duplicate_sent_to_the_bucket_is_skipped_and_removed(
     client: Client, bucket: Stubber, make_resident: Callable[..., Resident]
 ) -> None:
