@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load gahkflix %}
+{% load gahkflix board_extras %}
 {% block title %}{{ subject.full_name }} - GAHK Intern{% endblock %}
 {% block content %}
   <div class="page-head">
@@ -82,7 +82,7 @@
           <ul style="list-style:none;padding:0;margin:0">
             {% for notice in recent_notices %}
               <li style="padding:.5rem 0; border-bottom:1px solid var(--border)">
-                <a href="{% url 'opslagstavle:detail' notice.pk %}">{{ notice.body|truncatechars:80 }}</a>
+                <a href="{% url 'opslagstavle:detail' notice.pk %}">{{ notice.body|markdown_plain|truncatechars:80 }}</a>
                 <span class="muted" style="display:block;font-size:.8rem">{{ notice.created_at|date:"d. N Y" }}</span>
               </li>
             {% endfor %}

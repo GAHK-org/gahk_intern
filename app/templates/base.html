@@ -16,7 +16,15 @@
   <link rel="manifest" href="{% static 'manifest.json' %}">
   <script src="{% static 'dist/app.js' %}" defer></script>
 </head>
-<body class="{% block body_class %}{% endblock %}" x-data="{ sidebar: false }" @pageshow.window="sidebar = false"{% if user.is_authenticated %} data-mention-lookup="{% url 'mention_lookup' %}"{% endif %}>
+{% comment %}
+  sidebar: the phone menu (the drawer) is open. narrow: the screen is narrow enough for the drawer; the
+  closed drawer is then inert, so Tab never walks through its links while they are off screen. Esc,
+  the backdrop and its Luk button close it, and focus goes back to the burger.
+{% endcomment %}
+<body class="{% block body_class %}{% endblock %}" x-data="{ sidebar: false, narrow: false }"
+      x-init="const mq = matchMedia('(max-width:960px)'); narrow = mq.matches; mq.addEventListener('change', e => { narrow = e.matches; sidebar = false })"
+      @pageshow.window="sidebar = false"
+      @keydown.escape.window="if (sidebar) { sidebar = false; $refs.burger.focus() }"{% if user.is_authenticated %} data-mention-lookup="{% url 'mention_lookup' %}"{% endif %}>
   {# Icon sprite: referenced from the sidebar via <use href="#i-…">. Stroke inherits the item colour. #}
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
@@ -121,12 +129,14 @@
   {# Not logged in (/install, the one page here that is public), there is no menu to show. #}
   <div class="app{% if not user.is_authenticated %} app-no-nav{% endif %}">
     <div class="brandcell">
+      {# On a phone the brand and the top bar share one row: burger, logo, then the top bar's buttons. #}
+      <button type="button" class="hamburger" x-ref="burger" aria-label="Menu" aria-controls="hovedmenu" :aria-expanded="sidebar"
+              @click="sidebar = !sidebar; if (sidebar) $nextTick(() => $refs.nav.querySelector('a')?.focus())">☰</button>
       <img class="logo" src="{% static 'legacy/image/elements/logo.png' %}" alt="" width="34" height="34">
       <a class="wordmark" href="{% url 'dashboard' %}"><b>GAHK</b><span>Intern</span></a>
     </div>
 
     <header class="topbar">
-      <button class="hamburger" @click="sidebar = !sidebar" aria-label="Menu">☰</button>
       {% comment %}
         The site-wide search (search app): suggestions drop down as you type (htmx, with the arrow keys
         handled by frontend/src/search.ts), Enter opens every result. Not before logging in. The kitchen
@@ -198,8 +208,9 @@
       </div>
     </header>
 
-    <nav class="sidebar" :class="{ 'is-open': sidebar }" aria-label="Hovedmenu">
+    <nav class="sidebar" id="hovedmenu" x-ref="nav" :class="{ 'is-open': sidebar }" :inert="narrow && !sidebar" aria-label="Hovedmenu">
       {% if user.is_authenticated %}
+        <button type="button" class="sidebar-close" @click="sidebar = false; $refs.burger.focus()">Luk menu <span aria-hidden="true">×</span></button>
         {% for section, items in nav_intern %}
           <div class="nav-label">{{ section }}</div>
           {% for url, label, icon in items %}
@@ -208,7 +219,7 @@
               entry also writes its name as the red wordmark of GAHKFlix's header (.flix-logo); it is
               still the link's text, "GAHKFlix", as every other entry's name is.
             {% endcomment %}
-            <a class="nav-item{% if icon == 'gahkflix' %} nav-item-flix{% endif %}{% if url == active_nav_url %} active{% endif %}" href="{{ url }}"{% if '://' in url %} target="_blank" rel="noopener"{% endif %}>
+            <a class="nav-item{% if icon == 'gahkflix' %} nav-item-flix{% endif %}{% if url == active_nav_url %} active{% endif %}" href="{{ url }}"{% if url == active_nav_url %} aria-current="page"{% endif %}{% if '://' in url %} target="_blank" rel="noopener"{% endif %}>
               <svg class="ni" aria-hidden="true"><use href="#i-{{ icon }}"></use></svg>{% if icon == 'gahkflix' %}<span class="nav-flix-wordmark">{{ label }}</span>{% else %}{{ label }}{% endif %}
             </a>
           {% endfor %}

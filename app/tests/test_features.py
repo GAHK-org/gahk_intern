@@ -1065,3 +1065,20 @@ def test_directory_rows_fragment_has_sortable_headers(make_resident: Callable) -
     assert "Frag Menter" in html  # rows present
     assert "sort=vaerelse" in html  # a sortable header link is present
     assert 'name="sort"' in html and 'value="navn"' in html  # hidden sort state for the search box
+
+
+@pytest.mark.django_db
+def test_another_residents_profile_lights_up_the_alumneliste(make_resident: Callable) -> None:
+    """Someone else's profile is reached from the Alumneliste, so that entry is the active one (it
+    used to be the Dashboard), and the active entry says so to a screen reader too."""
+    me = make_resident(email="nav-me@gahk.dk")
+    other = make_resident(email="nav-other@gahk.dk")
+    c = Client()
+    c.force_login(me)
+
+    r = c.get(f"/beboer/{other.pk}/profil")
+    assert r.context["active_nav_url"] == "/alumneliste/"
+    assert 'href="/alumneliste/" aria-current="page"' in r.content.decode()
+
+    assert c.get(f"/beboer/{me.pk}/profil").context["active_nav_url"] == f"/beboer/{me.pk}/profil"
+    assert c.get("/beboer/min-profil/rediger").context["active_nav_url"] == f"/beboer/{me.pk}/profil"

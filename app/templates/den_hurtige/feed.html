@@ -56,7 +56,7 @@
         already used for reply threads and the emoji picker, and is dismissed by the same
         click-away handler in frontend/src/feed.ts.
       {% endcomment %}
-      <h1 class="sr-only">{{ channel.name }} — Den Hurtige</h1>
+      <h1 class="sr-only">{% if channel.name == "Den Hurtige" %}Den Hurtige{% else %}{{ channel.name }} — Den Hurtige{% endif %}</h1>
       {% if tabs|length > 1 %}
         <details class="channel-picker">
           <summary>

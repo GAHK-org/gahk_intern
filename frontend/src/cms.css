@@ -7,8 +7,15 @@
 .cms h3 { margin: 0; }
 
 /* --- tabs ------------------------------------------------------------------------------------ */
-.cms-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); margin: -6px 0 18px;
-  scrollbar-width: thin; }
+/* overflow-y: hidden, or the tabs' -1px bottom margin (which lays the current tab's underline over the
+   row's border) made the row a pixel too tall for itself, and desktop browsers drew a scroll bar.
+   The sideways scroll bar is hidden too: the faded edge (cms.ts) is the cue that more tabs follow. */
+.cms-tabs { display: flex; gap: 4px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--border); margin: -6px 0 18px;
+  scrollbar-width: none; }
+.cms-tabs::-webkit-scrollbar { display: none; }
+.cms-tabs.has-more-end { mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
+.cms-tabs.has-more-start { mask-image: linear-gradient(90deg, transparent, #000 48px); }
+.cms-tabs.has-more-start.has-more-end { mask-image: linear-gradient(90deg, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 .cms-tabs a { flex: none; padding: 9px 12px; font-size: 14px; font-weight: 600; color: var(--muted); text-decoration: none;
   border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .cms-tabs a:hover { color: var(--green-700); }
