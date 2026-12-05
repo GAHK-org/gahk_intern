@@ -52,6 +52,8 @@ class NoticeForm(forms.ModelForm):
                     "maxlength": MAX_BODY_CHARS,
                     "placeholder": "Skriv med Markdown. Brug knapperne ovenfor, eller skriv **fed**.",
                     "data-mentionable": "",
+                    # The visual editor (frontend/src/post-editor.ts); the body stays Markdown.
+                    "data-post-editor": "",
                 }
             ),
         }

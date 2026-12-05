@@ -670,6 +670,42 @@ def test_the_composer_draws_the_widgets_the_body_embeds(beboer: Resident) -> Non
     assert album_widgets(nothing) == []
 
 
+def test_the_visual_editor_draws_a_widget_from_its_embed_alone(beboer: Resident) -> None:
+    """The visual editor (frontend/src/post-editor.ts) draws each widget in the text by posting its
+    embed alone here, and takes the first `.board-embed`'s contents; its own "Fjern" replaces the
+    `data-embed-remove` button, and "Vælg billeder" (`data-embed-feature`) is the composer's. That is
+    the contract asserted: the JavaScript itself has no test runner here."""
+    party = album()
+
+    drawn = client_for(beboer).post(BOARD + "indlejret", {"body": embed(party)}).content.decode()
+
+    assert drawn.count('<div class="board-embed">') == 1
+    assert len(album_widgets(drawn)) == 1
+    assert f'data-embed-remove="album:{party.pk}"' in drawn
+    assert f'data-embed-feature="album:{party.pk}"' in drawn
+
+
+def test_the_composer_keeps_its_markdown_textarea_under_the_visual_editor(beboer: Resident) -> None:
+    """The visual editor mounts on the composer's own textarea, which stays the form field and holds
+    the post's Markdown exactly as stored: without JavaScript, or in its Markdown mode, the composer
+    is what it always was. The form says where the editor draws its widgets."""
+    party = album()
+    notice = post(beboer, f"**Hej** @[Bo](1)\n\n{embed(party)}")
+
+    html = client_for(beboer).get(BOARD + f"{notice.pk}/rediger").content.decode()
+
+    tag, held = textarea(html)
+    assert 'name="body"' in tag
+    assert "data-post-editor" in tag
+    assert "data-mentionable" in tag
+    assert held.strip() == f"**Hej** @[Bo](1)\n\n![Julefrokost 2026](album:{party.pk})"
+    assert 'data-embedded-url="/opslagstavle/indlejret"' in html
+    # The Markdown toolbar and its help, shown in Markdown mode.
+    assert 'class="md-toolbar"' in html
+    assert "data-md-image" in html
+    assert "data-post-editor-source" in html
+
+
 def test_the_preview_tab_draws_the_widgets_where_they_stand(beboer: Resident) -> None:
     party = album()
 
