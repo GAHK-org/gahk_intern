@@ -256,20 +256,27 @@ def notices(request: HttpRequest, query: Query, limit: int) -> Section | None:
 
 
 def events(request: HttpRequest, query: Query, limit: int) -> Section | None:
-    """Only what the events list would show this reader: open events and the private ones they
-    organise or are invited to (events.access.visible_to), not yet over. A private event's title is
-    itself the secret, so this never starts from Event.objects."""
+    """Only events this reader may open: open events and the private ones they organise or are
+    invited to (events.access.visible_to). A private event's title is itself the secret, so this
+    never starts from Event.objects.
+
+    Coming ones first, soonest first; then held ones, newest first. Open events are kept after they
+    are held (the house's record of what happened), so "sommerfest" should find last year's too —
+    the same order as reparationer's open-then-archived."""
     from events import access
 
     if not access.request_allowed(request):
         return None
-    found = access.visible_to(current_resident(request)).upcoming()
+    visible = access.visible_to(current_resident(request))
     for word in query.words:
-        found = found.filter(
+        visible = visible.filter(
             Q(title__icontains=word) | Q(description__icontains=word) | Q(location__icontains=word)
         )
+    found = list(visible.upcoming()[: limit + 1])
+    if len(found) <= limit:
+        found += visible.past()[: limit + 1 - len(found)]
     hits = []
-    for event in found[: limit + 1]:
+    for event in found:
         detail = [_date(event.starts_at)]
         if event.location:
             detail.append(event.location)
