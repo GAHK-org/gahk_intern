@@ -6,6 +6,8 @@ atomic multi-row submit (application + priorities + orlov), detail visible to ow
 DELETE spanned all months). `indstilling` is the admin role; members must give at least one priority.
 """
 
+from collections.abc import Mapping
+from datetime import date
 from typing import NamedTuple, TypedDict
 
 from django.contrib import messages
@@ -114,6 +116,41 @@ def computed_orlov_months(resident: Resident) -> int:
     return (active - move_in + 1) - len(present)  # window length minus months actually on the list
 
 
+STUDY_YEARS_AHEAD = 9  # the study-end year dropdown offers this year and the next eight
+
+
+def study_years(today: date) -> range:
+    return range(today.year, today.year + STUDY_YEARS_AHEAD)
+
+
+def validated_k_inputs(
+    params: Mapping[str, str], *, move_in: int, target: int, today: date
+) -> tuple[int, int] | str:
+    """Parse and bound the kvotient inputs (study end, orlov) from a submit or a live preview.
+
+    Returns (done_studying_index, orlov_months), or a Danish error message. The bounds keep K honest:
+    orlov can't be negative (that would add months lived, NET-36) or exceed the months lived since
+    move-in, and the study end must be in the form's year range and no earlier than the move month,
+    so b >= 0 and the denominator a+b+12 can't shrink towards 1."""
+    try:
+        dy, dm = int(params["done_year"]), int(params["done_month"])
+    except (KeyError, ValueError):
+        return "Udfyld måneder korrekt."
+    if dy not in study_years(today) or not 1 <= dm <= 12:
+        return "Vælg en gyldig måned og et gyldigt år for studieslut."
+    done = month_index(dy, dm)
+    if done < target:
+        return f"Studieslut kan ikke ligge før {month_label(target).lower()}, hvor værelserne fordeles."
+    try:
+        orlov = int(params.get("orlov_months") or 0)
+    except ValueError:
+        return "Orlov skal være et helt antal måneder."
+    max_orlov = max(0, target - move_in)  # can't have been on leave longer than you've lived here
+    if not 0 <= orlov <= max_orlov:
+        return f"Orlov skal være mellem 0 og {max_orlov} måneder."
+    return done, orlov
+
+
 @login_required
 def soeg(request: HttpRequest) -> HttpResponse:
     resident = current_resident(request)
@@ -153,7 +190,7 @@ def soeg(request: HttpRequest) -> HttpResponse:
         "offered_rooms": offered_rooms,
         "target_month": target,
         "months": month_choices(),
-        "study_years": range(today.year, today.year + 9),
+        "study_years": study_years(today),
         "existing": existing,
         "existing_done_month": done_month,
         "existing_done_year": done_year,
@@ -165,22 +202,23 @@ def soeg(request: HttpRequest) -> HttpResponse:
         "kv": initial_kv,
     }
     if request.method == "POST":
-        try:
-            dy, dm = int(request.POST["done_year"]), int(request.POST["done_month"])
-        except (KeyError, ValueError):
-            messages.error(request, "Udfyld måneder korrekt.")
-            return render(request, "soegvaerelse/apply.html", ctx)
-        orlov_months = int(request.POST.get("orlov_months") or 0)
-        room_ids = [int(r) for r in request.POST.getlist("priority") if r]
-        if not room_ids:
-            messages.error(request, "Vælg mindst én prioritet.")
-            return render(request, "soegvaerelse/apply.html", ctx)
         if not resident.move_in_date:
             messages.error(request, "Din indflytningsdato mangler - kontakt indstillingen.")
             return render(request, "soegvaerelse/apply.html", ctx)
-
         move_in = month_index(resident.move_in_date.year, resident.move_in_date.month)
-        done = month_index(dy, dm)
+        parsed = validated_k_inputs(request.POST, move_in=move_in, target=target, today=today)
+        if isinstance(parsed, str):
+            messages.error(request, parsed)
+            return render(request, "soegvaerelse/apply.html", ctx)
+        done, orlov_months = parsed
+        try:
+            room_ids = [int(r) for r in request.POST.getlist("priority") if r]
+        except ValueError:
+            room_ids = []
+        if not room_ids:
+            messages.error(request, "Vælg mindst én prioritet.")
+            return render(request, "soegvaerelse/apply.html", ctx)
+
         k = compute_k(move_in, done, target, orlov_months)
         with transaction.atomic():
             # One application per resident per round: overwrite the existing one instead of stacking a
@@ -215,18 +253,15 @@ def kvotient(request: HttpRequest) -> HttpResponse:
     resident = current_resident(request)
     target = month_index(*next_period())
     ctx: dict[str, object] = {"has_move_in": bool(resident.move_in_date), "kv": None, "target": target}
-    if resident.move_in_date:
-        try:
-            dy, dm = int(request.GET["done_year"]), int(request.GET["done_month"])
-        except (KeyError, ValueError):
-            dy = dm = 0  # fields not filled in yet → show the "fill in" hint
-        if dy and dm:
-            try:
-                orlov = max(0, int(request.GET.get("orlov_months") or 0))
-            except ValueError:
-                orlov = 0
-            move_in = month_index(resident.move_in_date.year, resident.move_in_date.month)
-            ctx["kv"] = compute_k_parts(move_in, month_index(dy, dm), target, orlov)
+    if resident.move_in_date and request.GET.get("done_year") and request.GET.get("done_month"):
+        # Same bounds as a real submit, so the preview never shows a K the submit would refuse.
+        move_in = month_index(resident.move_in_date.year, resident.move_in_date.month)
+        parsed = validated_k_inputs(request.GET, move_in=move_in, target=target, today=timezone.localdate())
+        if isinstance(parsed, str):
+            ctx["error"] = parsed
+        else:
+            done, orlov = parsed
+            ctx["kv"] = compute_k_parts(move_in, done, target, orlov)
     return render(request, "soegvaerelse/_kvotient_result.html", ctx)
 
 
