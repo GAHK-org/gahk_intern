@@ -48,6 +48,40 @@ def test_application_targets_next_period_without_month_input(make_resident: Call
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("invalid_input", ["orlov", "unknown room", "unoffered room", "non-numeric room"])
+def test_application_rejects_invalid_orlov_and_priorities(
+    make_resident: Callable, invalid_input: str
+) -> None:
+    resident = make_resident(email="invalid@gahk.dk", move_in_date=date(2024, 8, 1))
+    offered = Room.objects.create(legacy_index=2, number=101, floor="1. sal", side="mod gaden")
+    unoffered = Room.objects.create(legacy_index=3, number=102, floor="1. sal", side="mod gaden")
+    RoomOffer.objects.create(room=offered, month=month_index(*next_period()))
+    invalid_fields = {
+        "orlov": {"orlov_months": "2,5"},
+        "unknown room": {"priority": [str(offered.id), "999999"]},
+        "unoffered room": {"priority": [str(unoffered.id)]},
+        "non-numeric room": {"priority": ["abc"]},
+    }
+    client = Client()
+    client.force_login(resident)
+
+    response = client.post(
+        reverse("soegvaerelse:soeg"),
+        {
+            "done_year": "2028",
+            "done_month": "6",
+            "orlov_months": "0",
+            "priority": [str(offered.id)],
+            **invalid_fields[invalid_input],
+        },
+    )
+
+    assert response.status_code == 200
+    assert "Ugyldig værdi" in response.content.decode()
+    assert not KvotientApplication.objects.filter(resident=resident).exists()
+
+
+@pytest.mark.django_db
 def test_apply_page_shows_fixed_month_and_drops_manual_input(make_resident: Callable) -> None:
     r = make_resident(email="r2@gahk.dk", move_in_date=date(2024, 8, 1))
     room = Room.objects.create(legacy_index=3, number=201, floor="2. sal", side="mod gaden")
