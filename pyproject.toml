@@ -50,6 +50,10 @@ dependencies = [
     # exiv2: copies EXIF/IPTC/XMP into the photo album's HD copies and reads RAW files' metadata. Its
     # wheel links against the system's libexpat, which the Dockerfiles install.
     "exiv2>=0.19",
+    # Group-mailbox webmail (mailboxes): Fernet for the stored passwords, and X25519 + HKDF +
+    # ChaCha20-Poly1305 for the login token webmail opens with PHP's built-in sodium. Was already
+    # installed (pywebpush needs it); listed because mailboxes imports it directly.
+    "cryptography>=50",
 ]
 
 [dependency-groups]

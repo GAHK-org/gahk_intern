@@ -4,6 +4,7 @@ from django.urls import path
 
 from audit import views as audit_views
 from core import views_admin as mail_admin
+from mailboxes import views_admin as mailboxes_admin
 from notifications import views_admin as notifications_admin
 from photo_album import views_admin as photo_album_admin
 
@@ -27,6 +28,31 @@ urlpatterns = [
     path("fotoalbum/liste/<slug:kind>/retry", photo_album_admin.photo_album_retry, name="photo_album_retry"),
     path("fotoalbum/maal-lager", photo_album_admin.photo_album_measure, name="photo_album_measure"),
     path("roles", views_admin.roles, name="roles"),
+    # The group mailboxes residents open in webmail (mailboxes): who may, and their passwords.
+    path("postkasser", mailboxes_admin.mailboxes, name="mailboxes"),
+    path("postkasser/ny", mailboxes_admin.mailbox_create, name="mailbox_create"),
+    path("postkasser/webmail-noegle", mailboxes_admin.refresh_key, name="mailbox_refresh_key"),
+    path("postkasser/<int:pk>", mailboxes_admin.mailbox_detail, name="mailbox"),
+    path("postkasser/<int:pk>/personer", mailboxes_admin.assignment_add, name="mailbox_assign"),
+    path(
+        "postkasser/<int:pk>/personer/<int:assignment_pk>/afslut",
+        mailboxes_admin.assignment_end,
+        name="mailbox_assignment_end",
+    ),
+    path(
+        "postkasser/<int:pk>/adgangskode", mailboxes_admin.password_generate, name="mailbox_password_generate"
+    ),
+    path(
+        "postkasser/<int:pk>/adgangskode/bekraeft",
+        mailboxes_admin.password_confirm,
+        name="mailbox_password_confirm",
+    ),
+    path(
+        "postkasser/<int:pk>/adgangskode/kasser",
+        mailboxes_admin.password_discard,
+        name="mailbox_password_discard",
+    ),
+    path("postkasser/<int:pk>/tjek", mailboxes_admin.connection_check, name="mailbox_check"),
     path("notifikationer", notifications_admin.notifications, name="notifications"),
     path(
         "notifikationer/enhed/<int:pk>/annuller",

@@ -1,0 +1,18 @@
+{
+  "comment": "A token sealed by app/mailboxes/token.py with fixed keys. tests/test_mailboxes_token.py checks Python still makes exactly this token; webmail/tests/smoke.php checks PHP opens it.",
+  "secret_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "public_key": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+  "ephemeral_secret_key": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+  "nonce": "ZGVmZ2hpamtsbW5v",
+  "claims": {
+    "v": 1,
+    "jti": "0123456789abcdef0123456789abcdef",
+    "iat": 1800000000,
+    "exp": 1800000060,
+    "address": "indstillingen@gahk.dk",
+    "password": "Kq7-xR2_mP9.vL4!tN8wZ3hJ",
+    "name": "Indstillingen – GAHK",
+    "imap_host": "imap.one.com"
+  },
+  "token": "AVhpr_RQVJcyy6rtXl35swptoxyw5XQrrVrUoado8aZ7ZGVmZ2hpamtsbW5vE4qFbk_QnunRXwxMvTzXW8ti5cae50h8_igK1L9gR78lEdVXZNjXRc7dLlurdIQipHAk1c80Q9v3EQYdN5ktxkTYYcRGX689fBgcaAHZS8PY1pMHIcO7mZwNIv57mn0XfTQ9cNpInx_0xbQ7t-x-4X6YoFDBqybMvqqyXfxkAgBNS2X7hmotEyIRZNFfdu2osc4-yoZRjorsFQJgYXpPs5LZbl9287orfiA_LY8kz_qLQHAkLKankPw8D0DUneEtPWAb33X43aRGIJi3F3KWyLVj7Inhd8Nh_ZvZp-UH3yc83jxR2Ba3qg"
+}
