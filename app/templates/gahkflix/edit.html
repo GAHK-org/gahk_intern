@@ -77,11 +77,12 @@
     {% if needs_approval %}
       <p class="flix-banner-note" style="margin:0 0 18px">
         {% if video.windows_from_premiere %}Videoen havde premiere for mere end 30 dage siden.{% else %}Videoen blev uploadet for mere end 30 dage siden.{% endif %} Ændringer – også af billederne – sendes til godkendelse hos en anden administrator.
-        {% if open_edit %}<a href="{% url 'gahkflix:request' open_edit.pk %}">Se det ventende forslag</a>.{% endif %}
       </p>
     {% elif video.is_published %}
       <p class="muted" style="margin:0 0 18px;font-size:14px">Du kan rette oplysningerne frit i {{ days_left.edit }} dag{{ days_left.edit|pluralize:"e" }} endnu. Derefter skal ændringer godkendes af en anden administrator.</p>
     {% endif %}
+
+    {% include "gahkflix/_pending.html" %}
 
     <div class="flix-two">
       {# --- Details ----------------------------------------------------------------------------- #}
@@ -91,13 +92,13 @@
         <h2>Oplysninger</h2>
         <div class="flix-unsaved" role="status" data-flix-unsaved hidden>Det, du har skrevet herunder, er ikke gemt endnu. <button type="button" data-flix-discard>Fortryd det</button></div>
         {{ form.non_field_errors }}
-        <label for="{{ form.title.id_for_label }}">Titel</label>{{ form.title }}{{ form.title.errors }}
-        <label for="{{ form.description.id_for_label }}">Beskrivelse</label>{{ form.description }}{{ form.description.errors }}
+        <label for="{{ form.title.id_for_label }}">Titel</label>{{ form.title }}{{ form.title.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.title %}
+        <label for="{{ form.description.id_for_label }}">Beskrivelse</label>{{ form.description }}{{ form.description.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.description %}
         {# A premiere has a time and may lie ahead; the time and the blur show only when it is ticked (gahkflix.ts, initPremiere). #}
         <fieldset class="flix-date" data-flix-premiere>
           <legend>Udgivelsesdato <label class="flix-check">{{ form.premiere }} Premiere</label></legend>
           <div class="flix-date-fields">{{ form.released_year }}{{ form.released_month }}{{ form.released_day }}<span class="flix-date-time" data-flix-premiere-only>{{ form.premiere_time }}</span></div>
-          {{ form.premiere.errors }}{{ form.released_year.errors }}{{ form.released_month.errors }}{{ form.released_day.errors }}{{ form.premiere_time.errors }}
+          {{ form.premiere.errors }}{{ form.released_year.errors }}{{ form.released_month.errors }}{{ form.released_day.errors }}{{ form.premiere_time.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.released_on %}{% include "gahkflix/_pending_field.html" with row=pending_fields.premiere_at %}{% include "gahkflix/_pending_field.html" with row=pending_fields.premiere_blur %}{% include "gahkflix/_pending_field.html" with row=pending_fields.cast_preview %}
           <span class="flix-help" data-flix-premiere-only>En premiere udkommer på minuttet og må ligge ude i fremtiden. Indtil da ser alle andre kun titlen, {% if video.series %}serien, {% endif %}tidspunktet og miniaturen; ved premieren får alle besked. Efter premieren vises kun datoen.</span>
           <div class="flix-premiere-blur" data-flix-premiere-only>
             <div>
@@ -135,7 +136,7 @@
           {% comment %}Most episodes are in one piece: the part is only offered once the number is taken in the season, or the video already has one (see initNumberPickers).{% endcomment %}
           <div data-flix-part{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}><label for="{{ form.part.id_for_label }}">Del</label>{{ form.part }}</div>
         </div>
-        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}{{ form.part.errors }}
+        {{ form.series.errors }}{{ form.season.errors }}{{ form.episode.errors }}{{ form.part.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.series %}{% include "gahkflix/_pending_field.html" with row=pending_fields.season %}{% include "gahkflix/_pending_field.html" with row=pending_fields.episode %}{% include "gahkflix/_pending_field.html" with row=pending_fields.part %}
         <span class="flix-help">Afsnit 0 er sæsonens trailer. <button type="button" class="flix-link" data-flix-part-reveal hidden>Del afsnittet op i dele</button><span data-flix-part-help{% if not form.part.value and not form.part.errors and not form.non_field_errors %} hidden{% endif %}> Findes afsnittet allerede, kan det deles op: hver del får et nummer, I–X – 1.I, 1.II, og flere trailere 0.I, 0.II.</span></span>
         <span class="flix-help"><a href="{% url 'gahkflix:series_create' %}?next={{ request.path|urlencode }}" data-flix-new-series data-series="{{ form.series.id_for_label }}">Opret en ny serie</a> <span data-flix-new-series-note></span></span>
 
@@ -148,7 +149,7 @@
           </div>
         </div>
         <span class="flix-help">Vælg en beboer på listen, eller tryk Enter for at tilføje en udefra. Rollen er valgfri (fx "Instruktør" eller "Hamlet").</span>
-        {{ form.cast }}{{ form.cast.errors }}
+        {{ form.cast }}{{ form.cast.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.cast %}
 
         <label>Tags</label>
         <div class="flix-editor" data-flix-tags data-lookup="{% url 'gahkflix:tags_lookup' %}" data-target="{{ form.tags.id_for_label }}">
@@ -159,10 +160,11 @@
           </div>
         </div>
         <span class="flix-help">Bogstaver, tal, punktum, bindestreg og understregning. Enter tilføjer.</span>
-        {{ form.tags }}{{ form.tags.errors }}
+        {{ form.tags }}{{ form.tags.errors }}{% include "gahkflix/_pending_field.html" with row=pending_fields.tags %}
 
         <div class="flix-actions">
-          <button class="flix-btn flix-btn-red" type="submit">{% if needs_approval %}Send til godkendelse{% else %}Gem{% endif %}</button>
+          <button class="flix-btn flix-btn-red" type="submit">Gem</button>
+          {% if needs_approval %}<span class="flix-help">Ændringerne skal godkendes af en anden administrator, før de træder i kraft.</span>{% endif %}
         </div>
       </form>
 
@@ -190,8 +192,8 @@
           <p>Miniaturen er videoens kort; banneret er det store billede øverst på videoens side. Begge skal vælges.</p>
           <h3 class="flix-subhead">Valgt nu</h3>
           <div class="flix-chosen">
-            <figure><figcaption>Miniature</figcaption><span class="flix-card-img">{% picture_url video "thumbnail" as_premiere=False as thumb %}{% if thumb %}<img src="{{ thumb }}" alt="Nuværende miniature">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span></figure>
-            <figure><figcaption>Banner</figcaption><span class="flix-card-img">{% picture_url video "banner" as banner %}{% if banner %}<img src="{{ banner }}" alt="Nuværende banner">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span></figure>
+            <figure><figcaption>Miniature</figcaption><span class="flix-card-img">{% picture_url video "thumbnail" as_premiere=False as thumb %}{% if thumb %}<img src="{{ thumb }}" alt="Nuværende miniature">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span>{% include "gahkflix/_pending_field.html" with row=pending_fields.thumbnail %}</figure>
+            <figure><figcaption>Banner</figcaption><span class="flix-card-img">{% picture_url video "banner" as banner %}{% if banner %}<img src="{{ banner }}" alt="Nuværende banner">{% else %}<span class="flix-card-blank">?</span>{% endif %}</span>{% include "gahkflix/_pending_field.html" with row=pending_fields.banner %}</figure>
           </div>
 
           <div class="flix-divider" role="separator"><span>Vælg et nyt billede</span></div>

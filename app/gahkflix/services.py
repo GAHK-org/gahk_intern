@@ -791,11 +791,13 @@ def copy_of(picture: PastPicture) -> bytes:
 
 @dataclass
 class Outcome:
-    """What an edit did: applied straight away, became (part of) a proposal, or changed nothing."""
+    """What an edit did: applied straight away, became (part of) a proposal, or changed nothing.
+    `already_proposed`: all of it is in the editor's own open proposal already, which goes on waiting."""
 
     applied: bool = False
     proposal: ChangeRequest | None = None
     notes: list[str] = field(default_factory=list)
+    already_proposed: bool = False
 
     @property
     def changed(self) -> bool:
@@ -1050,6 +1052,8 @@ def edit_video(
     if not changes:
         return Outcome()
     if needs_approval:
+        if (waiting := _proposed_already(video, changes, resident)) is not None:
+            return Outcome(proposal=waiting, already_proposed=True)
         return Outcome(proposal=propose(video, changes, resident))
     with transaction.atomic():
         notes = apply_changes(video, changes, resident)
@@ -1064,6 +1068,8 @@ def edit_series(
     if not changes:
         return Outcome()
     if needs_approval:
+        if (waiting := _proposed_already(series, changes, resident)) is not None:
+            return Outcome(proposal=waiting, already_proposed=True)
         return Outcome(proposal=propose(series, changes, resident))
     _apply_series(series, changes)
     return Outcome(applied=True)
@@ -1208,6 +1214,22 @@ def open_request(target: Video | Series, kind: str) -> ChangeRequest | None:
 
 def _pending_pictures(changes: dict[str, Any]) -> list[str]:
     return [changes[kind]["key"] for kind in PICTURE_KINDS if isinstance(changes.get(kind), dict)]
+
+
+def _proposed_already(
+    target: Video | Series, changes: dict[str, Any], resident: Resident
+) -> ChangeRequest | None:
+    """The resident's own open proposal, when it asks for all of `changes` already: sent again from
+    an editor that still shows the approved values, it is the same request, not a new one."""
+    existing = open_request(target, ChangeRequest.Kind.EDIT)
+    if existing is None or existing.requested_by_id != resident.pk:
+        return None
+    if all(
+        key in existing.changes and _comparable(key, value) == _comparable(key, existing.changes[key])
+        for key, value in changes.items()
+    ):
+        return existing
+    return None
 
 
 def propose(target: Video | Series, changes: dict[str, Any], resident: Resident) -> ChangeRequest:

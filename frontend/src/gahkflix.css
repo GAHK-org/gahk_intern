@@ -204,6 +204,12 @@ a.flix-chip:hover { border-color: #fff; }
 .flix-state.is-failed { background: #4a0f12; color: #ff8a8f; }
 .flix-state.is-binned { background: #3a3a3a; color: #bbb; }
 .flix-state.is-premiere { background: #10304a; color: #9fd0ff; }
+.flix-state.is-pending { background: #3a2a4a; color: #e0c2ff; }
+/* A proposal waiting for approval, on the editor (_pending.html): apart from the approved values in the fields. */
+.flix-pending { border: 1px solid #5b3f78; margin-bottom: 18px; }
+.flix-pending .flix-table img { max-width: 160px; }
+.flix-pending-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: #e0c2ff; }
+.flix-pending-value img { max-width: 120px; border-radius: 3px; }
 /* An upcoming premiere: listed, not opened — but a link for its uploader and the administrators. */
 div.flix-card.is-upcoming, div.flix-episode.is-upcoming { cursor: default; }
 .flix-card-badge.is-premiere { background: #fff; color: #141414; }
@@ -454,6 +460,7 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-dialog h2 { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
 .flix-dialog p { font-size: 14px; margin: 4px 0 0; }
 .flix-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 18px; }
+.flix-actions .flix-help { margin: 0; }
 .flix-two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 22px; align-items: start; }
 @media (max-width: 960px) { .flix-two { grid-template-columns: 1fr; } }
 
