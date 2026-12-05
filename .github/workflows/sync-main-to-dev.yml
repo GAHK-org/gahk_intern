@@ -14,13 +14,13 @@ on:
 #
 # GitHub starts no workflow runs for a pull request that GITHUB_TOKEN opened, with one exception:
 # the `pull_request` runs (CI) are created waiting for "Approve workflows to run" in the merge box.
-# branch-policy.yml runs on `pull_request_target`, which the exception does not name, so this job
-# dispatches it once the pull request exists (workflow_dispatch always starts a run); the required
-# branch-flow and in-sync statuses would otherwise never appear. Dispatching rather than running the
-# script here keeps the run in branch-policy's queue, so it cannot post a verdict older than one
-# another run has already posted. A human still approves and merges: a bypass for GitHub
-# Actions on dev would let any branch's own workflow push to dev. Their merge is an ordinary push,
-# so branch-policy re-judges the other pull requests into dev as usual.
+# branch-policy.yml starts when CI starts on a pull request, and CI's run here waits for that
+# approval, so this job dispatches it once the pull request exists (workflow_dispatch always starts a
+# run); the required branch-flow and in-sync statuses would otherwise never appear. Dispatching
+# rather than running the script here keeps the run in branch-policy's queue, so it cannot post a
+# verdict older than one another run has already posted. A human still approves and merges: a
+# bypass for GitHub Actions on dev would let any branch's own workflow push to dev. Their merge is an
+# ordinary push, so branch-policy re-judges the other pull requests into dev as usual.
 #
 # It also stops when the merge carries nothing. Every dev -> main pull request leaves main holding a
 # merge commit dev lacks, so main always reads as "unmerged" even though the files are identical —
