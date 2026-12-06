@@ -162,7 +162,8 @@ def test_a_clock_change_day_carries_a_warning(client: Client, make_resident: Cal
 
     html = client.get(reverse("siteadmin:worker_schedule_calendar"), {"dato": "2026-03-25"}).content.decode()
 
-    assert html.count("Uret stilles til sommertid") == 1
+    assert html.count("Uret stilles til sommertid i nat") == 1
+    assert "Søndag 29. marts: Uret stilles til sommertid" in html
     assert "(CET/CEST)" in html
     assert ">03:00*<" in html  # Sunday's 02:00 does not exist; Beat's wall-clock reading lands at 03:00
     assert "kl. 02:00 findes ikke denne dag (sommertid), sendes 03:00" in html
@@ -263,18 +264,22 @@ def test_the_page_shows_names_times_zone_and_the_not_a_history_note(
     html = response.content.decode()
     assert "Uge 50" in html
     assert "Mandag 7. december" in html and "Søndag 13. december" in html
-    assert html.count("Nightly purge") == 7
+    assert html.count('<span class="wcal-ev-title">Nightly purge</span>') == 7
     assert html.count(">03:20<") == 7
+    # Each box sits at its time of day: 03:20 is 200 of the day's 1440 minutes down the column.
+    assert html.count("top:13.889%") == 7
     assert "Europe/Copenhagen" in html and "(CET)" in html
     assert "Planlagte tidspunkter, ikke en historik." in html
     assert "ingen garanti" in html
     # The paused one is named with its status, never with a time.
     assert "Paused job" in html and "Sat på pause" in html
-    assert ">04:00<" not in html
+    assert '">04:00</time>' not in html
     # Navigation: a week either way, and back to today.
-    assert 'href="?dato=2026-11-30"' in html
-    assert 'href="?dato=2026-12-14"' in html
-    assert f'href="?dato={timezone.localdate():%Y-%m-%d}"' in html
+    assert 'href="?visning=uge&amp;dato=2026-11-30"' in html
+    assert 'href="?visning=uge&amp;dato=2026-12-14"' in html
+    assert f'href="?visning=uge&amp;dato={timezone.localdate():%Y-%m-%d}"' in html
+    # Each day's heading opens that day on its own.
+    assert 'href="?visning=dag&amp;dato=2026-12-09"' in html
 
 
 def test_today_is_marked_and_the_default_week_holds_it(
@@ -307,9 +312,10 @@ def test_empty_days_say_so(client: Client, make_resident: Callable[..., Resident
     html = client.get(reverse("siteadmin:worker_schedule_calendar"), {"dato": "2026-12-09"}).content.decode()
 
     assert html.count("Intet planlagt denne dag.") == 6
+    assert html.count('class="wcal-ev ') == 1
 
 
-def test_a_busy_entry_is_summed_up_rather_than_listed(
+def test_an_entry_sent_round_the_clock_is_one_bar_across_the_week_not_hundreds_of_boxes(
     client: Client, make_resident: Callable[..., Resident]
 ) -> None:
     _cron("Every two minutes", minute="*/2")
@@ -318,10 +324,70 @@ def test_a_busy_entry_is_summed_up_rather_than_listed(
 
     html = client.get(reverse("siteadmin:worker_schedule_calendar"), {"dato": "2026-12-09"}).content.decode()
 
-    assert html.count("00:00–23:58") == 7
-    assert html.count("720 gange") == 7
-    assert html.count(">03:00<") == 7  # the quiet one still has its own time on each day
-    assert html.count("<time ") == 7
+    assert html.count('class="wcal-bar ') == 1
+    assert 'style="grid-column:1 / 8"' in html
+    assert "hvert 2. minut" in html and "720 gange i døgnet" in html
+    assert html.count('">03:00</time>') == 7  # the quiet one still has its own box on each day
+    assert html.count('class="wcal-ev ') == 7
+
+
+def test_a_run_of_sends_in_part_of_the_day_is_one_tall_box() -> None:
+    _cron("Office hours", minute="*/15", hour="8-16")
+    calendar = _week(date(2026, 12, 9))
+
+    (block,) = calendar.days[0].blocks
+    assert block.is_run and len(block.times) == 36
+    assert block.rhythm == "hvert 15. minut"
+    assert (block.start, block.end) == (8 * 60, 17 * 60)  # 08:00 to 16:45 plus its step
+    assert not calendar.bars
+
+
+def test_boxes_that_overlap_go_side_by_side_in_lanes() -> None:
+    _cron("A", minute="0", hour="3")
+    _cron("B", minute="5", hour="3")
+    _cron("C", minute="30", hour="3")
+    _cron("D", minute="0", hour="9")
+    calendar = _week(date(2026, 12, 9))
+
+    lanes = {block.entry.title: (block.lane, block.lanes) for block in calendar.days[0].blocks}
+    # A and B overlap and share the width; C starts as B's box ends, so it has the width to itself.
+    assert lanes == {"A": (0, 2), "B": (1, 2), "C": (0, 1), "D": (0, 1)}
+    b = next(block for block in calendar.days[0].blocks if block.entry.title == "B")
+    assert (b.left, b.width) == ("50.000", "50.000")
+
+
+def test_the_day_view_shows_one_day_and_steps_a_day_at_a_time(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    _cron(minute="20", hour="3")
+    _admin(client, make_resident)
+
+    html = client.get(
+        reverse("siteadmin:worker_schedule_calendar"), {"visning": "dag", "dato": "2026-12-09"}
+    ).content.decode()
+
+    assert html.count('class="wcal-col') == 1
+    assert "Onsdag 9. december 2026" in html
+    assert 'href="?visning=dag&amp;dato=2026-12-08"' in html
+    assert 'href="?visning=dag&amp;dato=2026-12-10"' in html
+    assert html.count(">03:20<") == 1
+
+
+def test_the_now_line_is_drawn_in_todays_column_only() -> None:
+    calendar = schedule_calendar.build(date(2026, 12, 9), _local(2026, 12, 9, 12), _plan)
+    assert calendar.now_top == "50.000"
+    assert _week(date(2026, 12, 9), _local(2026, 12, 20, 12)).now_top == ""
+
+
+def test_rhythm_in_words() -> None:
+    def every(minutes: int, count: int = 4) -> list[schedule_calendar.Occurrence]:
+        start = _local(2026, 12, 9)
+        return [schedule_calendar.Occurrence(start + timedelta(minutes=minutes * n)) for n in range(count)]
+
+    assert schedule_calendar.rhythm(every(1)) == "hvert minut"
+    assert schedule_calendar.rhythm(every(5)) == "hvert 5. minut"
+    assert schedule_calendar.rhythm(every(60)) == "hver time"
+    assert schedule_calendar.rhythm(every(120)) == "hver 2. time"
 
 
 def test_the_calendar_is_reached_from_the_worker_jobs_page_and_the_admin_home(

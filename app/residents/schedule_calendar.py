@@ -30,16 +30,13 @@ has run is shown as done rather than upcoming, because Beat disables it on its n
 """
 
 import datetime
+import itertools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django_celery_beat.models import PeriodicTask
-
-# More times than this for one entry on one day are summed up ("720 gange, 00:00–23:58") instead of
-# listed: a two-minute job would otherwise bury the day's three nightly ones.
-MAX_LISTED_TIMES = 6
 
 WEEKDAYS = ("mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag")
 MONTHS = (
@@ -184,6 +181,30 @@ def occurrences(
 
 
 # ---- the page ----
+#
+# The page is a calendar grid: a column per day, the day's 24 hours running down it, and a box per
+# send placed at its time of day. Two kinds of entry need more than a box:
+#
+# * a run of sends close together (an entry every 15 minutes from 08:00 to 17:00) is one tall box
+#   spanning the run, labelled with its rhythm, rather than dozens of overlapping ones;
+# * an entry that keeps that up round the clock (every 2 minutes, every hour) is a bar in the
+#   "Hele døgnet" strip above the hours, spanning the days it does so, as a calendar shows an
+#   all-day event — drawn in the hours it would cover every column from top to bottom.
+#
+# Boxes that would overlap are put side by side in lanes, the way calendars do.
+
+DAY_MINUTES = 24 * 60
+# The least height of a box, in minutes of the grid: enough for one line of text. A send five
+# minutes after another therefore goes beside it, not on top of it.
+BOX_MINUTES = 20
+# Sends of one entry no further apart than this make a run (a tall box or an all-day bar), as long
+# as there are at least RUN_MIN of them; fewer get a box each.
+RUN_GAP = datetime.timedelta(minutes=125)
+RUN_MIN = 4
+# A run covering this much of the day is drawn in the all-day strip.
+ALL_DAY_SPAN = datetime.timedelta(hours=18)
+# Kinds of task get one of this many colours, by their app, so related jobs look alike.
+COLOURS = 6
 
 
 @dataclass
@@ -202,9 +223,135 @@ class Entry:
     def app(self) -> str:
         return self.task.partition(".")[0]
 
+    @property
+    def colour(self) -> int:
+        return sum(self.app.encode()) % COLOURS
+
+
+def _minute(at: datetime.datetime) -> int:
+    """Where `at` sits on the day's grid: its wall-clock minute in the display zone."""
+    return at.hour * 60 + at.minute
+
+
+def rhythm(times: list[Occurrence]) -> str:
+    """How often a run of sends comes, in words ("hvert 15. minut", "hver time"), from the gap
+    between them that is most common (a clock change makes one gap longer)."""
+    gaps: dict[int, int] = {}
+    for before, after in itertools.pairwise(times):
+        minutes = round((after.at - before.at).total_seconds() / 60)
+        gaps[minutes] = gaps.get(minutes, 0) + 1
+    if not gaps:
+        return ""
+    minutes = max(gaps, key=lambda gap: (gaps[gap], -gap))
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return "hver time" if hours == 1 else f"hver {hours}. time"
+    return "hvert minut" if minutes == 1 else f"hvert {minutes}. minut"
+
+
+@dataclass
+class Block:
+    """A box on a day's grid: one send, or a run of them."""
+
+    entry: Entry
+    times: list[Occurrence]
+    lane: int = 0
+    lanes: int = 1
+
+    @property
+    def first(self) -> datetime.datetime:
+        return self.times[0].at
+
+    @property
+    def last(self) -> datetime.datetime:
+        return self.times[-1].at
+
+    @property
+    def is_run(self) -> bool:
+        return len(self.times) > 1
+
+    @property
+    def rhythm(self) -> str:
+        return rhythm(self.times)
+
+    @property
+    def asked(self) -> str:
+        return self.times[0].asked
+
+    @property
+    def start(self) -> int:
+        return _minute(self.first)
+
+    @property
+    def end(self) -> int:
+        """Where the box ends on the grid: after its last send's step, and never shorter than a box."""
+        end = _minute(self.last)
+        if self.is_run:
+            end += round((self.times[-1].at - self.times[-2].at).total_seconds() / 60)
+        return min(DAY_MINUTES, max(end, self.start + BOX_MINUTES))
+
+    # Placement on the grid, in per cent of the day column, for the template's style attribute.
+    @property
+    def top(self) -> str:
+        return f"{self.start / DAY_MINUTES * 100:.3f}"
+
+    @property
+    def height(self) -> str:
+        return f"{(self.end - self.start) / DAY_MINUTES * 100:.3f}"
+
+    @property
+    def left(self) -> str:
+        return f"{self.lane / self.lanes * 100:.3f}"
+
+    @property
+    def width(self) -> str:
+        return f"{100 / self.lanes:.3f}"
+
+
+def _lay_out(blocks: list[Block]) -> list[Block]:
+    """Put boxes that overlap side by side: each gets the first free lane, and every box in a
+    cluster of overlapping ones is as wide as the cluster's lanes allow."""
+    blocks.sort(key=lambda block: (block.start, -block.end, block.entry.title))
+    cluster: list[Block] = []
+    lane_ends: list[int] = []
+    cluster_end = -1
+
+    def close() -> None:
+        for block in cluster:
+            block.lanes = len(lane_ends)
+
+    for block in blocks:
+        if block.start >= cluster_end and cluster:
+            close()
+            cluster, lane_ends = [], []
+        free = next((lane for lane, end in enumerate(lane_ends) if end <= block.start), None)
+        if free is None:
+            lane_ends.append(block.end)
+            free = len(lane_ends) - 1
+        else:
+            lane_ends[free] = block.end
+        block.lane = free
+        cluster.append(block)
+        cluster_end = max(cluster_end, block.end)
+    if cluster:
+        close()
+    return blocks
+
+
+def _runs(times: list[Occurrence]) -> list[list[Occurrence]]:
+    runs: list[list[Occurrence]] = []
+    for occurrence in times:
+        if runs and occurrence.at - runs[-1][-1].at <= RUN_GAP:
+            runs[-1].append(occurrence)
+        else:
+            runs.append([occurrence])
+    return runs
+
 
 @dataclass
 class DayRow:
+    """One entry's sends on one day."""
+
     entry: Entry
     times: list[Occurrence]
 
@@ -217,8 +364,22 @@ class DayRow:
         return self.times[-1].at
 
     @property
-    def summed_up(self) -> bool:
-        return len(self.times) > MAX_LISTED_TIMES
+    def all_day(self) -> bool:
+        """Sent round the clock: one unbroken run over most of the day."""
+        return (
+            len(self.times) >= RUN_MIN
+            and len(_runs(self.times)) == 1
+            and self.last - self.first >= ALL_DAY_SPAN
+        )
+
+    def blocks(self) -> list[Block]:
+        blocks = []
+        for run in _runs(self.times):
+            if len(run) >= RUN_MIN:
+                blocks.append(Block(self.entry, run))
+            else:
+                blocks.extend(Block(self.entry, [occurrence]) for occurrence in run)
+        return blocks
 
 
 @dataclass
@@ -227,14 +388,44 @@ class Day:
     is_today: bool
     rows: list[DayRow] = field(default_factory=list)
     clock_change: str = ""  # "sommertid" or "vintertid" when the clocks change this day
+    blocks: list[Block] = field(default_factory=list)  # the boxes on the grid, laid out
 
     @property
     def label(self) -> str:
         return danish_date(self.date)
 
     @property
+    def short_label(self) -> str:
+        return f"{WEEKDAYS[self.date.weekday()][:3]} {self.date.day}/{self.date.month}"
+
+    @property
     def total(self) -> int:
         return sum(len(row.times) for row in self.rows)
+
+
+@dataclass
+class Bar:
+    """An entry sent round the clock on consecutive days: a bar across them in the all-day strip."""
+
+    entry: Entry
+    rows: list[DayRow]
+    column: int  # 1-based, the first day it covers
+
+    @property
+    def span(self) -> int:
+        return len(self.rows)
+
+    @property
+    def rhythm(self) -> str:
+        return rhythm(self.rows[0].times)
+
+    @property
+    def per_day(self) -> int:
+        return len(self.rows[0].times)
+
+    @property
+    def end_column(self) -> int:
+        return self.column + self.span
 
 
 @dataclass
@@ -249,21 +440,31 @@ class Calendar:
     start: datetime.date
     days: list[Day]
     zone: str
-    zone_names: str  # "CET" or "CET/CEST" — whatever the week's days use
+    zone_names: str  # "CET" or "CET/CEST" — whatever the visible days use
     not_shown: list[NotShown]
     scheduled_count: int
+    bars: list[Bar] = field(default_factory=list)
+    now_top: str = ""  # where the now line goes in today's column, when today is shown
+
+    @property
+    def span(self) -> int:
+        return len(self.days)
+
+    @property
+    def is_week(self) -> bool:
+        return self.span == 7
 
     @property
     def end(self) -> datetime.date:
-        return self.start + datetime.timedelta(days=len(self.days) - 1)
+        return self.start + datetime.timedelta(days=self.span - 1)
 
     @property
     def previous(self) -> datetime.date:
-        return self.start - datetime.timedelta(days=7)
+        return self.start - datetime.timedelta(days=self.span)
 
     @property
     def following(self) -> datetime.date:
-        return self.start + datetime.timedelta(days=7)
+        return self.start + datetime.timedelta(days=self.span)
 
     @property
     def total(self) -> int:
@@ -272,6 +473,18 @@ class Calendar:
     @property
     def iso_week(self) -> int:
         return self.start.isocalendar().week
+
+    @property
+    def hours(self) -> list[str]:
+        return [f"{hour:02d}:00" for hour in range(24)]
+
+    @property
+    def clock_changes(self) -> list[Day]:
+        return [day for day in self.days if day.clock_change]
+
+    @property
+    def empty(self) -> bool:
+        return not self.bars and not any(day.blocks for day in self.days)
 
 
 def _describe(task: PeriodicTask, plan: Callable[[PeriodicTask], str]) -> str:
@@ -289,20 +502,44 @@ def _clock_change(start: datetime.datetime, end: datetime.datetime) -> str:
     return "sommertid" if after > before else "vintertid"
 
 
+def _bars(days: list[Day]) -> list[Bar]:
+    """The all-day rows, joined into one bar over consecutive days with the same rhythm."""
+    bars: list[Bar] = []
+    open_bars: dict[str, Bar] = {}
+    for index, day in enumerate(days):
+        still_open: dict[str, Bar] = {}
+        for row in day.rows:
+            if not row.all_day:
+                continue
+            key = f"{row.entry.title}\0{row.entry.task}"
+            bar = open_bars.get(key)
+            if bar is not None and rhythm(bar.rows[0].times) == rhythm(row.times):
+                bar.rows.append(row)
+            else:
+                bar = Bar(row.entry, [row], column=index + 1)
+                bars.append(bar)
+            still_open[key] = bar
+        open_bars = still_open
+    bars.sort(key=lambda bar: (bar.column, -bar.span, bar.entry.title))
+    return bars
+
+
 def build(
     day: datetime.date,
     now: datetime.datetime,
     plan: Callable[[PeriodicTask], str],
+    span: int = 7,
 ) -> Calendar:
-    """The week (Monday to Sunday) holding `day`, in the display zone."""
+    """The week (Monday to Sunday) holding `day`, or with span=1 the day itself, in the display zone."""
     zone = display_zone()
-    first = week_start(day)
-    dates = [first + datetime.timedelta(days=offset) for offset in range(7)]
+    first = week_start(day) if span == 7 else day
+    dates = [first + datetime.timedelta(days=offset) for offset in range(span)]
     bounds = [
         datetime.datetime.combine(d, datetime.time(), tzinfo=zone)
         for d in [*dates, dates[-1] + datetime.timedelta(days=1)]
     ]
-    today = now.astimezone(zone).date()
+    local_now = now.astimezone(zone)
+    today = local_now.date()
     days = [
         Day(date=d, is_today=d == today, clock_change=_clock_change(bounds[i], bounds[i + 1]))
         for i, d in enumerate(dates)
@@ -344,6 +581,9 @@ def build(
 
     for calendar_day in days:
         calendar_day.rows.sort(key=lambda row: (row.first, row.entry.title))
+        calendar_day.blocks = _lay_out(
+            [block for row in calendar_day.rows if not row.all_day for block in row.blocks()]
+        )
     names = []
     for bound in bounds:
         name = bound.tzname() or ""
@@ -356,4 +596,6 @@ def build(
         zone_names="/".join(names),
         not_shown=not_shown,
         scheduled_count=scheduled,
+        bars=_bars(days),
+        now_top=f"{_minute(local_now) / DAY_MINUTES * 100:.3f}" if first <= today <= dates[-1] else "",
     )

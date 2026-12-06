@@ -2820,9 +2820,11 @@
   .jobs-log tr.is-warning td { background:var(--warn-bg); }
   .jobs-log tr.is-error td, .jobs-log tr.is-critical td { background:var(--neg-bg); }
 
-  /* The calendar of Beat's planned sends (siteadmin/worker_schedule_calendar.html): a week as one
-     agenda card per day. Each row is the times on the left, the task on the right; on a phone the
-     times go above the task. */
+  /* The calendar of Beat's planned sends (siteadmin/worker_schedule_calendar.html): a calendar grid
+     with a column per day and the 24 hours running down it. Each send is a box placed at its time
+     (top/height in per cent of the day, set inline from residents/schedule_calendar.py); boxes that
+     overlap share the width in lanes. Entries sent round the clock are bars in the strip above.
+     The week is wider than a phone, so it scrolls sideways inside its frame, hours kept in view. */
   .sched-about { padding:12px 18px; margin-bottom:16px; font-size:13.5px; color:var(--muted); border-left:4px solid var(--brass); }
   .sched-about p { margin:0; }
   .sched-about p + p { margin-top:6px; }
@@ -2831,19 +2833,63 @@
   .sched-nav { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
   .sched-nav-buttons { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .sched-jump { display:flex; gap:8px; align-items:center; }
-  .sched-nav a[aria-current] { border-color:var(--green); color:var(--green-700); }
+  .sched-nav a[aria-current="date"] { border-color:var(--green); color:var(--green-700); }
   .sched-week { font-size:16px; font-weight:700; margin:0; }
   .sched-jump input { padding:6px 8px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface); font-size:14px; }
-  .sched-count { margin:0 0 14px; }
-  .sched-day { margin-bottom:14px; }
-  .sched-day.is-today { border-color:var(--brass); box-shadow:inset 4px 0 0 var(--brass), var(--shadow); }
-  .sched-clock { margin:0; padding:8px 18px; font-size:13px; background:var(--warn-bg); color:var(--brass-ink); border-bottom:1px solid var(--warn-line); }
-  .sched-rows { list-style:none; margin:0; padding:0; }
-  .sched-row { display:grid; grid-template-columns:minmax(0, 13rem) minmax(0, 1fr); gap:16px; padding:10px 18px; }
-  .sched-row + .sched-row { border-top:1px solid var(--border); }
-  .sched-times { display:flex; flex-wrap:wrap; align-content:flex-start; gap:4px 8px; }
-  .sched-time { font-weight:700; font-variant-numeric:tabular-nums; }
-  .sched-title { font-size:14px; overflow-wrap:anywhere; }
+  .sched-count { margin:0 0 10px; }
+  .sched-clock { margin:0 0 10px; padding:8px 14px; font-size:13px; background:var(--warn-bg); color:var(--brass-ink); border:1px solid var(--warn-line); border-radius:var(--radius-sm); }
+  .wcal-switch { display:inline-flex; border:1px solid var(--border-strong); border-radius:9px; overflow:hidden; background:var(--surface); }
+  .wcal-switch a { padding:7px 14px; font-size:14px; font-weight:600; color:var(--muted); text-decoration:none; }
+  .wcal-switch a + a { border-left:1px solid var(--border-strong); }
+  .wcal-switch a[aria-current] { background:var(--green); color:#fff; }
+
+  .wcal-scroll { --hour:60px; overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); box-shadow:var(--shadow-sm); margin-bottom:8px; }
+  .wcal-scroll:not(.is-week) { --hour:72px; }
+  .wcal { display:grid; grid-template-columns:3.4rem repeat(var(--days), minmax(0, 1fr)); }
+  .wcal-scroll.is-week .wcal { grid-template-columns:3.4rem repeat(var(--days), minmax(8.5rem, 1fr)); }
+  .wcal-corner, .wcal-allday-label, .wcal-axis { position:sticky; left:0; z-index:3; background:var(--surface); border-right:1px solid var(--border); }
+  .wcal-dayhead { padding:8px 8px 6px; border-bottom:1px solid var(--border); border-left:1px solid var(--border); display:flex; flex-direction:column; gap:1px; min-width:0; }
+  .wcal-dayhead:nth-child(2) { border-left:0; }
+  .wcal-corner { border-bottom:1px solid var(--border); }
+  .wcal-dayhead a { color:inherit; text-decoration:none; }
+  .wcal-dayhead a:hover .wcal-dayname { text-decoration:underline; }
+  .wcal-dayname { font-weight:700; font-size:14px; }
+  .wcal-daycount { font-size:12px; color:var(--muted); }
+  .wcal-dayhead.is-today { background:var(--green-050); box-shadow:inset 0 3px 0 var(--brass); }
+  .wcal-dayhead.is-today .wcal-dayname { color:var(--green-700); }
+  .wcal-dst { color:var(--brass-ink); font-weight:600; white-space:nowrap; }
+  .wcal-allday-label { font-size:10.5px; line-height:1.2; color:var(--muted); padding:6px 4px; text-align:right; border-bottom:1px solid var(--border-strong); }
+  .wcal-allday { grid-column:2 / -1; display:grid; grid-template-columns:repeat(var(--days), minmax(0, 1fr)); grid-auto-flow:row dense; gap:3px 0; padding:5px 0; border-bottom:1px solid var(--border-strong); background:var(--surface-2); }
+  .wcal-none { grid-column:1 / -1; font-size:12px; color:var(--faint); padding:0 10px; }
+  .wcal-bar { display:flex; gap:6px; align-items:baseline; min-width:0; margin:0 4px; padding:2px 8px; border-left:3px solid transparent; border-radius:6px; font-size:12px; line-height:1.35; text-decoration:none; white-space:nowrap; overflow:hidden; }
+  .wcal-bar-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+  .wcal-bar-rhythm { opacity:.8; flex:none; }
+  .wcal-axis { position:sticky; height:calc(24 * var(--hour)); display:flex; flex-direction:column; }
+  .wcal-axis span { height:var(--hour); flex:none; font-size:11px; color:var(--faint); text-align:right; padding-right:6px; transform:translateY(-.55em); font-variant-numeric:tabular-nums; }
+  .wcal-axis span:first-child { transform:none; }
+  .wcal-col { position:relative; height:calc(24 * var(--hour)); border-left:1px solid var(--border); min-width:0;
+    background-image:repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px var(--hour)); }
+  .wcal-axis + .wcal-col { border-left:0; }
+  .wcal-col.is-today { background-color:color-mix(in srgb, var(--green-050) 55%, transparent); }
+  .wcal-ev { position:absolute; box-sizing:border-box; padding:1px 5px; border:1px solid #fff; border-left-width:3px; border-radius:5px; overflow:hidden; font-size:11.5px; line-height:1.25; text-decoration:none; z-index:1; display:flex; flex-wrap:wrap; column-gap:5px; align-content:flex-start; }
+  .wcal-ev:hover, .wcal-ev:focus-visible, .wcal-bar:hover, .wcal-bar:focus-visible { z-index:2; filter:brightness(.96); outline:2px solid var(--green); outline-offset:-1px; }
+  .wcal-ev:not(.is-run) { flex-wrap:nowrap; align-items:center; }
+  .wcal-ev-time { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .wcal-ev-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .wcal-ev.is-run .wcal-ev-title { white-space:normal; flex-basis:100%; }
+  .wcal-ev-sub { flex-basis:100%; font-size:11px; opacity:.8; }
+  .wcal-scroll.is-week .wcal-ev.is-narrow { padding:1px 3px; }
+  .wcal-scroll.is-week .wcal-ev.is-narrow:not(.is-run) .wcal-ev-title { display:none; }
+  .wcal-now { position:absolute; left:0; right:0; height:2px; background:var(--neg); z-index:2; pointer-events:none; }
+  .wcal-now::before { content:""; position:absolute; left:-4px; top:-3px; width:8px; height:8px; border-radius:50%; background:var(--neg); }
+  .wcal-hint { margin:0 0 16px; }
+  /* Six colours, by the task's app, all dark text on a pale ground with a stronger edge. */
+  .wcal-c0 { background:#E3EFE6; border-left-color:#2E7D4F; color:#173B26; }
+  .wcal-c1 { background:#E4ECF6; border-left-color:#3D6FA8; color:#1D3654; }
+  .wcal-c2 { background:#F5ECD9; border-left-color:#A9822F; color:#5A4416; }
+  .wcal-c3 { background:#F1E4EE; border-left-color:#9A4A86; color:#4D2343; }
+  .wcal-c4 { background:#E2F0F0; border-left-color:#2F8585; color:#163F3F; }
+  .wcal-c5 { background:#F4E5E1; border-left-color:#B0583F; color:#56291D; }
 
   @media (max-width:960px) {
     .jobs-live { grid-template-columns:minmax(0, 1fr); }
@@ -2855,7 +2901,6 @@
     .jobs-timeline { flex-direction:column; align-items:stretch; }
     .jobs-timeline-gap { border-bottom:0; border-left:1px dashed var(--border-strong); margin-left:1px; padding:2px 0 2px 16px; text-align:left; }
     .card-head:has(.jobs-legend) { flex-wrap:wrap; }
-    .sched-row { grid-template-columns:minmax(0, 1fr); gap:4px; padding:10px 14px; }
     .sched-nav { align-items:stretch; flex-direction:column; }
   }
 
