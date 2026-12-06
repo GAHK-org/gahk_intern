@@ -7,12 +7,28 @@
 #   - s3-init   : one-shot job that creates the dev bucket; runs once and exits, harmless to re-run.
 #   - storage-reset : one-shot job for `task reset` that empties the dev bucket and the photo album
 #                 cache. Profile "reset", so a plain `up` never starts it.
+#   - mailpit   : catches every mail the dev app sends (SMTP on :1025) and shows it in a web UI on
+#                 http://localhost:8025. Nothing leaves the machine. Ports: MAILPIT_SMTP_PORT /
+#                 MAILPIT_UI_PORT (shell or a root .env) if another stack holds them.
 #   - mariadb   : staging copy of the legacy dump (gahk_dk.sql auto-loaded on first init), ETL only.
 #   - pgloader  : one-shot MySQL->Postgres bulk lift (run via `docker compose run --rm pgloader ...`)
 #   - web       : optional — the Django app itself, hot-reloading. Opt in with the "docker" profile:
 #                 `task dev` / `docker compose --profile docker up -d web`. Running `task dev:local`
 #                 instead (directly on the host, against the same postgres/s3) remains fully
 #                 supported; this service is an alternative, not a replacement.
+# Mail from the Docker app and Celery processes goes to Mailpit, whatever app/.env says: a local .env
+# with real SMTP must not mail real (or seeded @gahk.dk) addresses from a dev machine, and with every
+# mail caught, alumneregninger can be mailed too instead of only logged. Production
+# (docker-compose.prod.yml) never sees this.
+x-dev-mail: &dev-mail
+  EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  SMTP_STARTTLS: "0"     # Mailpit speaks plain SMTP (config/settings.py)
+  SMTP_USER: ""          # ...and has no login; Django only logs in when a user is set
+  SMTP_PASSWORD: ""
+  ALUMNEREGNING_SEND_MAIL: "1"
+
 services:
   postgres:
     image: postgres:16
@@ -71,6 +87,17 @@ services:
     healthcheck:
       # Anonymous requests get a 403, which still proves the S3 gateway is up (curl exits 0 on it).
       test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8333/"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for `task dev:local`'s Django on the host
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"  # web UI (http://localhost:8025) — unauthenticated
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -140,6 +167,7 @@ services:
       # As in production (docker-compose.prod.yml): thumbnails and HD images are served from a
       # local copy rather than redirected to the bucket. Only `web` serves them, so only it has one.
       PHOTO_ALBUM_CACHE_DIR: /app/cache
+      <<: *dev-mail
     volumes:
       - "./app:/src/app"
       - photo-album-cache:/app/cache
@@ -148,6 +176,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       s3-init: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy}
     # The production server (Dockerfile), reloading, after the system checks runserver used to run.
     # Static files come from WhiteNoise, which finds them in the app directories while DEBUG is on.
     command:
@@ -168,10 +197,12 @@ services:
       S3_ENDPOINT_URL: http://s3:8333
       S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
       S3_ADDRESSING_STYLE: path
+      <<: *dev-mail
     volumes: ["./app:/src/app"]
     depends_on:
       postgres: {condition: service_healthy}
       s3-init: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy}
     # Every queue in one worker locally; production splits them over two (docker-compose.prod.yml).
     command: ["celery", "-A", "config", "worker", "-Q", "celery,thumbnails,media", "--loglevel=INFO", "--concurrency=2"]
 
@@ -188,6 +219,7 @@ services:
       S3_ENDPOINT_URL: http://s3:8333
       S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
       S3_ADDRESSING_STYLE: path
+      <<: *dev-mail
     volumes: ["./app:/src/app"]
     depends_on:
       postgres: {condition: service_healthy}
