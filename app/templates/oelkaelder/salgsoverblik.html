@@ -6,7 +6,10 @@
   <p><a href="{% url 'oelkaelder:admin' %}">← Ølkælder-admin</a></p>
   <div class="flex items-center justify-between">
     <h1>Salgsoverblik</h1>
-    <a href="{% url 'oelkaelder:person_history' %}" class="btn btn-secondary">Personoversigt</a>
+    <span class="flex flex-wrap gap-2">
+      <a href="{% url 'oelkaelder:statistics' %}?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}" class="btn btn-secondary">Statistik</a>
+      <a href="{% url 'oelkaelder:person_history' %}" class="btn btn-secondary">Personoversigt</a>
+    </span>
   </div>
 
   <form method="get" class="card flex flex-wrap items-end gap-3">

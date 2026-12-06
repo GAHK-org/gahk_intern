@@ -1,7 +1,9 @@
-// Interactive charts for /statistik/ (Chart.js, tree-shaken). Data comes from a
-// `json_script` block rendered by the stats view; nothing runs on pages without it.
+// Interactive charts for /statistik/ and the Ølkælder's /oelkaelder/statistik (Chart.js, tree-shaken).
+// Data comes from a `json_script` block rendered by the view; nothing runs on pages without it.
 import {
   ArcElement,
+  BarController,
+  BarElement,
   CategoryScale,
   Chart,
   Filler,
@@ -16,7 +18,7 @@ import {
 
 Chart.register(
   PieController, ArcElement, LineController, LineElement, PointElement,
-  LinearScale, CategoryScale, Tooltip, Legend, Filler,
+  LinearScale, CategoryScale, Tooltip, Legend, Filler, BarController, BarElement,
 );
 
 // Validated categorical palette (dataviz reference, light surface), fixed order — never cycled.
@@ -94,6 +96,81 @@ function timeseries(id: string, spec: Series | undefined) {
     },
   });
 }
+
+type SalesSeries = {
+  labels: string[];
+  periods: string[];
+  amounts: number[];
+  quantities: number[];
+  sales: number[];
+  metric: "beloeb" | "antal";
+};
+
+const kr = (v: number) =>
+  `${v.toLocaleString("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`;
+
+// Ølkælder sales per day/week/month: one series, so one colour and no legend (the card's title names
+// it). Thin bars with a rounded data end and the 2px surface gap between them; the tooltip gives the
+// full period and all three numbers whichever one the bars show.
+function salesBars(id: string, spec: SalesSeries | undefined) {
+  const el = document.getElementById(id) as HTMLCanvasElement | null;
+  if (!el || !spec || !spec.labels.length) return;
+  const byAmount = spec.metric !== "antal";
+  new Chart(el, {
+    type: "bar",
+    data: {
+      labels: spec.labels,
+      datasets: [
+        {
+          label: byAmount ? "Salg (kr)" : "Antal",
+          data: byAmount ? spec.amounts : spec.quantities,
+          backgroundColor: ACCENT,
+          hoverBackgroundColor: "#1f5fae",
+          borderColor: SURFACE,
+          borderWidth: { left: 1, right: 1 },
+          borderRadius: { topLeft: 4, topRight: 4 },
+          borderSkipped: "bottom",
+          maxBarThickness: 28,
+          categoryPercentage: 1,
+          barPercentage: 0.9,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items) => spec.periods[items[0].dataIndex] ?? "",
+            label: (ctx) => {
+              const i = ctx.dataIndex;
+              return [` ${kr(spec.amounts[i])}`, ` ${spec.quantities[i]} stk · ${spec.sales[i]} handler`];
+            },
+          },
+        },
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: MUTED, maxTicksLimit: 10, autoSkip: true, maxRotation: 0 } },
+        y: {
+          beginAtZero: true,
+          grid: { color: GRID },
+          border: { display: false },
+          ticks: {
+            color: MUTED,
+            precision: 0,
+            callback: (v) => (byAmount ? `${Number(v).toLocaleString("da-DK")} kr` : `${v}`),
+          },
+        },
+      },
+    },
+  });
+}
+
+const oel = document.getElementById("oel-stats-data");
+if (oel) salesBars("chart-oel-sales", JSON.parse(oel.textContent || "{}"));
 
 const node = document.getElementById("stats-data");
 if (node) {

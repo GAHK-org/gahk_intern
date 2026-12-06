@@ -2737,6 +2737,15 @@
   .jobs-table-view summary { cursor:pointer; color:var(--muted); }
   .jobs-table-view table { margin-top:8px; }
 
+  /* Ølkælder sales statistics: four stat tiles, and the top-products bar (share of the period's kr).
+     The bar is the chart's one series colour (charts.ts ACCENT), with a 4px rounded data end. */
+  .oel-stat { display:flex; flex-direction:column; gap:2px; margin:0; padding:12px 14px; }
+  .oel-stat strong { font-size:20px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .oel-bar { display:block; height:10px; min-width:2px; border-radius:0 4px 4px 0; background:#2a78d6; }
+  .oel-table-view { margin-top:12px; font-size:13px; }
+  .oel-table-view summary { cursor:pointer; color:var(--muted); }
+  .oel-table-view table { margin-top:8px; }
+
   .jobs-table { width:100%; border-collapse:collapse; font-size:13.5px; }
   .jobs-table thead th { padding:9px 14px; font-size:11.5px; font-weight:650; letter-spacing:.04em; text-transform:uppercase;
     color:var(--muted); background:var(--surface-2); border-bottom:1px solid var(--border); white-space:nowrap; }

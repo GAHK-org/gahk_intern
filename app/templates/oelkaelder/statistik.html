@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% load oel_extras %}
+{% block title %}Salgsstatistik - Ølkælder{% endblock %}
+{% block content_width %}max-w-5xl{% endblock %}
+{% block content %}
+  <p><a href="{% url 'oelkaelder:admin' %}">← Ølkælder-admin</a></p>
+  <div class="flex flex-wrap items-center justify-between gap-x-4">
+    <h1>Salgsstatistik</h1>
+    <a href="{% url 'oelkaelder:all_sales' %}?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}" class="btn btn-secondary">Salgsoverblik</a>
+  </div>
+  {{ chart|json_script:"oel-stats-data" }}
+
+  <form method="get" class="card flex flex-wrap items-end gap-3">
+    <label class="text-sm">Fra<input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="w-auto!"></label>
+    <label class="text-sm">Til<input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="w-auto!"></label>
+    <label class="text-sm">Vare
+      <select name="vare" class="w-auto!">
+        <option value="">Alle varer</option>
+        {% for p in products %}
+          <option value="{{ p.pk }}"{% if product and p.pk == product.pk %} selected{% endif %}>{{ p.name }}{% if not p.active %} (ikke i tillen){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="text-sm">Pr.
+      <select name="interval" class="w-auto!">
+        {% for key, label in intervals.items %}
+          <option value="{{ key }}"{% if key == interval %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="text-sm">Vis
+      <select name="vis" class="w-auto!">
+        {% for key, label in metrics.items %}
+          <option value="{{ key }}"{% if key == metric %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn">Vis</button>
+  </form>
+
+  <p class="muted">
+    {{ start|date:"j. F Y" }} – {{ end|date:"j. F Y" }}{% if product %} · kun {{ product.name }}{% endif %}.
+    Samme salg som <a href="{% url 'oelkaelder:report_sales' %}?{{ report_query }}">Salgsrapporten</a> for perioden.
+  </p>
+
+  <div class="grid gap-3 grid-cols-2 sm:grid-cols-4">
+    <div class="card oel-stat"><span class="muted text-sm">Salg i alt</span><strong>{{ totals.total_ore|kr }}</strong></div>
+    <div class="card oel-stat"><span class="muted text-sm">Varer solgt</span><strong>{{ totals.quantity }}</strong></div>
+    <div class="card oel-stat"><span class="muted text-sm">Handler</span><strong>{{ totals.sales }}</strong></div>
+    <div class="card oel-stat"><span class="muted text-sm">Pr. handel</span><strong>{{ average_ore|kr }}</strong></div>
+  </div>
+
+  <div class="card">
+    <h2>{% if metric == "antal" %}Antal solgt{% else %}Salg i kr{% endif %} pr. {{ interval_label|lower }}</h2>
+    {% if coarsened %}
+      <p class="muted text-sm">Perioden er for lang til at vise pr. {{ requested_interval|lower }}, så den vises pr. {{ interval_label|lower }}.</p>
+    {% endif %}
+    {% if buckets %}
+      <div style="position:relative; height:280px"><canvas id="chart-oel-sales" role="img" aria-label="Søjlediagram over salget i perioden; samme tal står i tabellen nedenfor."></canvas></div>
+      <details class="oel-table-view">
+        <summary>Vis som tabel</summary>
+        <div class="overflow-x-auto">
+        <table cellpadding="4" class="text-sm zebra" style="width:100%; border-collapse:collapse">
+          <thead><tr style="text-align:left; border-bottom:1px solid var(--border-strong)">
+            <th>Periode</th><th style="text-align:right">Beløb</th><th style="text-align:right">Antal</th><th style="text-align:right">Handler</th>
+          </tr></thead>
+          <tbody>
+          {% for b in buckets %}
+            <tr><td>{{ b.period }}</td><td class="text-right whitespace-nowrap">{{ b.total_ore|kr }}</td>
+              <td class="text-right">{{ b.quantity }}</td><td class="text-right">{{ b.sales }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </details>
+    {% else %}
+      <p class="muted">Ingen salg i perioden.</p>
+    {% endif %}
+  </div>
+
+  {% if not product %}
+  <div class="card">
+    <h2>Mest solgte varer</h2>
+    {% if top_products %}
+      <div class="overflow-x-auto">
+      <table cellpadding="6" class="text-sm" style="width:100%; border-collapse:collapse">
+        <thead><tr style="text-align:left; border-bottom:1px solid var(--border-strong)">
+          <th>Vare</th><th class="w-2/5"><span class="sr-only">Andel af salget</span></th>
+          <th style="text-align:right">Antal</th><th style="text-align:right">Beløb</th>
+        </tr></thead>
+        <tbody>
+        {% for p in top_products %}
+          <tr style="border-bottom:1px solid var(--border)">
+            <td><a href="?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}&amp;vare={{ p.product_id }}&amp;vis={{ metric }}">{{ p.name }}</a></td>
+            <td><span class="oel-bar" style="width:{{ p.bar_pct|stringformat:'.1f' }}%" title="{{ p.share_pct|floatformat:1 }} % af salget"></span></td>
+            <td class="text-right">{{ p.quantity }}</td>
+            <td class="text-right whitespace-nowrap">{{ p.total_ore|kr }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <p class="muted text-sm">Søjlen er varens salg i kr. i forhold til den mest solgte; holdes musen over, vises andelen af periodens salg. Klik på en vare for at se den alene.</p>
+    {% else %}
+      <p class="muted">Ingen salg i perioden.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+{% endblock %}
