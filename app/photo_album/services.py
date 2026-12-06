@@ -49,6 +49,7 @@ from .models import (
     DerivativeState,
     FileTimeSource,
     Media,
+    MediaDeletionRequest,
     MediaStatus,
     MediaView,
     Tag,
@@ -2185,12 +2186,25 @@ def restore(media: Media) -> None:
     media.save(update_fields=["deleted_at", "deleted_by", "status"])
 
 
-def delete(media: Media, resident: Resident, now: datetime | None = None) -> None:
-    """Move media to the recoverable bin."""
+def delete(
+    media: Media,
+    resident: Resident,
+    now: datetime | None = None,
+    *,
+    closing: MediaDeletionRequest | None = None,
+) -> None:
+    """Move media to the recoverable bin.
+
+    A request to delete it (photo_album.deletion_requests) is moot now and is closed, except the
+    approved one `closing` that is carrying this out.
+    """
     moment = now or timezone.now()
     media.deleted_at = moment
     media.deleted_by = resident
     media.save(update_fields=["deleted_at", "deleted_by"])
+    media.deletion_requests.filter(state=MediaDeletionRequest.State.OPEN).exclude(
+        pk=closing.pk if closing else 0
+    ).update(state=MediaDeletionRequest.State.WITHDRAWN, decided_at=moment, note="Mediet blev slettet.")
 
 
 def permanently_delete(media: Media) -> None:

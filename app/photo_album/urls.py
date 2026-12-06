@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, views_approvals
+from . import views, views_approvals, views_deletion
 
 app_name = "photo_album"
 
@@ -26,6 +26,10 @@ urlpatterns = [
     path("approvals", views_approvals.approvals_list, name="approvals"),
     path("approvals/albums", views_approvals.approval_albums, name="approval_albums"),
     path("approvals/<int:album_pk>/<int:uploader_pk>", views_approvals.approval, name="approval"),
+    # Asking for an item of a locked album to be deleted, and deciding it (deletion_requests).
+    path("sletning/<int:pk>", views_deletion.deletion_request, name="deletion_request"),
+    path("sletning/<int:pk>/stem", views_deletion.deletion_vote, name="deletion_vote"),
+    path("sletning/<int:pk>/tilbagekald", views_deletion.deletion_withdraw, name="deletion_withdraw"),
     path("tags", views.tag_search, name="tag_search"),
     path("<int:pk>", views.detail, name="detail"),
     path("<int:pk>/download", views.download_album, name="download_album"),
@@ -52,6 +56,7 @@ urlpatterns = [
     path("media/<int:pk>/godkend", views.approve, name="approve"),
     path("media/<int:pk>/afvis", views.reject, name="reject"),
     path("media/<int:pk>/slet", views.delete, name="delete"),
+    path("media/<int:pk>/anmod-om-sletning", views_deletion.request_deletion, name="request_deletion"),
     path("media/<int:pk>/gendan", views.restore, name="restore"),
     path("media/<int:pk>/slet-permanent", views.permanently_delete, name="permanently_delete"),
 ]

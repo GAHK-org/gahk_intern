@@ -10,7 +10,7 @@ from django.views.decorators.http import require_GET
 
 from residents.permissions import current_resident
 
-from . import access, approvals, merge
+from . import access, approvals, deletion_requests, merge
 from .models import Album, normalize_name
 from .views import album_folder_options
 
@@ -27,9 +27,22 @@ def _count(number: int, one: str, many: str) -> str:
 
 @login_required
 def approvals_list(request: HttpRequest) -> HttpResponse:
-    if not access.can_approve(request):
+    """Fotogruppen's uploads and albums to approve, and the requests to delete media of locked
+    albums for those who decide them (deletion_requests), each to whoever may act on it."""
+    may_approve = access.can_approve(request)
+    may_decide_deletions = access.is_deletion_approver(request)
+    if not (may_approve or may_decide_deletions):
         raise PermissionDenied
-    return render(request, "photo_album/approvals.html", {"requests": approvals.pending_requests()})
+    return render(
+        request,
+        "photo_album/approvals.html",
+        {
+            "requests": approvals.pending_requests() if may_approve else [],
+            "may_approve": may_approve,
+            "deletion_requests": deletion_requests.open_requests() if may_decide_deletions else [],
+            "may_decide_deletions": may_decide_deletions,
+        },
+    )
 
 
 @login_required

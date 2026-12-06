@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import timedelta
 
 from django.db.models import Q, QuerySet
@@ -6,9 +7,9 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from residents.models import Resident, Role, RoleAssignment, active_period
-from residents.permissions import current_resident, request_has_role
+from residents.permissions import current_resident, has_active_role, request_has_role
 
-from .models import MANUAL_MAX_ALBUM_DEPTH, Album, Media, MediaStatus
+from .models import MANUAL_MAX_ALBUM_DEPTH, Album, Media, MediaDeletionRequest, MediaStatus
 
 
 def is_photo_group_member(request: HttpRequest) -> bool:
@@ -228,3 +229,85 @@ def can_permanently_delete(media: Media, request: HttpRequest) -> bool:
         and media.deleted_at is not None
         and media.added_at >= timezone.now() - timedelta(hours=1)
     )
+
+
+# --- Requests to delete from a locked album (photo_album.deletion_requests) ---------------------
+
+
+@dataclass(frozen=True)
+class ApproverGroup:
+    """One group whose approval a deletion request needs. Holding any of `roles` makes a member;
+    an administrator holds every role, as everywhere else (residents.permissions.real_roles)."""
+
+    key: str
+    label: str  # as the request page says it: "1 af 1 godkendelser fra {label}"
+    roles: tuple[str, ...]
+
+
+# Who decides a request to delete an item of a locked album: ONE approval from EACH group, never
+# from the resident who asked, and one person counts for one group only. The owner chose one
+# administrator (GitHub #194). Other ways it was considered, should that change — no migration:
+#   Fotogruppen or an administrator:      (ApproverGroup("foto", "Fotogruppen", (Role.FOTO,)),)
+#   an administrator and Inspektionen:    (ApproverGroup("administrator", ...),
+#                                          ApproverGroup("inspektion", "Inspektionen", (Role.INSPEKTION,)))
+DELETION_APPROVER_GROUPS: tuple[ApproverGroup, ...] = (
+    ApproverGroup("administrator", "en administrator", (Role.ADMINISTRATOR,)),
+)
+
+
+def deletion_approver_groups() -> tuple[ApproverGroup, ...]:
+    return DELETION_APPROVER_GROUPS
+
+
+def approver_groups_of(resident: Resident) -> list[ApproverGroup]:
+    """The groups `resident` may approve a deletion for, by the roles they really hold (no preview)."""
+    return [group for group in deletion_approver_groups() if has_active_role(resident, *group.roles)]
+
+
+def deletion_approvers() -> QuerySet[Resident]:
+    """Everyone who may decide a deletion request this month, as a notification audience."""
+    year, month = active_period()
+    roles = {role for group in deletion_approver_groups() for role in group.roles} | {Role.ADMINISTRATOR}
+    holders = RoleAssignment.objects.filter(year=year, month=month, role__in=roles).values("resident_id")
+    return Resident.objects.filter(Q(pk__in=holders) | Q(is_superuser=True), is_active=True)
+
+
+def is_deletion_approver(request: HttpRequest) -> bool:
+    return any(request_has_role(request, *group.roles) for group in deletion_approver_groups())
+
+
+def open_deletion_request(media: Media) -> MediaDeletionRequest | None:
+    return media.deletion_requests.filter(state=MediaDeletionRequest.State.OPEN).first()
+
+
+def can_request_deletion(media: Media, request: HttpRequest) -> bool:
+    """`Anmod om sletning`: on an approved, live item of a LOCKED album that the resident can see,
+    while nobody has asked already. An unlocked album's media is deleted directly (can_delete)."""
+    return (
+        request.user.is_authenticated
+        and media.deleted_at is None
+        and media.status == MediaStatus.APPROVED
+        and media.album.is_locked()
+        and visible_media(request, media.album).filter(pk=media.pk).exists()
+        and open_deletion_request(media) is None
+    )
+
+
+def can_view_deletion_request(change: MediaDeletionRequest, request: HttpRequest) -> bool:
+    """The resident who asked, and whoever may decide such requests."""
+    return change.requested_by_id == current_resident(request).pk or is_deletion_approver(request)
+
+
+def can_decide_deletion(change: MediaDeletionRequest, request: HttpRequest) -> bool:
+    """An approver who did not ask and has not voted on it yet, while it is open."""
+    resident = current_resident(request)
+    return (
+        change.is_open
+        and change.requested_by_id != resident.pk
+        and is_deletion_approver(request)
+        and not change.votes.filter(voter=resident).exists()
+    )
+
+
+def can_withdraw_deletion(change: MediaDeletionRequest, request: HttpRequest) -> bool:
+    return change.is_open and change.requested_by_id == current_resident(request).pk
