@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Kalender - Worker-jobs - Admin - GAHK{% endblock %}
+{% block content_width %}max-w-7xl{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <div class="eyebrow"><a href="{% url 'siteadmin:home' %}">Administration</a> / <a href="{% url 'siteadmin:worker_jobs' %}">Worker-jobs</a></div>
+      <h1>Kalender over planlagte opgaver</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-secondary" href="{% url 'siteadmin:worker_jobs' %}#planlagt">Tilbage til worker-jobs</a>
+    </div>
+  </div>
+
+  <div class="sched-about card-flat">
+    <p><strong>Planlagte tidspunkter, ikke en historik.</strong>
+      Tiderne er regnet ud fra Beats opsætning af de periodiske opgaver. Beat sender en opgave til tiden, mens Beat kører,
+      og en worker tager den, når den er ledig — så der er ingen garanti for, at den kører præcis da.
+      Hvad der faktisk er kørt, står i <a href="{% url 'siteadmin:worker_jobs' %}#historik">historikken</a>.</p>
+    <p class="sched-zone">Tider vises i <strong>{{ calendar.zone }}</strong> ({{ calendar.zone_names }}).</p>
+  </div>
+
+  <nav class="sched-nav" aria-label="Vælg periode">
+    <div class="sched-nav-buttons">
+      <a class="btn btn-secondary" href="?visning={{ view }}&amp;dato={{ calendar.previous|date:'Y-m-d' }}" rel="prev">‹ {% if calendar.is_week %}Forrige uge{% else %}Forrige dag{% endif %}</a>
+      <a class="btn btn-secondary" href="?visning={{ view }}&amp;dato={{ today|date:'Y-m-d' }}"{% if calendar.start <= today and today <= calendar.end %} aria-current="date"{% endif %}>I dag</a>
+      <a class="btn btn-secondary" href="?visning={{ view }}&amp;dato={{ calendar.following|date:'Y-m-d' }}" rel="next">{% if calendar.is_week %}Næste uge{% else %}Næste dag{% endif %} ›</a>
+    </div>
+    <h2 class="sched-week">
+      {% if calendar.is_week %}Uge {{ calendar.iso_week }} · {{ calendar.start|date:"j. F" }} – {{ calendar.end|date:"j. F Y" }}
+      {% else %}{{ calendar.days.0.label|capfirst }} {{ calendar.start|date:"Y" }} · uge {{ calendar.iso_week }}{% endif %}
+    </h2>
+    <div class="sched-nav-buttons">
+      <div class="wcal-switch" role="group" aria-label="Visning">
+        <a href="?visning=uge&amp;dato={{ picked|date:'Y-m-d' }}"{% if calendar.is_week %} aria-current="page"{% endif %}>Uge</a>
+        <a href="?visning=dag&amp;dato={{ picked|date:'Y-m-d' }}"{% if not calendar.is_week %} aria-current="page"{% endif %}>Dag</a>
+      </div>
+      <form method="get" class="sched-jump">
+        <input type="hidden" name="visning" value="{{ view }}">
+        <label for="sched-dato" class="sr-only">Gå til dato</label>
+        <input type="date" id="sched-dato" name="dato" value="{{ picked|date:'Y-m-d' }}" required>
+        <button type="submit" class="btn btn-secondary">Vis</button>
+      </form>
+    </div>
+  </nav>
+
+  <p class="muted text-sm sched-count">
+    {{ calendar.scheduled_count }} aktive planlagte opgave{{ calendar.scheduled_count|pluralize:"r" }},
+    {{ calendar.total }} planlagt{{ calendar.total|pluralize:"e" }} afsendelse{{ calendar.total|pluralize:"r" }} {% if calendar.is_week %}i ugen{% else %}denne dag{% endif %}.
+    Klik på en opgave for at se dens kørsler i historikken.
+  </p>
+
+  {% for day in calendar.clock_changes %}
+    <p class="sched-clock">{{ day.label|capfirst }}: Uret stilles til {{ day.clock_change }} i nat. Tider omkring kl. 2–3 kan flytte sig, og Celery kan sende opgaver en time før eller efter planen denne dag og dagen efter.</p>
+  {% endfor %}
+
+  <div class="wcal-scroll{% if calendar.is_week %} is-week{% endif %}">
+    <div class="wcal" style="--days:{{ calendar.span }}">
+      <div class="wcal-corner" aria-hidden="true"></div>
+      {% for day in calendar.days %}
+        <div class="wcal-dayhead{% if day.is_today %} is-today{% endif %}" id="dag-{{ day.date|date:'Y-m-d' }}">
+          {% if calendar.is_week %}<a href="?visning=dag&amp;dato={{ day.date|date:'Y-m-d' }}" title="Vis {{ day.label }} alene">{% endif %}
+            <span class="wcal-dayname">{{ day.label|capfirst }}</span>
+          {% if calendar.is_week %}</a>{% endif %}
+          <span class="wcal-daycount">{% if day.total %}{{ day.total }} afsendelse{{ day.total|pluralize:"r" }}{% else %}Intet planlagt denne dag.{% endif %}{% if day.clock_change %} <span class="wcal-dst" title="Uret stilles til {{ day.clock_change }}">⚠ {{ day.clock_change }}</span>{% endif %}</span>
+        </div>
+      {% endfor %}
+
+      <div class="wcal-allday-label">Hele døgnet</div>
+      <div class="wcal-allday">
+        {% for bar in calendar.bars %}
+          <a class="wcal-bar wcal-c{{ bar.entry.colour }}" style="grid-column:{{ bar.column }} / {{ bar.end_column }}"
+             href="{% url 'siteadmin:worker_jobs' %}?type={{ bar.entry.task|urlencode }}&amp;children=1#historik"
+             title="{{ bar.entry.title }} — {{ bar.entry.task }} · {{ bar.entry.plan }}{% if bar.entry.zone %} ({{ bar.entry.zone }}){% endif %} · {{ bar.rhythm }}, {{ bar.per_day }} gange i døgnet{% if bar.entry.note %} · {{ bar.entry.note }}{% endif %}">
+            <span class="wcal-bar-title">{{ bar.entry.title }}</span>
+            <span class="wcal-bar-rhythm">{{ bar.rhythm }}</span>
+          </a>
+        {% empty %}
+          <span class="wcal-none">Ingen opgaver kører hele døgnet.</span>
+        {% endfor %}
+      </div>
+
+      <div class="wcal-axis" aria-hidden="true">
+        {% for hour in calendar.hours %}<span>{{ hour }}</span>{% endfor %}
+      </div>
+      {% for day in calendar.days %}
+        <div class="wcal-col{% if day.is_today %} is-today{% endif %}" aria-label="{{ day.label|capfirst }}">
+          {% for block in day.blocks %}
+            <a class="wcal-ev wcal-c{{ block.entry.colour }}{% if block.is_run %} is-run{% endif %}{% if block.lanes > 2 %} is-narrow{% endif %}"
+               style="top:{{ block.top }}%;height:{{ block.height }}%;left:{{ block.left }}%;width:{{ block.width }}%"
+               href="{% url 'siteadmin:worker_jobs' %}?type={{ block.entry.task|urlencode }}&amp;children=1#historik"
+               title="{% if block.is_run %}{{ block.first|time:'H:i' }}–{{ block.last|time:'H:i' }}, {{ block.rhythm }} ({{ block.times|length }} gange){% else %}{{ block.first|time:'H:i' }}{% endif %} · {{ block.entry.title }} — {{ block.entry.task }} · {{ block.entry.plan }}{% if block.entry.zone %} ({{ block.entry.zone }}){% endif %}{% if block.entry.note %} · {{ block.entry.note }}{% endif %}{% if block.asked %} · kl. {{ block.asked }} findes ikke denne dag (sommertid), sendes {{ block.first|time:'H:i' }}{% endif %}">
+              {% if block.is_run %}
+                <span class="wcal-ev-time">{{ block.first|time:"H:i" }}–{{ block.last|time:"H:i" }}</span>
+                <span class="wcal-ev-title">{{ block.entry.title }}</span>
+                <span class="wcal-ev-sub">{{ block.rhythm }} · {{ block.times|length }} gange</span>
+              {% else %}
+                <time class="wcal-ev-time" datetime="{{ block.first|date:'c' }}">{{ block.first|time:"H:i" }}{% if block.asked %}*{% endif %}</time>
+                <span class="wcal-ev-title">{{ block.entry.title }}</span>
+              {% endif %}
+            </a>
+          {% endfor %}
+          {% if day.is_today and calendar.now_top %}<div class="wcal-now" style="top:{{ calendar.now_top }}%" title="Nu"></div>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% if calendar.is_week %}<p class="muted text-sm wcal-hint">Klik på en dag for at se den alene med mere plads.</p>{% endif %}
+
+  {% if calendar.not_shown %}
+    <section class="card-flat jobs-section" id="ikke-planlagt">
+      <div class="card-head">
+        <h2>Ikke i kalenderen ({{ calendar.not_shown|length }})</h2>
+        <span class="muted text-sm">sendes ikke af Beat lige nu</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="zebra jobs-table">
+          <thead><tr><th>Navn</th><th>Plan</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for item in calendar.not_shown %}
+              <tr>
+                <td>
+                  {{ item.entry.title }}
+                  <div><span class="jobs-name">{{ item.entry.name }}</span><span class="jobs-app">{{ item.entry.app }}</span></div>
+                </td>
+                <td>{{ item.entry.plan }}{% if item.entry.zone %} <span class="jobs-sub">({{ item.entry.zone }})</span>{% endif %}</td>
+                <td><span class="chip chip-quiet">{{ item.status }}</span> <span class="jobs-sub">{{ item.detail }}</span></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}
