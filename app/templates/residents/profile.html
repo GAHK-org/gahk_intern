@@ -93,5 +93,26 @@
       </div>
     </div>
   </div>
+
+  {% if timeline %}
+    {# Rooms, embedsgrupper, rengøring and orlov over time, from the monthly alumnelister (#346). #}
+    <div class="card-flat" style="margin-top:1.25rem">
+      <div class="card-head"><h2>Tidslinje</h2></div>
+      <div class="card-pad">
+        <ol class="profile-timeline">
+          {% for period in timeline %}
+            <li class="profile-timeline-item is-{{ period.kind }}{% if period.current %} is-current{% endif %}">
+              <span class="profile-timeline-what">
+                {{ period.kind_label }}{% if period.value %} <strong>{{ period.value }}</strong>{% endif %}
+              </span>
+              <span class="profile-timeline-when muted">
+                {{ period.span }}{% if not period.current %} · {{ period.months }} md.{% endif %}
+              </span>
+            </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  {% endif %}
   {% gahkflix_credits subject %}
 {% endblock %}

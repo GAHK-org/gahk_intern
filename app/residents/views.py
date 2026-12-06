@@ -35,6 +35,7 @@ from .models import (
     next_period,
 )
 from .permissions import current_resident, effective_roles, role_required
+from .timeline import residency_timeline
 
 logger = logging.getLogger(__name__)
 
@@ -812,7 +813,9 @@ def next_month_list(request: HttpRequest) -> HttpResponse | HttpResponseRedirect
 
 @login_required
 def profile(request: HttpRequest, pk: int) -> HttpResponse:
-    """Public profile page for a resident. Shows bio, social links, and recent notices."""
+    """Public profile page for a resident. Shows bio, social links, recent notices, and the timeline of
+    rooms, embedsgrupper, rengøring and orlov (#346). The timeline is no more than every member can
+    already read month by month in the alumneliste's period picker, so it has the same audience."""
     resident = get_object_or_404(Resident, pk=pk)
     year, month = active_period()
     residency = (
@@ -826,7 +829,13 @@ def profile(request: HttpRequest, pk: int) -> HttpResponse:
     return render(
         request,
         "residents/profile.html",
-        {"subject": resident, "residency": residency, "recent_notices": recent_notices, "badges": badges},
+        {
+            "subject": resident,
+            "residency": residency,
+            "recent_notices": recent_notices,
+            "badges": badges,
+            "timeline": residency_timeline(Residency.objects.filter(resident=resident), (year, month)),
+        },
     )
 
 

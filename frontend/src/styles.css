@@ -250,6 +250,16 @@
   .quick svg { width:18px; height:18px; color:var(--green); flex:none; stroke:currentColor; fill:none; }
   .kv { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--border); font-size:13.5px; }
   .kv .l { color:var(--muted); } .kv .r { font-weight:600; }
+
+  /* The profile's timeline of rooms, embedsgrupper, rengøring and orlov (#346): a vertical line with
+     a dot per period, newest first. The current periods get a filled green dot, orlov a hollow one. */
+  .profile-timeline { list-style:none; margin:0; padding:0 0 0 18px; border-left:2px solid var(--border); }
+  .profile-timeline-item { position:relative; display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:7px 0; font-size:13.5px; }
+  .profile-timeline-item::before { content:""; position:absolute; left:-24px; top:12px; width:10px; height:10px; border-radius:50%;
+    background:var(--surface); border:2px solid var(--border-strong); }
+  .profile-timeline-item.is-current::before { background:var(--green); border-color:var(--green); }
+  .profile-timeline-item.is-orlov::before { border-style:dashed; }
+  .profile-timeline-item.is-orlov .profile-timeline-what { color:var(--muted); font-style:italic; }
   .code { font-family:ui-monospace,Menlo,monospace; background:var(--sunken); border:1px solid var(--border); border-radius:6px; padding:2px 8px; font-size:12.5px; }
 
   /* Double-tap-to-zoom off. `manipulation` keeps panning and scrolling, and only drops the
