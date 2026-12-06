@@ -324,6 +324,43 @@ def albums(request: HttpRequest, query: Query, limit: int) -> Section | None:
     return section
 
 
+def photos(request: HttpRequest, query: Query, limit: int) -> Section | None:
+    """Find photos by their own tags, using the photo album's visibility rules."""
+    from opslagstavle.embeds import albums_allowed
+    from photo_album import access as photo_album_access
+    from photo_album.models import DerivativeState, Media, MediaStatus
+
+    if not albums_allowed(request):
+        return None
+
+    found = (
+        photo_album_access.visible_media(request)
+        .exclude(status=MediaStatus.REJECTED)
+        .exclude(content_type__startswith="video/")
+        .exclude(thumbnail="")
+        .filter(derivative_state=DerivativeState.READY)
+        .select_related("album")
+    )
+    for word in query.words:
+        tagged = Media.tags.through.objects.filter(tag__name__icontains=word).values("media_id")
+        found = found.filter(pk__in=tagged)
+
+    hits = []
+    for photo in found.order_by("-sort_at", "-pk")[: limit + 1]:
+        album_url = reverse("photo_album:detail", args=[photo.album_id])
+        hits.append(
+            Hit(
+                title=photo.title or photo.display_name,
+                url=f"{album_url}?media={photo.pk}",
+                detail=photo.album.name,
+                avatar=photo.thumbnail.url,
+            )
+        )
+    section = Section("photos", "Billeder", "photo")
+    section.hits, section.more = _clip(hits, limit)
+    return section
+
+
 # --- GAHKFlix ----------------------------------------------------------------------------------------
 
 
@@ -433,4 +470,4 @@ def website_pages(request: HttpRequest, query: Query, limit: int) -> Section | N
 Source = Callable[[HttpRequest, Query, int], Section | None]
 
 # In the order the results page shows them.
-SOURCES: list[Source] = [pages, residents, notices, events, albums, films, repairs, website_pages]
+SOURCES: list[Source] = [pages, residents, notices, events, albums, photos, films, repairs, website_pages]
