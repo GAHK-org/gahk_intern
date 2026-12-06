@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
+from uuid import uuid4
 
 import imageio_ffmpeg
 import pytest
@@ -669,6 +670,48 @@ def test_commit_refuses_a_file_that_did_not_arrive_whole(admin: Resident) -> Non
     assert response.status_code == 409
     assert not Video.objects.exists()
     assert not list((Path(get_video_storage().location) / "gahkflix").rglob("*.mp4"))  # type: ignore[attr-defined]
+
+
+def test_committing_the_same_token_twice_keeps_the_first_upload(admin: Resident) -> None:
+    """A double click, a second tab or a resent request must not refuse the file as a duplicate of
+    itself, and so delete the original the first commit just saved."""
+    client = client_for(admin)
+    content = mp4_bytes()
+    begin = client.post(
+        reverse("gahkflix:upload_begin"),
+        {"name": "revy.mp4", "size": len(content), "type": "video/mp4",
+         "fingerprint": hashlib.sha256(content).hexdigest()},
+        content_type="application/json",
+    )  # fmt: skip
+    token = begin.json()["token"]
+    client.post(
+        reverse("gahkflix:upload_direct"), {"token": token, "file": SimpleUploadedFile("revy.mp4", content)}
+    )
+    commit = {
+        "path": reverse("gahkflix:upload_commit"),
+        "data": {"token": token},
+        "content_type": "application/json",
+    }
+    first = client.post(**commit)
+    again = client.post(**commit)
+    assert first.status_code == again.status_code == 201
+    assert again.json()["editUrl"] == first.json()["editUrl"]
+    video_file = VideoFile.objects.get()
+    assert Video.objects.count() == 1
+    assert get_video_storage().exists(video_file.original.name)
+
+
+def test_a_refused_commit_never_deletes_a_saved_original(admin: Resident) -> None:
+    upload(client_for(admin), mp4_bytes())
+    video_file = VideoFile.objects.get()
+    ticket = services.UploadTicket(
+        resident=admin.pk, video_uuid=str(video_file.video.uuid), file_uuid=str(uuid4()),
+        key=video_file.original.name, name="revy.mp4", size=video_file.size, content_type="video/mp4",
+        fingerprint=video_file.fingerprint, last_modified="", video=None,
+    )  # fmt: skip
+    with pytest.raises(ValidationError):
+        services.commit_upload(ticket, admin, video_file.size)
+    assert get_video_storage().exists(video_file.original.name)
 
 
 def test_commit_refuses_somebody_elses_token(admin: Resident, member: Resident) -> None:
