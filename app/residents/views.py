@@ -35,7 +35,7 @@ from .models import (
     next_period,
 )
 from .permissions import current_resident, effective_roles, role_required
-from .timeline import residency_timeline
+from .timeline import gantt, residency_timeline
 
 logger = logging.getLogger(__name__)
 
@@ -826,6 +826,7 @@ def profile(request: HttpRequest, pk: int) -> HttpResponse:
     recent_notices = resident.notices.select_related("author").order_by("-created_at")[:10]
     # Only shown when the resident is on the currently active alumneliste (same leaderboard as there).
     badges = _period_badges(year, month).get(resident.pk, []) if residency else []
+    timeline = residency_timeline(Residency.objects.filter(resident=resident), (year, month))
     return render(
         request,
         "residents/profile.html",
@@ -834,7 +835,8 @@ def profile(request: HttpRequest, pk: int) -> HttpResponse:
             "residency": residency,
             "recent_notices": recent_notices,
             "badges": badges,
-            "timeline": residency_timeline(Residency.objects.filter(resident=resident), (year, month)),
+            "timeline": timeline,
+            "gantt": gantt(timeline),
         },
     )
 

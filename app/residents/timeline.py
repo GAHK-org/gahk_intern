@@ -127,3 +127,79 @@ def residency_timeline(residencies: QuerySet[Residency], now: tuple[int, int] | 
     """The timeline for these Residency rows (normally one resident's). One query, no model instances."""
     rows = residencies.values_list("year", "month", "room__number", "workgroup__name", "cleaning__name")
     return compress((Month(*row) for row in rows), now or active_period())
+
+
+# The Gantt chart on the profile: one lane per kind, the months running left to right, one bar per
+# period. Positions are percentages of the chart's span, so the template only writes them out.
+MIN_CHART_MONTHS = 12  # a newcomer's two months still sit on a year-wide axis, not across the card
+
+
+@dataclass(frozen=True)
+class Bar:
+    period: Period
+    left: float  # percent of the chart's width
+    width: float
+
+    @property
+    def label(self) -> str:
+        return self.period.value or self.period.kind_label
+
+    @property
+    def title(self) -> str:
+        """The tooltip and the screen reader's text: "Værelse 313 · okt 2024 – nu"."""
+        what = f"{self.period.kind_label} {self.period.value}".strip()
+        when = self.period.span if self.period.current else f"{self.period.span} · {self.period.months} md."
+        return f"{what} · {when}"
+
+
+@dataclass(frozen=True)
+class Lane:
+    kind: str
+    bars: list[Bar]
+
+    @property
+    def label(self) -> str:
+        return KIND_LABELS[self.kind]
+
+
+@dataclass(frozen=True)
+class Tick:
+    label: str  # "2025", or "okt 2024" for the first month when it is not a January
+    left: float
+
+
+@dataclass(frozen=True)
+class Gantt:
+    lanes: list[Lane]
+    ticks: list[Tick]
+    months: int  # months on the axis, for the chart's minimum width
+    current: bool  # the chart runs up to the active month (marked "nu" at the right edge)
+
+
+def gantt(periods: list[Period]) -> Gantt | None:
+    """The periods laid out as a Gantt chart: a lane per kind that occurs, in KINDS order, bars oldest
+    first. The axis runs from the first month (or a year before the last, if that is earlier) to the
+    last. None without periods."""
+    if not periods:
+        return None
+    end = max(p.end for p in periods)
+    start = min(end - MIN_CHART_MONTHS + 1, *(p.start for p in periods))
+    total = end - start + 1
+
+    def pct(index: int) -> float:
+        return round((index - start) * 100 / total, 3)
+
+    lanes = [
+        Lane(
+            kind,
+            [Bar(p, pct(p.start), pct(p.end + 1) - pct(p.start)) for p in sorted(ps, key=lambda p: p.start)],
+        )
+        for kind in KINDS
+        if (ps := [p for p in periods if p.kind == kind])
+    ]
+    ticks = [Tick(str(at // 12), pct(at)) for at in range(start, end + 1) if at % 12 == 0]
+    # Name the first month too, unless a January tick follows so closely that the labels would collide.
+    if start % 12 and 12 - start % 12 >= 4:
+        month, year = _short(start)
+        ticks.insert(0, Tick(f"{month} {year}", 0.0))
+    return Gantt(lanes, ticks, total, current=any(p.current for p in periods))

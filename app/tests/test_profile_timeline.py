@@ -4,6 +4,7 @@
 page to check the view hands it the right rows and the page shows them.
 """
 
+import re
 from collections.abc import Callable
 
 import pytest
@@ -12,7 +13,7 @@ from django.urls import reverse
 
 from core.models import Cleaning, Room, Workgroup
 from residents.models import Residency, Resident
-from residents.timeline import Month, Period, compress, residency_timeline
+from residents.timeline import Month, Period, compress, gantt, residency_timeline
 
 NOW = (2025, 6)
 
@@ -171,6 +172,9 @@ def test_the_profile_shows_the_timeline_to_another_member(
     assert "<strong>902</strong>" in body and "<strong>901</strong>" in body
     assert "<strong>Tidslinjegruppen</strong>" in body and "<strong>Tidslinjegangen</strong>" in body
     assert "– nu" in body
+    assert 'class="gantt"' in body and "gantt-bar is-room is-current" in body
+    # Positions are written for CSS, never localized to a Danish decimal comma.
+    assert re.search(r"left:[\d.]+%;width:[\d.]+%", body) and not re.search(r"(left|width):\d+,\d", body)
 
 
 def test_no_timeline_card_without_any_alumneliste_months(make_resident: Callable[..., Resident]) -> None:
@@ -179,3 +183,44 @@ def test_no_timeline_card_without_any_alumneliste_months(make_resident: Callable
     client.force_login(newcomer)
 
     assert "Tidslinje" not in client.get(reverse("resident_profile", args=[newcomer.pk])).content.decode()
+
+
+def test_gantt_puts_one_lane_per_kind_in_order_with_bars_oldest_first() -> None:
+    periods = compress([*months((2023, 1), 12, room=101), *months((2024, 2), 17, room=313, cl=None)], NOW)
+    chart = gantt(periods)
+    assert chart is not None
+
+    assert [lane.kind for lane in chart.lanes] == ["room", "workgroup", "cleaning", "orlov"]
+    assert [bar.label for bar in chart.lanes[0].bars] == ["101", "313"]
+    assert chart.lanes[3].bars[0].label == "Orlov"
+    assert chart.months == 30 and chart.current
+    first, last = chart.lanes[0].bars
+    assert first.left == 0 and first.width == pytest.approx(40)
+    assert last.left + last.width == pytest.approx(100)
+    assert first.title == "Værelse 101 · jan–dec 2023 · 12 md."
+    assert last.title == "Værelse 313 · feb 2024 – nu"
+    assert [(t.label, t.left) for t in chart.ticks] == [("2023", 0), ("2024", 40), ("2025", 80)]
+
+
+def test_gantt_shows_at_least_a_year_and_names_the_first_month() -> None:
+    chart = gantt(compress(months((2025, 5), 2), NOW))
+    assert chart is not None
+
+    assert chart.months == 12
+    bar = chart.lanes[0].bars[0]
+    assert bar.left == pytest.approx(10 * 100 / 12, abs=0.001) and bar.left + bar.width == pytest.approx(100)
+    assert [t.label for t in chart.ticks] == ["jul 2024", "2025"]
+
+
+def test_gantt_of_a_resident_who_moved_out_ends_at_the_last_month_without_now() -> None:
+    chart = gantt(compress(months((2023, 3), 14), NOW))
+    assert chart is not None
+
+    assert not chart.current
+    assert chart.lanes[0].bars[0].left + chart.lanes[0].bars[0].width == pytest.approx(100)
+    # "mar 2023" would sit under "2024" only if January were close; here it is far enough away.
+    assert [t.label for t in chart.ticks] == ["mar 2023", "2024"]
+
+
+def test_no_gantt_without_periods() -> None:
+    assert gantt([]) is None
