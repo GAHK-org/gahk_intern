@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "watch": "vite build --watch"
+    "watch": "vite build --watch",
+    "test": "node --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@tiptap/core": "3.32.0",

@@ -13,6 +13,7 @@
  */
 import "./gahkflix.css";
 import { csrfToken } from "./htmx-csrf";
+import { browserDrawsCaptions, trackMode } from "./gahkflix-captions";
 
 const body = document.body;
 
@@ -1264,6 +1265,7 @@ type LockableOrientation = ScreenOrientation & { lock?: (orientation: "landscape
 
 type WebkitVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
+  webkitPresentationMode?: string;
   webkitEnterFullscreen?: () => void;
   webkitExitFullscreen?: () => void;
 };
@@ -1514,8 +1516,9 @@ class Player {
   // --- Subtitles ----------------------------------------------------------------------------------
   //
   // DRAWN BY THE PLAYER, not the browser: the tracks are "hidden" (loaded, cues firing, nothing drawn),
-  // and the cues go into .flix-captions, which moves up while the controls show. Only iOS's own
-  // fullscreen player, where nothing of ours shows, draws them itself ("showing").
+  // and the cues go into .flix-captions, which moves up while the controls show. Where nothing of ours
+  // shows — iOS's own fullscreen player, picture-in-picture — the browser draws them ("showing"):
+  // see gahkflix-captions.ts.
 
   private setTracks(tracks: SubtitleTrack[]): void {
     for (const old of this.video.querySelectorAll("track")) old.remove();
@@ -1567,10 +1570,9 @@ class Player {
 
   private showTrack(): void {
     const shown = this.phase === "film" ? this.shownTrack() : null;
-    const native = Boolean(this.video.webkitDisplayingFullscreen);
+    const native = browserDrawsCaptions(this.video, document.pictureInPictureElement);
     for (const element of this.video.querySelectorAll("track")) {
-      const on = shown !== null && element.dataset.id === String(shown.id);
-      element.track.mode = on ? (native ? "showing" : "hidden") : "disabled";
+      element.track.mode = trackMode(shown !== null && element.dataset.id === String(shown.id), native);
     }
     this.check(this.captionsMenu, this.track ? String(this.track.id) : "");
     this.root.classList.toggle("has-subtitles", this.track !== null);
@@ -1585,7 +1587,9 @@ class Player {
   }
 
   private drawCues(): void {
-    const shown = this.phase === "film" ? this.shownTrack() : null;
+    // Not twice: while the browser draws them, ours would be a second copy where the page shows.
+    const native = browserDrawsCaptions(this.video, document.pictureInPictureElement);
+    const shown = this.phase === "film" && !native ? this.shownTrack() : null;
     const element = shown && this.video.querySelector<HTMLTrackElement>(`track[data-id="${shown.id}"]`);
     const cues = element ? [...(element.track.activeCues ?? [])] : [];
     this.captions.replaceChildren(
@@ -1967,9 +1971,13 @@ class Player {
       if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => undefined);
       else if (this.phase === "film") void video.requestPictureInPicture().catch(() => undefined);
     });
-    // iOS's own fullscreen player draws the subtitles itself; ours are behind it.
+    // iOS's own fullscreen player and picture-in-picture draw the subtitles themselves; ours are not
+    // seen there. Safari also tells of picture-in-picture by its presentation mode (fullscreen to PiP).
     video.addEventListener("webkitbeginfullscreen", () => this.showTrack());
     video.addEventListener("webkitendfullscreen", () => window.setTimeout(() => this.showTrack()));
+    video.addEventListener("enterpictureinpicture", () => this.showTrack());
+    video.addEventListener("leavepictureinpicture", () => this.showTrack());
+    video.addEventListener("webkitpresentationmodechanged", () => this.showTrack());
 
     for (const button of this.root.querySelectorAll<HTMLElement>("[data-flix-menu-button]")) {
       button.addEventListener("click", () => {
