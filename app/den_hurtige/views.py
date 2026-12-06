@@ -43,9 +43,12 @@ from core.send_once import send_once
 from core.uploads import attached_image
 from notifications.categories import chat_room_key
 from notifications.models import NotificationPreference
+from opslagstavle.search import highlight_terms
 from residents.permissions import current_resident, effective_roles
+from search.sources import Query
 
 from . import channels, live, services
+from . import search as quick_search
 from .access import access_required, can_moderate, is_limited, request_allowed
 from .channels import Channel
 from .forms import ReactionForm
@@ -529,11 +532,39 @@ def archive(request: HttpRequest) -> HttpResponseBase:
     return _archive_page(request)
 
 
+# How many matches the archive's search box lists. Newest first, no paging: a search that needs more
+# than this is answered by typing another word, not by scrolling through a hundred near-misses.
+ARCHIVE_SEARCH_LIMIT = 50
+
+
+def _archive_search_context(request: HttpRequest, channel: Channel) -> dict[str, object]:
+    """The archive page's search box: `?q=` searches this channel, live messages and archived alike,
+    and every hit jumps to its message's thread (den_hurtige.search). Empty when nothing is asked."""
+    raw = " ".join((request.GET.get("q") or "").split())[:200]
+    if not raw:
+        return {"q": ""}
+    query = Query(text=raw, marks=highlight_terms(raw))
+    found, more = quick_search.search(raw, [channel], ARCHIVE_SEARCH_LIMIT)
+    hits, more = quick_search.as_hits(found, more, query)
+    return {
+        "q": raw,
+        "query": query,
+        "searched": bool(quick_search.terms(raw)),
+        "search_hits": hits,
+        "search_more": more,
+        "search_min": quick_search.MIN_TERM,
+    }
+
+
 @access_required
 def _archive_page(request: HttpRequest) -> HttpResponse:
-    """The page half of `archive`, split out only so the decorator applies to it alone."""
+    """The page half of `archive`, split out only so the decorator applies to it alone. With `?q=` it
+    lists the channel's messages matching the search box instead of a chunk of the archive."""
     channel = _channel_or_404(request, request.GET.get("kanal"))
-    return render(request, "den_hurtige/archive.html", _archive_context(request, channel))
+    search = _archive_search_context(request, channel)
+    if search["q"]:
+        return render(request, "den_hurtige/archive.html", {"channel": channel, **search})
+    return render(request, "den_hurtige/archive.html", {**_archive_context(request, channel), **search})
 
 
 def thread(request: HttpRequest, pk: int) -> HttpResponseBase:
