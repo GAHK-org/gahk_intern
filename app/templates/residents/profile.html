@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load gahkflix %}
+{% load gahkflix l10n %}
 {% block title %}{{ subject.full_name }} - GAHK Intern{% endblock %}
 {% block content %}
   <div class="page-head">
@@ -93,5 +93,52 @@
       </div>
     </div>
   </div>
+
+  {% if gantt %}
+    {# Rooms, embedsgrupper, rengøring and orlov over time, from the monthly alumnelister (#346): a  #}
+    {# Gantt chart with a lane per kind. Positions are percentages, written unlocalized ("12.5"). #}
+    <div class="card-flat" style="margin-top:1.25rem">
+      <div class="card-head"><h2>Tidslinje</h2></div>
+      <div class="card-pad">
+        {% localize off %}
+        <div class="gantt" role="img" aria-label="Tidslinje over værelser, embedsgrupper, rengøring og orlov. Se listen nedenfor.">
+          <div class="gantt-names" aria-hidden="true">
+            {% for lane in gantt.lanes %}<div class="gantt-name">{{ lane.label }}</div>{% endfor %}
+          </div>
+          {# rtl on the scroller opens it at its right end, so the newest months show first on a phone. #}
+          <div class="gantt-scroll">
+            <div class="gantt-plot" style="--months:{{ gantt.months }}">
+              {% for tick in gantt.ticks %}
+                <div class="gantt-tick" style="left:{{ tick.left }}%"><span>{{ tick.label }}</span></div>
+              {% endfor %}
+              {% if gantt.current %}<div class="gantt-now"><span>nu</span></div>{% endif %}
+              {% for lane in gantt.lanes %}
+                <div class="gantt-lane">
+                  {% for bar in lane.bars %}
+                    <div class="gantt-bar is-{{ lane.kind }}{% if bar.period.current %} is-current{% endif %}"
+                         style="left:{{ bar.left }}%;width:{{ bar.width }}%" title="{{ bar.title }}">
+                      <span>{{ bar.label }}</span>
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endlocalize %}
+        <details class="gantt-list">
+          <summary>Vis som liste</summary>
+          <ol>
+            {% for period in timeline %}
+              <li>
+                <span>{{ period.kind_label }}{% if period.value %} <strong>{{ period.value }}</strong>{% endif %}</span>
+                <span class="muted">{{ period.span }}{% if not period.current %} · {{ period.months }} md.{% endif %}</span>
+              </li>
+            {% endfor %}
+          </ol>
+        </details>
+      </div>
+    </div>
+  {% endif %}
   {% gahkflix_credits subject %}
 {% endblock %}
