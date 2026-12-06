@@ -18,7 +18,7 @@ from gahkflix import access as gahkflix_access
 from gahkflix.models import Video
 from opslagstavle import access as opslagstavle_access
 from opslagstavle.models import Notice
-from photo_album.models import Album
+from photo_album.models import Album, Media, MediaStatus, Tag
 from reparationer.models import RepairTask
 from residents.models import Residency, Resident, Role, active_period
 from search.text import excerpt, fold, mark
@@ -244,6 +244,39 @@ def test_albums_by_name_and_year(beboer: Resident) -> None:
     Album.objects.create(folder="2026", name="Sommerfest")
     assert hit_titles(beboer, "julefrokost", "albums") == ["Julefrokost"]
     assert hit_titles(beboer, "2026", "albums") == ["Sommerfest"]
+
+
+def test_photo_search_uses_own_tags_and_links_to_visible_photos(
+    beboer: Resident, make_resident: MakeResident
+) -> None:
+    maker = make_resident(email="fotograf@gahk.dk")
+    album = Album.objects.create(folder="2026", name="Festaften")
+    album.tags.add(Tag.objects.create(name="Dans"))
+    tag = Tag.objects.create(name="Gallafest")
+
+    def upload(title: str, status: MediaStatus, content_type: str = "image/jpeg") -> Media:
+        return Media.objects.create(
+            album=album,
+            requested_by=maker,
+            title=title,
+            content_type=content_type,
+            thumbnail="fest/thumb.jpg",
+            status=status,
+        )
+
+    public = upload("Dansegulvet", MediaStatus.APPROVED)
+    private = upload("Middag", MediaStatus.PENDING)
+    clip = upload("Video", MediaStatus.APPROVED, "video/mp4")
+    for item in (public, private, clip):
+        item.tags.add(tag)
+
+    assert hit_titles(beboer, "dans", "photos") == []
+    assert hit_titles(beboer, "galla", "photos") == ["Dansegulvet"]
+    assert sorted(hit_titles(maker, "galla", "photos")) == ["Dansegulvet", "Middag"]
+    page = results(beboer, "galla")
+    assert f'?media={public.pk}"' in page
+    assert public.thumbnail.url in page
+    assert f'?media={public.pk}"' in suggestions(beboer, "galla")
 
 
 def test_a_pending_album_is_found_only_by_who_may_see_it_in_the_album(
