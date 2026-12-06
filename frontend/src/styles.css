@@ -1169,7 +1169,7 @@
     .mute-label { display:none; }
     .channel-picker > summary, .channel-single { font-size:16px; }
     .channel-menu { min-width:210px; }
-    .push-bar button, .chat-notif-link { padding:3px 10px; font-size:12px; }
+    .push-bar button, .chat-notif-link, .chat-search-link { padding:3px 10px; font-size:12px; }
     /* Tighter bubbles: smaller avatar, less padding, tighter leading. The bubble cap goes UP, not
        down -- 80% of a 360px column is 288px, and the narrower the screen the more a low cap costs
        in wrapped lines for no gain in readability. */
@@ -2658,6 +2658,12 @@
     color:var(--ink); text-decoration:none; }
   .chat-notif-link:hover { background:var(--green-050); color:var(--green-700); }
   .chat-notif-link.is-off { color:var(--muted); }
+  /* The room's search, left of the bell: same pill, and it takes the bell's push to the right edge. */
+  .chat-search-link { flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; font-size:13px; font-weight:600;
+    padding:5px 10px; border-radius:999px; border:1px solid var(--border-strong); background:var(--surface);
+    color:var(--ink); text-decoration:none; }
+  .chat-search-link:hover { background:var(--green-050); color:var(--green-700); }
+  .chat-search-link + .chat-notif-link { margin-left:6px; }
 
   /* --- worker-jobs dashboard (siteadmin/worker_jobs.html, _worker_jobs_live.html, worker_job_detail.html) --- */
   /* A chip for a state that is neither good nor bad news: waiting in the queue, annulled. */

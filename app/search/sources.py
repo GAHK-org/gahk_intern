@@ -252,6 +252,23 @@ def notices(request: HttpRequest, query: Query, limit: int) -> Section | None:
     return section
 
 
+# --- Den Hurtige --------------------------------------------------------------------------------------
+
+
+def den_hurtige(request: HttpRequest, query: Query, limit: int) -> Section | None:
+    """Messages and replies, live and archived, behind Den Hurtige's own gate and only in the channels
+    the reader may open (den_hurtige.channels.visible, which also keeps the kitchen account to its
+    own). Each hit opens the message's thread in its channel. See den_hurtige.search."""
+    from den_hurtige import access
+    from den_hurtige import search as quick_search
+
+    if not access.request_allowed(request):
+        return None
+    section = Section("den_hurtige", "Den Hurtige", "flash")
+    section.hits, section.more = quick_search.hits(effective_roles(request), query, limit)
+    return section
+
+
 # --- Begivenheder ------------------------------------------------------------------------------------
 
 
@@ -433,4 +450,14 @@ def website_pages(request: HttpRequest, query: Query, limit: int) -> Section | N
 Source = Callable[[HttpRequest, Query, int], Section | None]
 
 # In the order the results page shows them.
-SOURCES: list[Source] = [pages, residents, notices, events, albums, films, repairs, website_pages]
+SOURCES: list[Source] = [
+    pages,
+    residents,
+    notices,
+    den_hurtige,
+    events,
+    albums,
+    films,
+    repairs,
+    website_pages,
+]

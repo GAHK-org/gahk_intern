@@ -26,6 +26,40 @@
     reageres eller slettes i arkivet.
   </p>
 
+  {% comment %}
+    Search this channel, live and archived (views._archive_search_context). A plain GET form, so a
+    search is a link and back/forward works; each hit opens its message's thread in the channel.
+  {% endcomment %}
+  <form class="board-search" id="soeg" method="get" action="{% url 'den_hurtige:archive' %}" role="search">
+    <input type="hidden" name="kanal" value="{{ channel.slug }}">
+    <div class="board-search-field">
+      <button type="submit" class="board-search-go" aria-label="Søg">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      </button>
+      <input type="search" name="q" value="{{ q }}" placeholder="Søg i {{ channel.name }}…" maxlength="200"
+             aria-label="Søg i beskeder i {{ channel.name }}" enterkeyhint="search">
+    </div>
+  </form>
+
+  {% if q %}
+    <section class="card search-section" aria-label="Søgeresultater">
+      {% if not searched %}
+        <p class="muted">Skriv mindst {{ search_min }} tegn.</p>
+      {% else %}
+        <div class="search-section-hits">
+          {% for hit in search_hits %}{% include "search/_hit.html" %}{% empty %}
+            <p class="muted">Ingen beskeder i {{ channel.name }} matcher “{{ q }}”.</p>
+          {% endfor %}
+        </div>
+        {% if search_more %}
+          <p class="search-more muted">Viser de nyeste {{ search_hits|length }}. Skriv mere for at indsnævre.</p>
+        {% endif %}
+      {% endif %}
+    </section>
+    <p class="archive-pager">
+      <a href="{% url 'den_hurtige:archive' %}?kanal={{ channel.slug }}">&larr; Hele arkivet</a>
+    </p>
+  {% else %}
   <div class="thread-page card-flat archive-page">
     {% include "den_hurtige/_archive_chunk.html" with paged=1 %}
 
@@ -58,4 +92,5 @@
       <a href="{% url 'den_hurtige:archive' %}?kanal={{ channel.slug }}&amp;inden={{ older_than|urlencode }}">Ældre beskeder &darr;</a>
     {% endif %}
   </p>
+  {% endif %}
 {% endblock %}
