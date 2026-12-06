@@ -280,6 +280,7 @@ CELERY_TASK_ROUTES = {
     "photo_album.tasks.measure_photo_album_storage": {"queue": "media"},
     "gahkflix.tasks.process_video_file": {"queue": "media"},
     "gahkflix.tasks.redraw_frames": {"queue": "media"},
+    "gahkflix.tasks.embed_subtitles": {"queue": "media"},
     # Explicitly the default queue: small HTTP exchanges with gahk.dk that an editor is waiting on,
     # which must not sit behind an hour of video encoding on "media". (A publish may read and send
     # a few images; the first one imports the legacy images once, which is the heaviest it gets.)

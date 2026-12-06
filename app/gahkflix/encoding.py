@@ -12,7 +12,9 @@ NEVER UPSCALED. Full HD is only made when the source is larger than HD, and an H
 small source keeps the source's size. Portrait phone video gets portrait boxes (1080x1920, 720x1280).
 
 ONE SOUND TRACK, the one with the most channels (Probe.audio_stream), and the text subtitles as WebVTT
-files beside the renditions (extract_subtitles), for the player to offer.
+files beside the renditions (extract_subtitles), for the player to offer. Those, with the ones editors
+upload, are then put inside the renditions too (embed_subtitles), so a downloaded copy has them: a
+remux, never a second encode.
 """
 
 import logging
@@ -410,6 +412,89 @@ def extract_subtitles(
             )
         on_progress(done / len(text))
     return extracted
+
+
+@dataclass(frozen=True)
+class EmbeddedTrack:
+    """A WebVTT file to carry inside a rendition, and what the track is called there."""
+
+    path: Path
+    language: str  # ISO 639-2 ("dan"); "" for one that does not say
+    title: str  # as the player's menu names it ("Dansk (Kommentarer)")
+    default: bool = False
+    forced: bool = False
+
+
+# The container's own metadata from the original — when and where it was recorded, the camera — as
+# photo_album.services.KEEP_VIDEO_METADATA carries it: an MP4 holds an iPhone's QuickTime keys
+# (com.apple.quicktime.location.ISO6709, .make, .model) only with use_metadata_tags, which would also
+# write the source's container brands as keys of their own; those three are dropped.
+_DROP_SOURCE_BRANDS = ("major_brand=", "minor_version=", "compatible_brands=")
+# A remux reads the film through once; generous, as the original may be read over the loopback.
+EMBED_TIMEOUT = 60 * 60
+
+
+def embed_subtitles(
+    rendition: Path | str, original: Path | str | None, tracks: list[EmbeddedTrack], target: Path
+) -> None:
+    """`rendition` again at `target`, with `tracks` inside it as text subtitle tracks (mov_text).
+
+    A remux, not an encode (`-c copy`): the video and audio packets come out bit for bit as they went
+    in, and only the container is written anew. Subtitle tracks the rendition already had are
+    dropped, so `tracks` is the whole set, in the player's order; an empty list leaves it without any.
+    Everything else the rendition has stays: its streams' tags and flags, its chapters, its own
+    container tags, `+faststart`. The original's container tags are added under those (`-map_metadata`
+    from the original first, then from the rendition), which carries the recording time and place
+    that the encode itself did not keep. ffmpeg reads only the original's header for them, so a URL
+    (storage.loopback_url) costs a few megabytes, not the film.
+
+    A track's flags are its own (default, forced), with one thing MP4 adds: when no track is the
+    default, ffmpeg's MP4 writer marks the first one "enabled", the flag ffmpeg reads back as
+    "default" — every MP4 it writes with subtitles has one, and no option turns it off. A player that
+    shows an enabled text track by itself shows that one: the first in the player's order.
+
+    Raises EncodeError.
+    """
+    command = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
+    network = any(str(source).startswith(("http://", "https://")) for source in (rendition, original))
+    timeout_flags = ["-rw_timeout", "30000000"] if network else []
+    command += [*timeout_flags, "-i", str(rendition)]
+    if original is not None:
+        command += [*timeout_flags, "-i", str(original)]
+    first_track = 2 if original is not None else 1
+    for track in tracks:
+        command += ["-i", str(track.path)]
+    # Every stream of the rendition but its subtitles, then each track; nothing re-encoded but the text.
+    command += ["-map", "0", "-map", "-0:s"]
+    for number in range(len(tracks)):
+        command += ["-map", f"{first_track + number}:0"]
+    command += ["-c", "copy", "-c:s", "mov_text"]
+    if original is not None:
+        command += ["-map_metadata:g", "1:g"]
+    command += ["-map_metadata:g", "0:g"]
+    for number, track in enumerate(tracks):
+        flags = "+".join(name for name, on in (("default", track.default), ("forced", track.forced)) if on)
+        command += [
+            f"-metadata:s:s:{number}",
+            f"language={track.language or 'und'}",
+            f"-metadata:s:s:{number}",
+            f"title={track.title}",
+            f"-metadata:s:s:{number}",
+            f"handler_name={track.title}",
+            f"-disposition:s:{number}",
+            flags or "0",
+        ]
+    for brand in _DROP_SOURCE_BRANDS:
+        command += ["-metadata", brand]
+    command += ["-movflags", "+faststart+use_metadata_tags", "-max_muxing_queue_size", "4096", str(target)]
+    try:
+        result = subprocess.run(  # noqa: S603  # nosec B603
+            command, check=False, capture_output=True, text=True, errors="replace", timeout=EMBED_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise EncodeError(f"ffmpeg did not finish the remux in {EMBED_TIMEOUT} s") from exc
+    if result.returncode != 0:
+        raise EncodeError.from_exit(result.returncode, result.stderr)
 
 
 def frame_times(duration: float | None, count: int, rng: random.Random) -> list[float]:

@@ -6,6 +6,7 @@ they are proposed, voted on and applied (ChangeRequest).
 """
 
 import hashlib
+import json
 import logging
 import random
 from collections import defaultdict
@@ -54,6 +55,8 @@ from .models import (
     ViewEvent,
     Watch,
     episode_number_clash,
+    full_hd_path,
+    hd_path,
     key_of,
     normalize_name,
     original_key,
@@ -92,7 +95,11 @@ def _file_keys(video_file: VideoFile) -> list[str | None]:
         video_file.original.name,
         video_file.full_hd.name,
         video_file.hd.name,
-        *(subtitle.track.name for subtitle in video_file.subtitles.all()),
+        *(
+            key
+            for subtitle in video_file.subtitles.all()
+            for key in (subtitle.track.name, subtitle.source.name)
+        ),
     ]
 
 
@@ -454,9 +461,19 @@ def _subtitle_names(video_file: VideoFile) -> str:
     )
 
 
-def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resident | None) -> VideoSubtitle:
+def add_subtitle(
+    video: Video,
+    data: str,
+    language: str,
+    title: str,
+    actor: Resident | None,
+    *,
+    source: bytes | None = None,
+    source_name: str = "",
+) -> VideoSubtitle:
     """An editor's subtitle file (already read as WebVTT, subtitle_files.read_upload) as one more track
-    of the video's current file, last in the player's menu. Raises ValidationError."""
+    of the video's current file, last in the player's menu. `source` is the file as it was uploaded,
+    kept byte for byte beside it for the editors to download again. Raises ValidationError."""
     with transaction.atomic():
         video = Video.objects.select_for_update().get(pk=video.pk)
         video_file = video.file
@@ -478,6 +495,9 @@ def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resi
         subtitle.track.save(
             f"{UPLOADED_SUBTITLE_PREFIX}{code}-{uuid4().hex[:8]}.vtt", ContentFile(data.encode()), save=False
         )
+        if source is not None:
+            subtitle.source_name = Path(source_name).name[:255]
+            subtitle.source.save(subtitle.source_name or "undertekster", ContentFile(source), save=False)
         subtitle.save()
         record_event(
             video,
@@ -485,6 +505,7 @@ def add_subtitle(video: Video, data: str, language: str, title: str, actor: Resi
             actor,
             changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
         )
+        request_embedding(video_file)
     logger.info("Subtitle track %s added to video %s", subtitle.pk, video.pk)
     return subtitle
 
@@ -496,7 +517,7 @@ def remove_subtitle(video: Video, subtitle: VideoSubtitle, actor: Resident | Non
     with transaction.atomic():
         video_file = subtitle.file
         before = _subtitle_names(video_file)
-        _delete_keys([subtitle.track.name])
+        _delete_keys([subtitle.track.name, subtitle.source.name])
         subtitle.delete()
         record_event(
             video,
@@ -504,6 +525,7 @@ def remove_subtitle(video: Video, subtitle: VideoSubtitle, actor: Resident | Non
             actor,
             changes={"subtitles": {"before": before, "after": _subtitle_names(video_file)}},
         )
+        request_embedding(video_file)
 
 
 def process_file(video_file: VideoFile, rng: random.Random | None = None) -> bool:
@@ -560,15 +582,13 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
             raise NotProcessed(f"{video_file.name_and_size} could not be encoded: {exc}") from exc
         beat(0.9, force=True)
         subtitles = encoding.extract_subtitles(source, info.subtitles, work, lambda f: beat(0.9 + f * 0.03))
-        stem = "".join(c if c.isalnum() or c in "-_" else "-" for c in Path(video_file.original_name).stem)[
-            :60
-        ]
+        stem = _stem(video_file)
         with outputs["hd"].open("rb") as hd:
-            video_file.hd.save(f"{stem or 'video'}-hd.mp4", File(hd), save=False)
+            video_file.hd.save(f"{stem}-hd.mp4", File(hd), save=False)
         video_file.hd_size = outputs["hd"].stat().st_size
         if "fullhd" in outputs:
             with outputs["fullhd"].open("rb") as full_hd:
-                video_file.full_hd.save(f"{stem or 'video'}-fullhd.mp4", File(full_hd), save=False)
+                video_file.full_hd.save(f"{stem}-fullhd.mp4", File(full_hd), save=False)
             video_file.full_hd_size = outputs["fullhd"].stat().st_size
         _store_subtitles(video_file, subtitles)
         beat(0.95, force=True)
@@ -600,6 +620,7 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
             _carry_uploaded_subtitles(previous, video_file)
             _delete_keys(_file_keys(previous))
             previous.delete()
+        request_embedding(video_file)
     logger.info("Video file %s ready: %s, %.0f s", video_file.pk, plan, info.duration or 0)
     notify.processed(video, revision=previous is not None)
     return True
@@ -607,11 +628,186 @@ def process_file(video_file: VideoFile, rng: random.Random | None = None) -> boo
 
 def _carry_uploaded_subtitles(previous: VideoFile, new: VideoFile) -> None:
     """The tracks an editor uploaded for the version a new one replaces go on with the new one, after
-    its own: a corrected cut is mostly the same film. An editor removes any that no longer fit."""
+    its own: a corrected cut is mostly the same film. An editor removes any that no longer fit. The
+    rows move, so their files — the WebVTT and the file as uploaded — go with them."""
     start = new.subtitles.count()
     uploaded = [subtitle for subtitle in previous.subtitles.all() if subtitle.is_uploaded]
     for position, subtitle in enumerate(uploaded, start=start):
         VideoSubtitle.objects.filter(pk=subtitle.pk).update(file=new, position=position)
+
+
+# --- Subtitles inside the renditions ------------------------------------------------------------
+
+# Bumped when the way tracks are put into the renditions changes, so every file is remuxed again.
+EMBED_RECIPE = "1"
+# How many files the nightly backfill sends at a time. Each is a remux of a minute or so on `media`,
+# so a night's worth stays small beside the encodes.
+EMBED_BACKFILL_PER_NIGHT = 25
+# The renditions a download may be, each with its size's field.
+RENDITION_FIELDS = (("hd", "hd_size"), ("full_hd", "full_hd_size"))
+
+
+def subtitle_fingerprint(video_file: VideoFile, tracks: list[VideoSubtitle] | None = None) -> str:
+    """The set of subtitle tracks the renditions should carry, as one value (VideoFile.embedded_subtitles):
+    each track's file, language, name and flags, in the player's order. "" when there are none, as an
+    encode leaves the renditions. A track's file is stored under a new key whenever it changes, so its
+    key stands for its content."""
+    if tracks is None:
+        tracks = list(VideoSubtitle.objects.filter(file=video_file))
+    if not tracks:
+        return ""
+    described = [
+        [key_of(track.track), track.language, subtitle_files.subtitle_label(track, number), track.is_default, track.is_forced]
+        for number, track in enumerate(tracks, start=1)
+    ]  # fmt: skip
+    return hashlib.sha256(json.dumps([EMBED_RECIPE, described]).encode()).hexdigest()
+
+
+def needs_embedding(video_file: VideoFile, tracks: list[VideoSubtitle] | None = None) -> bool:
+    """Whether the renditions do not carry the file's subtitle tracks as they are now: until they do, a
+    download of one would miss a track or have one that is gone, so it is not handed out."""
+    return (
+        video_file.state == FileState.READY
+        and bool(video_file.hd)
+        and subtitle_fingerprint(video_file, tracks) != video_file.embedded_subtitles
+    )
+
+
+def request_embedding(video_file: VideoFile) -> None:
+    """Once the transaction commits, have the tracks put into the renditions, if they are not there yet.
+    Asked whenever the tracks may have changed: a file processed, a track added or removed."""
+    from .tasks import embed_subtitles as job
+
+    file_id = video_file.pk
+
+    def send() -> None:
+        current = VideoFile.objects.filter(pk=file_id).first()
+        if current is not None and needs_embedding(current):
+            job.delay(file_id)
+
+    transaction.on_commit(send)
+
+
+def _stem(video_file: VideoFile) -> str:
+    """The original's name as the start of a rendition's key."""
+    stem = "".join(c if c.isalnum() or c in "-_" else "-" for c in Path(video_file.original_name).stem)
+    return stem[:60] or "video"
+
+
+def embed_subtitles(video_file: VideoFile) -> bool:
+    """Put the file's subtitle tracks into its renditions, replacing the ones they had: a remux with
+    `-c copy` (encoding.embed_subtitles), so the picture and the sound are the very same packets.
+
+    Each new rendition is stored under a key of its own and takes the old one's place in one
+    transaction; the old one is deleted STREAM_URL_TTL later, so a viewer whose player was handed it
+    is not cut off mid-film (delete_later). Returns whether the renditions were replaced: False when
+    they already carry the tracks, or another run replaced them meanwhile. Tracks changed while it ran
+    are put in by the run that asks for afterwards. Raises EncodeError.
+    """
+    tracks = list(VideoSubtitle.objects.filter(file=video_file))
+    if not needs_embedding(video_file, tracks):
+        return False
+    fingerprint = subtitle_fingerprint(video_file, tracks)
+    renditions = {
+        name: key_of(getattr(video_file, name))
+        for name, _size in RENDITION_FIELDS
+        if getattr(video_file, name)
+    }
+    storage = get_video_storage()
+    stored: dict[str, tuple[str, int]] = {}
+    with job_directory("gahkflix-subtitles") as directory:
+        work = Path(directory)
+        embedded = []
+        for number, track in enumerate(tracks, start=1):
+            path = work / f"track-{number}.vtt"
+            with storage.open(key_of(track.track), "rb") as handle:
+                path.write_bytes(handle.read())
+            embedded.append(
+                encoding.EmbeddedTrack(
+                    path=path,
+                    language=track.language,
+                    title=subtitle_files.subtitle_label(track, number),
+                    default=track.is_default,
+                    forced=track.is_forced,
+                )
+            )
+        with loopback_url(key_of(video_file.original)) as original:
+            for done, (name, key) in enumerate(renditions.items()):
+                report_progress(done / len(renditions), "Lægger undertekster ind i videoen")
+                target = work / f"{name}.mp4"
+                with loopback_url(key) as rendition:
+                    encoding.embed_subtitles(rendition, original, embedded, target)
+                path_for = hd_path if name == "hd" else full_hd_path
+                with target.open("rb") as handle:
+                    new_key = storage.save(
+                        path_for(video_file, f"{_stem(video_file)}-{name}-{uuid4().hex[:8]}.mp4"),
+                        File(handle),
+                    )
+                stored[name] = (new_key, target.stat().st_size)
+    with transaction.atomic():
+        current = VideoFile.objects.select_for_update().filter(pk=video_file.pk).first()
+        if current is None or any(key_of(getattr(current, name)) != key for name, key in renditions.items()):
+            _delete_keys(key for key, _size in stored.values())  # gone, or replaced by another run
+            return False
+        for name, size_field in RENDITION_FIELDS:
+            if name in stored:
+                new_key, size = stored[name]
+                getattr(current, name).name = new_key
+                setattr(current, size_field, size)
+        current.embedded_subtitles = fingerprint
+        current.save(update_fields=["hd", "hd_size", "full_hd", "full_hd_size", "embedded_subtitles"])
+        delete_later(renditions.values())
+        request_embedding(current)
+    logger.info("Put %d subtitle track(s) into the renditions of %s", len(tracks), video_file.name_and_size)
+    return True
+
+
+def delete_later(keys: Iterable[str]) -> None:
+    """Once the transaction commits, delete the stored renditions `keys` after STREAM_URL_TTL — unless a
+    file refers to them again by then (tasks.delete_unused_renditions). The nightly sweep of files nothing
+    refers to (sweep_orphans) takes any whose deletion was lost."""
+    from .storage import STREAM_URL_TTL
+    from .tasks import delete_unused_renditions as job
+
+    pending = [key for key in keys if key]
+    if pending:
+        transaction.on_commit(lambda: job.apply_async(args=[pending], countdown=STREAM_URL_TTL))
+
+
+def delete_unused_renditions(keys: Iterable[str]) -> int:
+    """Delete those of `keys` no file refers to as a rendition. Returns how many."""
+    from . import cache
+
+    storage = get_video_storage()
+    count = 0
+    for key in keys:
+        if VideoFile.objects.filter(Q(hd=key) | Q(full_hd=key)).exists():
+            continue
+        storage.delete(key)
+        cache.discard(key)
+        count += 1
+    return count
+
+
+def queue_missing_embeds(limit: int = EMBED_BACKFILL_PER_NIGHT) -> int:
+    """Nightly: send the files whose renditions do not carry their subtitle tracks — uploaded before
+    tracks were put inside them, or whose run failed — a few at a time. Returns how many were sent."""
+    from .tasks import embed_subtitles as job
+
+    count = 0
+    files = (
+        VideoFile.objects.filter(state=FileState.READY, live_for__isnull=False)
+        .exclude(hd="")
+        .prefetch_related("subtitles")
+        .order_by("pk")
+    )
+    for video_file in files.iterator(chunk_size=200):
+        if count >= limit:
+            break
+        if needs_embedding(video_file, list(video_file.subtitles.all())):
+            job.delay(video_file.pk)
+            count += 1
+    return count
 
 
 def _guess_date(video_file: VideoFile, info: encoding.Probe) -> None:
@@ -1480,7 +1676,7 @@ def referenced_keys() -> set[str]:
     keys: set[str] = set()
     for fields in (
         VideoFile.objects.values_list("original", "full_hd", "hd"),
-        VideoSubtitle.objects.values_list("track"),
+        VideoSubtitle.objects.values_list("track", "source"),
         Video.objects.values_list("thumbnail", "banner"),
         VideoFrame.objects.values_list("image"),
     ):

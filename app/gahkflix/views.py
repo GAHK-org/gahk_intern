@@ -10,8 +10,10 @@ import json
 import logging
 import math
 import mimetypes
+import zipfile
 import zlib
 from datetime import timedelta
+from io import BytesIO
 from typing import Any
 
 from django.conf import settings
@@ -448,6 +450,7 @@ def detail(request: HttpRequest, pk: int) -> HttpResponse:
             "can_restore": access.can_restore(request, video),
             "can_view_history": access.can_view_history(request, video),
             "can_download": access.can_download(request, video),
+            "subtitle_count": video.file.subtitles.count() if video.file else 0,
             # Opened before its premiere only because the reader is in it (the page says so).
             "cast_preview": not access.can_edit(request, video)
             and access.can_preview_as_cast(request, video),
@@ -611,10 +614,10 @@ def subtitles(request: HttpRequest, pk: int, track: int) -> HttpResponseBase:
 DOWNLOADS = {"hd": ("hd", "HD"), "fullhd": ("full_hd", "Full HD"), "original": ("original", "Original")}
 
 
-def _download_name(title: str, label: str) -> str:
+def _download_name(title: str, label: str, extension: str = "mp4") -> str:
     """A title as a filename on any system: no separators or other characters Windows refuses."""
     safe = "".join(c for c in title if c.isprintable() and c not in '<>:"/\\|?*').strip(" .")
-    return f"{safe or 'video'} ({label}).mp4"
+    return f"{safe or 'video'} ({label}).{extension}"
 
 
 @access.access_required
@@ -631,11 +634,79 @@ def download(request: HttpRequest, pk: int, variant: str) -> HttpResponseBase:
     if not field:
         raise Http404("no such rendition")
     if variant == "original":
+        # The stored bytes as they were uploaded, whatever subtitles the video has: those are a ZIP
+        # of their own (subtitle_zip).
         filename = video.file.original_name
         content_type = video.file.content_type or "application/octet-stream"
     else:
+        if services.needs_embedding(video.file):
+            return _subtitles_being_embedded(request, video)
         filename, content_type = _download_name(video.title, label), "video/mp4"
     return _serve(key_of(field), content_type=content_type, attachment=filename)
+
+
+# How often a page waiting for the subtitles to be put into the video asks again, in seconds, and how
+# long it waits before it sends the job once more, in case the one sent was lost.
+EMBED_RETRY_SECONDS = 15
+EMBED_RESEND_AFTER = 10 * 60
+
+
+def _subtitles_being_embedded(request: HttpRequest, video: Video) -> HttpResponse:
+    """A rendition whose subtitle tracks are still being put in (services.needs_embedding): never the
+    file without them, but a page that says so and tries again by itself."""
+    from django.core.cache import cache as django_cache
+
+    from .tasks import embed_subtitles
+
+    assert video.file is not None  # noqa: S101  # nosec B101 — download() checks
+    if django_cache.add(f"gahkflix-embed-sent-{video.file.pk}", True, EMBED_RESEND_AFTER):
+        embed_subtitles.delay(video.file.pk)
+    response = _render(
+        request,
+        "gahkflix/embedding.html",
+        {"video": video, "retry_seconds": EMBED_RETRY_SECONDS, "retry_url": request.get_full_path()},
+    )
+    response.status_code = 503
+    response.headers["Retry-After"] = str(EMBED_RETRY_SECONDS)
+    response.headers["Refresh"] = str(EMBED_RETRY_SECONDS)  # the page asks again by itself
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@access.access_required
+def subtitle_zip(request: HttpRequest, pk: int) -> HttpResponseBase:
+    """Every subtitle track of the video in one ZIP, beside the original (which is never wrapped in
+    one): the files as they were uploaded where they were kept, else their WebVTT. Only for a video
+    that has tracks: no empty ZIP."""
+    video = _visible_video(request, pk)
+    if not access.can_download(request, video) or video.file is None:
+        raise Http404("no such download")
+    tracks = list(video.file.subtitles.all())
+    if not tracks:
+        raise Http404("no subtitles")
+    downloads = [
+        subtitle_files.download_for(track, number, video.title) for number, track in enumerate(tracks, 1)
+    ]
+    names = subtitle_files.unique_names([download.filename for download in downloads])
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for track, download, name in zip(tracks, downloads, names, strict=True):
+            archive.writestr(name, _subtitle_bytes(track, original=download.is_original))
+    response = HttpResponse(buffer.getvalue(), content_type="application/zip")
+    response.headers["Content-Disposition"] = content_disposition(
+        _download_name(video.title, "undertekster", "zip")
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _subtitle_bytes(track: VideoSubtitle, *, original: bool) -> bytes:
+    """The track's file as it was uploaded (`original`), or its WebVTT."""
+    try:
+        with get_video_storage().open(key_of(track.source if original else track.track), "rb") as handle:
+            return handle.read()
+    except (FileNotFoundError, OSError) as exc:
+        raise Http404("subtitle file not found") from exc
 
 
 def _uncached_for_cast(request: HttpRequest, video: Video, cache_control: str) -> str:
@@ -996,7 +1067,11 @@ def _edit_page(request: HttpRequest, video: Video, form: VideoDetailsForm) -> Ht
             "max_gb": max_upload_bytes() / 1024**3,
             "subtitle_form": SubtitleUploadForm(),
             "subtitle_tracks": [
-                {"track": track, "label": _subtitle_label(track, number)}
+                {
+                    "track": track,
+                    "label": _subtitle_label(track, number),
+                    "download": subtitle_files.download_for(track, number, video.title),
+                }
                 for number, track in enumerate(video.file.subtitles.all() if video.file else [], start=1)
             ],
             "subtitle_max_mb": settings.GAHKFLIX_SUBTITLE_MAX_MB,
@@ -1048,22 +1123,50 @@ def subtitle_upload(request: HttpRequest, pk: int) -> HttpResponse:
             request.session[_pending_key(video)] = {
                 "name": (form.cleaned_data["file"].name or "")[:200],
                 "title": form.cleaned_data["title"],
-                "webvtt": base64.b64encode(zlib.compress(upload.webvtt.encode())).decode(),
+                "webvtt": _pack(upload.webvtt.encode()),
+                "source": _pack(upload.data),
             }
             return redirect(target)
-        _add_subtitle(request, video, upload.webvtt, *upload.language, form.cleaned_data["title"])
+        _add_subtitle(
+            request,
+            video,
+            upload.webvtt,
+            *upload.language,
+            form.cleaned_data["title"],
+            source=upload.data,
+            source_name=upload.name,
+        )
     except ValidationError as exc:
         for message in exc.messages:
             messages.error(request, message)
     return redirect(target)
 
 
+def _pack(data: bytes) -> str:
+    """Bytes as the session keeps them: compressed, as text."""
+    return base64.b64encode(zlib.compress(data)).decode()
+
+
+def _unpack(text: str) -> bytes:
+    return zlib.decompress(base64.b64decode(text))
+
+
 def _add_subtitle(
-    request: HttpRequest, video: Video, webvtt: str, language: str, source: str, title: str
+    request: HttpRequest,
+    video: Video,
+    webvtt: str,
+    language: str,
+    found_in: str,
+    title: str,
+    *,
+    source: bytes | None,
+    source_name: str,
 ) -> None:
-    subtitle = services.add_subtitle(video, webvtt, language, title, current_resident(request))
+    subtitle = services.add_subtitle(
+        video, webvtt, language, title, current_resident(request), source=source, source_name=source_name
+    )
     label = _subtitle_label(subtitle, subtitle.position + 1)
-    messages.success(request, f"Underteksterne »{label}« er tilføjet.{SUBTITLE_LANGUAGE_FOUND[source]}")
+    messages.success(request, f"Underteksterne »{label}« er tilføjet.{SUBTITLE_LANGUAGE_FOUND[found_in]}")
 
 
 @access.access_required
@@ -1087,14 +1190,48 @@ def subtitle_language(request: HttpRequest, pk: int) -> HttpResponse:
                 messages.error(request, str(message))
         return redirect(target)
     try:
-        webvtt = zlib.decompress(base64.b64decode(pending["webvtt"])).decode()
-        _add_subtitle(request, video, webvtt, form.cleaned_data["language"], "editor", pending["title"])
+        webvtt = _unpack(pending["webvtt"]).decode()
+        # A file left waiting by a page from before the original was kept has none.
+        source = _unpack(pending["source"]) if "source" in pending else None
+        _add_subtitle(
+            request,
+            video,
+            webvtt,
+            form.cleaned_data["language"],
+            "editor",
+            pending["title"],
+            source=source,
+            source_name=pending["name"],
+        )
     except ValidationError as exc:
         for message in exc.messages:
             messages.error(request, message)
         return redirect(target)
     request.session.pop(_pending_key(video), None)
     return redirect(target)
+
+
+@access.access_required
+@require_GET
+def subtitle_file(request: HttpRequest, pk: int, track: int) -> HttpResponseBase:
+    """One track to download, for its editors: the file as it was uploaded, byte for byte, under its
+    own name; or, where that was not kept, its WebVTT, named as converted (subtitle_files.download_for)."""
+    video = _editable(request, pk)
+    if video.file is None:
+        raise Http404("no file")
+    tracks = list(video.file.subtitles.all())
+    number, subtitle = next(
+        ((number, t) for number, t in enumerate(tracks, start=1) if t.pk == track), (0, None)
+    )
+    if subtitle is None:
+        raise Http404("no such track")
+    download = subtitle_files.download_for(subtitle, number, video.title)
+    body = _subtitle_bytes(subtitle, original=download.is_original)
+    content_type = subtitle_files.content_type(download.filename) if download.is_original else "text/vtt"
+    response = HttpResponse(body, content_type=content_type)
+    response.headers["Content-Disposition"] = content_disposition(download.filename)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @access.access_required

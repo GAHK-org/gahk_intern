@@ -1560,6 +1560,14 @@ class Player {
     this.showTrack();
   }
 
+  /** Switch off the subtitle tracks inside the video file itself: only our <track>s are drawn. */
+  private disableFileTracks(): void {
+    const ours = new Set(Array.from(this.video.querySelectorAll("track"), (element) => element.track));
+    for (const track of Array.from(this.video.textTracks)) {
+      if (!ours.has(track) && track.mode !== "disabled") track.mode = "disabled";
+    }
+  }
+
   /** The track to draw: the one chosen, else the forced lines of the film, if it has any. */
   private shownTrack(): SubtitleTrack | null {
     return this.track ?? this.film?.subtitles?.find((track) => track.forced) ?? null;
@@ -1970,6 +1978,11 @@ class Player {
     // iOS's own fullscreen player draws the subtitles itself; ours are behind it.
     video.addEventListener("webkitbeginfullscreen", () => this.showTrack());
     video.addEventListener("webkitendfullscreen", () => window.setTimeout(() => this.showTrack()));
+    // The renditions carry the subtitles inside them too, for downloads (gahkflix.encoding.
+    // embed_subtitles). Safari lists such tracks beside ours and might switch one on by itself; ours
+    // are the ones drawn, so those stay off.
+    video.textTracks.addEventListener("addtrack", () => this.disableFileTracks());
+    video.textTracks.addEventListener("change", () => this.disableFileTracks());
 
     for (const button of this.root.querySelectorAll<HTMLElement>("[data-flix-menu-button]")) {
       button.addEventListener("click", () => {

@@ -35,6 +35,7 @@
               <a role="menuitem" href="{% url 'gahkflix:download' video.pk 'hd' %}">HD<small>{% if video.file.hd_size %}{{ video.file.hd_size|filesizeformat }}{% endif %}</small></a>
               {% if video.file.full_hd %}<a role="menuitem" href="{% url 'gahkflix:download' video.pk 'fullhd' %}">Full HD<small>{% if video.file.full_hd_size %}{{ video.file.full_hd_size|filesizeformat }}{% endif %}</small></a>{% endif %}
               <a role="menuitem" href="{% url 'gahkflix:download' video.pk 'original' %}" title="{{ video.file.original_name }}">Original<small>{{ video.file.size|filesizeformat }}</small></a>
+              {% if subtitle_count %}<a role="menuitem" href="{% url 'gahkflix:subtitle_zip' video.pk %}" title="Underteksterne som filer, i en ZIP-fil for sig">Kun undertekster (ZIP)<small>{{ subtitle_count }} spor</small></a>{% endif %}
             </div>
           </details>{% endif %}
         {% endif %}
