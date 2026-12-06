@@ -283,11 +283,14 @@ def _title_from(name: str) -> str:
 def commit_upload(ticket: UploadTicket, resident: Resident, stored_size: int | None) -> Video:
     """Create the rows for a file the storage has, and queue its encode. Raises ValidationError.
 
-    Refusing here deletes what was uploaded: nothing else will ever refer to it.
+    Refusing here deletes what was uploaded: nothing else will ever refer to it. A ticket commits
+    once; sending it again (a double click, a retry after a lost response) answers with the video
+    the first commit made.
     """
 
     def refuse(message: str) -> ValidationError:
-        if stored_size is not None:
+        # Never the original of a file that is already saved: that would leave its row without bytes.
+        if stored_size is not None and not VideoFile.objects.filter(original=ticket.key).exists():
             get_video_storage().delete(ticket.key)
         return ValidationError(message)
 
@@ -300,6 +303,11 @@ def commit_upload(ticket: UploadTicket, resident: Resident, stored_size: int | N
     with transaction.atomic():
         # Locked, so two tabs committing at once cannot both get past the limit on drafts.
         Resident.objects.select_for_update().filter(pk=resident.pk).first()
+        committed = VideoFile.objects.filter(uuid=ticket.file_uuid).select_related("video").first()
+        if committed is not None:
+            if committed.video.deleted_at is not None:
+                raise ValidationError("Videoen findes ikke længere.")
+            return committed.video
         revised = None
         if ticket.video is not None:
             revised = Video.objects.filter(pk=ticket.video, deleted_at__isnull=True).first()
