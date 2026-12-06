@@ -34,8 +34,10 @@ why the files here actually go, now via core.files' on-commit delete against the
 import argparse
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
 from django.utils import timezone
 
+from opslagstavle.images import hand_off, referencing_notice
 from opslagstavle.models import ORPHAN_IMAGE_GRACE, NoticeImage
 
 
@@ -47,12 +49,22 @@ class Command(BaseCommand):
 
     def handle(self, *args: object, **opts: object) -> None:
         now = timezone.now()
-        orphans = NoticeImage.objects.filter(notice__isnull=True, uploaded_at__lt=now - ORPHAN_IMAGE_GRACE)
+        candidates = NoticeImage.objects.filter(notice__isnull=True, uploaded_at__lt=now - ORPHAN_IMAGE_GRACE)
+
+        # "Unclaimed" is not "unused": an opslag can embed an upload it could not claim — one another
+        # resident uploaded, or one its first owner let go of (NET-124). Deleting that file breaks a
+        # live post, so anything a post still shows is adopted by that post instead of deleted.
+        in_use = [image.pk for image in candidates if referencing_notice(image) is not None]
+        orphans = candidates.exclude(pk__in=in_use)
         n_orphans = orphans.count()
 
         if opts["dry_run"]:
-            self.stdout.write(f"[dry-run] would clear {n_orphans} unused image upload(s).")
+            self.stdout.write(
+                f"[dry-run] would clear {n_orphans} unused image upload(s), and keep {len(in_use)} still in use."
+            )
             return
 
-        orphans.delete()
+        with transaction.atomic():
+            hand_off(NoticeImage.objects.filter(pk__in=in_use), leaving=())
+            orphans.delete()
         self.stdout.write(self.style.SUCCESS(f"Opslagstavlen: {n_orphans} ubrugte billeder ryddet."))
