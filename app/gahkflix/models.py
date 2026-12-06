@@ -117,6 +117,14 @@ def subtitle_path(instance: "VideoSubtitle", filename: str) -> str:
     return _video_key(instance.file.video.uuid, str(instance.file.uuid), "subtitles", Path(filename).name)
 
 
+def subtitle_source_path(instance: "VideoSubtitle", filename: str) -> str:
+    """The subtitle file as an editor uploaded it, under a folder of its own so its name stays as it was."""
+    safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in Path(filename).name) or "undertekster"
+    return _video_key(
+        instance.file.video.uuid, str(instance.file.uuid), "subtitles", "originals", uuid4().hex, safe[-120:]
+    )
+
+
 def frame_path(instance: "VideoFrame", filename: str) -> str:
     return _video_key(instance.video.uuid, "frames", f"{uuid4()}.jpg")
 
@@ -573,6 +581,10 @@ class VideoFile(models.Model):
     # Their sizes in bytes, for the download menu.
     full_hd_size = models.BigIntegerField(null=True, blank=True)
     hd_size = models.BigIntegerField(null=True, blank=True)
+    # Which subtitle tracks the renditions carry inside them, as services.subtitle_fingerprint has the
+    # set: "" for none, as an encode leaves them. While it differs from the tracks the file has, the
+    # renditions are remuxed (services.embed_subtitles) and not handed out as downloads.
+    embedded_subtitles = models.CharField(max_length=64, blank=True)
 
     class Meta:
         ordering = ["-created_at", "-pk"]
@@ -609,12 +621,20 @@ class VideoSubtitle(models.Model):
 
     Read from the file when it is processed, in the file's own order, and offered by the player's
     subtitles menu (views.subtitles serves them). Picture subtitles (DVD, Blu-ray) cannot become
-    text, so only the original keeps those. An editor may add more from SRT or WebVTT files
+    text, so only the original keeps those. An editor may add more from SRT, WebVTT or TTML files
     (services.add_subtitle), after the file's own; `is_uploaded` tells those apart.
+
+    An uploaded track also keeps the file as it was uploaded, byte for byte (`source`), for the editors
+    to download again. Tracks uploaded before that was kept have only their WebVTT.
     """
 
     file = models.ForeignKey(VideoFile, on_delete=models.CASCADE, related_name="subtitles")
     track = models.FileField(upload_to=subtitle_path, storage=get_video_storage, max_length=500)
+    source = models.FileField(
+        upload_to=subtitle_source_path, storage=get_video_storage, max_length=500, blank=True
+    )
+    # The uploaded file's own name ("Revy 2024.da.srt").
+    source_name = models.CharField(max_length=255, blank=True)
     position = models.PositiveSmallIntegerField()
     # As the file names it, an ISO 639-2 code ("dan", "eng"); "" when it does not say.
     language = models.CharField(max_length=16, blank=True)

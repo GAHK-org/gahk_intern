@@ -358,6 +358,10 @@ class Upload:
     webvtt: str
     # (code, where it was found) — see detect_language; None when the file gave no clue.
     language: tuple[str, str] | None
+    # The file as it was uploaded, byte for byte, and its name: kept beside the WebVTT
+    # (VideoSubtitle.source) for the editors to download again.
+    data: bytes = b""
+    name: str = ""
 
 
 def read_upload(upload: Any) -> Upload:  # noqa: ANN401 — an UploadedFile
@@ -370,4 +374,71 @@ def read_upload(upload: Any) -> Upload:  # noqa: ANN401 — an UploadedFile
     data = upload.read(max_bytes() + 1)
     name = upload.name or ""
     parsed = read(data, name)
-    return Upload(webvtt(parsed.cues), detect_language(parsed, name))
+    return Upload(webvtt(parsed.cues), detect_language(parsed, name), data, name)
+
+
+# --- Downloading them again ---------------------------------------------------------------------
+
+# By file name ending, what a downloaded subtitle file is served as.
+CONTENT_TYPES = {
+    ".srt": "application/x-subrip",
+    ".vtt": "text/vtt",
+    ".ttml": "application/ttml+xml",
+    ".dfxp": "application/ttml+xml",
+}
+
+
+def safe_filename(name: str, fallback: str = "undertekster") -> str:
+    """A name as a filename on any system: no folders, no characters Windows refuses, not too long."""
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    safe = "".join(c for c in name if c.isprintable() and c not in '<>:"/\\|?*').strip(" .")
+    if len(safe) > 150:
+        stem, dot, suffix = safe.rpartition(".")
+        safe = f"{stem[: 149 - len(suffix)]}.{suffix}" if dot and len(suffix) <= 8 else safe[:150]
+    return safe or fallback
+
+
+def content_type(filename: str) -> str:
+    return CONTENT_TYPES.get(_suffix(filename), "application/octet-stream")
+
+
+@dataclass(frozen=True)
+class Download:
+    """One track as a file to download: the file as uploaded where it was kept, else its WebVTT."""
+
+    filename: str
+    is_original: bool
+    # Said beside "Hent" on the edit page: what the file is, when it is not the file as uploaded.
+    note: str
+
+
+def download_for(track: "VideoSubtitle", number: int, video_title: str) -> Download:
+    """What downloading `track` gives: the uploaded file under its own (safe) name; for a track uploaded
+    before those were kept, its WebVTT, named and labelled as converted; for a track from the video
+    file, its WebVTT."""
+    label = subtitle_label(track, number)
+    base = safe_filename(f"{video_title} – {label}", fallback=f"Spor {number}")
+    if track.source:
+        return Download(safe_filename(track.source_name, fallback=f"{base}.vtt"), True, "")
+    if track.is_uploaded:
+        return Download(
+            f"{base} (konverteret).vtt", False, "konverteret WebVTT – originalfilen blev ikke gemt"
+        )
+    return Download(f"{base}.vtt", False, "WebVTT, fra videofilen")
+
+
+def unique_names(names: list[str]) -> list[str]:
+    """`names` with any that repeat made unique, case aside: "a.srt", "a (2).srt"."""
+    seen: set[str] = set()
+    unique = []
+    for name in names:
+        stem, dot, suffix = name.rpartition(".")
+        if not dot:
+            stem, suffix = name, ""
+        candidate, count = name, 1
+        while candidate.lower() in seen:
+            count += 1
+            candidate = f"{stem} ({count}).{suffix}" if suffix else f"{stem} ({count})"
+        seen.add(candidate.lower())
+        unique.append(candidate)
+    return unique

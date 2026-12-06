@@ -7,13 +7,16 @@ import os
 import re
 import secrets
 import subprocess
+import zipfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
+from urllib.parse import quote
 
 import imageio_ffmpeg
 import pytest
@@ -30,6 +33,7 @@ from gahkflix import access, dating, encoding, notify, services, tasks
 from gahkflix.dating import DatePrecision, DateSource, PartialDate
 from gahkflix.models import (
     MAX_DRAFTS,
+    UPLOADED_SUBTITLE_PREFIX,
     CastMember,
     ChangeRequest,
     FileState,
@@ -41,6 +45,7 @@ from gahkflix.models import (
     VideoFrame,
     VideoSubtitle,
     ViewEvent,
+    key_of,
     original_key,
 )
 from gahkflix.storage import get_video_storage
@@ -2917,6 +2922,10 @@ def premiere_with_cast(owner: Resident, *cast: Resident, **fields: Any) -> Video
     track = VideoSubtitle(file=video.file, position=0, language="dan", is_default=True)
     track.track.save("dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHemmeligt\n"), save=False)
     track.save()
+    # The stand-in renditions count as carrying it, as they would once the remux had run.
+    VideoFile.objects.filter(pk=video.file.pk).update(
+        embedded_subtitles=services.subtitle_fingerprint(video.file)
+    )
     credits = [{"resident": r.pk, "name": "", "role": "Nisse"} for r in cast]
     services.apply_changes(
         video, {"cast": [*credits, {"resident": None, "name": "Ekstern Gæst", "role": ""}]}, owner
@@ -2946,7 +2955,10 @@ def report_urls(video: Video) -> list[str]:
 
 
 def download_urls(video: Video) -> list[str]:
-    return [reverse("gahkflix:download", args=[video.pk, variant]) for variant in ("hd", "original")]
+    return [
+        *(reverse("gahkflix:download", args=[video.pk, variant]) for variant in ("hd", "original")),
+        reverse("gahkflix:subtitle_zip", args=[video.pk]),  # it has a track
+    ]
 
 
 def can_watch(resident: Resident, video: Video) -> bool:
@@ -3681,3 +3693,350 @@ def test_a_video_made_a_draft_again_leaves_the_others_in_the_notification(
     with django_capture_on_commit_callbacks(execute=True):
         services.unpublish(first, admin)
     assert not notified(admin2, categories.GAHKFLIX_NEW)
+
+
+# --- Downloading subtitles, and subtitles inside the downloads ------------------------------------
+
+# Windows-1252 and CRLF, as Danish SRT files often are: the download must give back these very bytes.
+SRT_CP1252 = "1\r\n00:00:00,200 --> 00:00:00,800\r\nÆblegrød\r\n".encode("cp1252")
+
+
+def _ffmpeg_info(path: Path) -> str:
+    return subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stderr
+
+
+def _packet_hashes(path: Path) -> str:
+    """The SHA-256 of every video and audio packet, stream by stream: equal only if nothing was re-encoded."""
+    return subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", str(path),
+            "-map", "0:v", "-map", "0:a?", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "-",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout  # fmt: skip
+
+
+def _stored_copy(key: str, directory: Path, name: str) -> Path:
+    target = directory / name
+    with get_video_storage().open(key, "rb") as handle:
+        target.write_bytes(handle.read())
+    return target
+
+
+def _subtitle_streams(info: str) -> list[tuple[str, str, str]]:
+    """(language, flags, handler name) of each subtitle stream ffmpeg lists."""
+    streams = []
+    for match in re.finditer(
+        r"Stream #0:\d+\[\w+\]\((?P<language>\w+)\): Subtitle: mov_text[^\n]*?(?P<flags>(?: \(\w+\))*)\n"
+        r"(?P<metadata>(?:\s{6,}.*\n)*)",
+        info,
+    ):
+        handler = re.search(r"handler_name\s*:\s*(.+)", match["metadata"])
+        streams.append((match["language"], match["flags"].strip(), handler[1].strip() if handler else ""))
+    return streams
+
+
+def test_a_rendition_gets_its_tracks_by_remux_with_its_packets_and_metadata_unchanged(tmp_path: Path) -> None:
+    """encoding.embed_subtitles: the picture and sound are the very same packets, the tracks go in with
+    their languages, names and flags, and the original's recording time comes along."""
+    original = tmp_path / "original.mp4"
+    original.write_bytes(mp4_bytes())  # says it was recorded 2021-06-05 14:30
+    rendition = tmp_path / "hd.mp4"
+    subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", str(original), "-map_metadata", "-1",
+         "-c:v", "libx264", "-preset", "veryfast", "-metadata", "comment=fra encoden", str(rendition)],
+        check=True,
+    )  # fmt: skip
+    assert "2021-06-05" not in _ffmpeg_info(rendition)  # what an encode left before
+    danish, english = tmp_path / "da.vtt", tmp_path / "en.vtt"
+    danish.write_text("WEBVTT\n\n00:00:00.100 --> 00:00:00.600\nHej <i>med</i> dig\n")
+    english.write_text("WEBVTT\n\n00:00:00.300 --> 00:00:00.900\nHello\n")
+    tracks = [
+        encoding.EmbeddedTrack(danish, "dan", "Dansk", default=True),
+        encoding.EmbeddedTrack(english, "eng", "Engelsk (Kommentarer)", forced=True),
+    ]
+    target = tmp_path / "with.mp4"
+    encoding.embed_subtitles(rendition, original, tracks, target)
+    info = _ffmpeg_info(target)
+    assert _subtitle_streams(info) == [
+        ("dan", "(default)", "Dansk"),
+        ("eng", "(forced)", "Engelsk (Kommentarer)"),
+    ]
+    assert _packet_hashes(target) == _packet_hashes(rendition)
+    assert "creation_time   : 2021-06-05T14:30:00" in info  # from the original
+    assert "comment         : fra encoden" in info  # the rendition's own stays
+    # Again with one track fewer: the old ones are replaced, not added to; and with none, none.
+    again = tmp_path / "again.mp4"
+    encoding.embed_subtitles(target, original, tracks[1:], again)
+    # MP4 has the first track "enabled" when none is the default, which ffmpeg reads as default.
+    assert _subtitle_streams(_ffmpeg_info(again)) == [("eng", "(default) (forced)", "Engelsk (Kommentarer)")]
+    none = tmp_path / "none.mp4"
+    encoding.embed_subtitles(again, None, [], none)
+    assert "Subtitle" not in _ffmpeg_info(none)
+    assert _packet_hashes(none) == _packet_hashes(rendition)
+    with pytest.raises(encoding.EncodeError):
+        encoding.embed_subtitles(tmp_path / "missing.mp4", None, tracks, tmp_path / "x.mp4")
+
+
+def test_hd_downloads_carry_every_track_and_follow_the_changes(
+    admin: Resident, tmp_path: Path, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    """Adding, replacing and removing tracks each remux the renditions (a new key each time, the old
+    one deleted), never re-encode them; a set already in them is not done again."""
+    client = client_for(admin)
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client, mp4_bytes())
+    video = Video.objects.get()
+    video_file = video.files.get()
+    assert video_file.embedded_subtitles == "" and not services.needs_embedding(
+        video_file
+    )  # nothing to put in
+    encoded_key = key_of(video_file.hd)
+    encoded = _packet_hashes(_stored_copy(encoded_key, tmp_path, "encoded.mp4"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _post_subtitles(client, video, SRT_CP1252, name="revy.da.srt")
+    with django_capture_on_commit_callbacks(execute=True):
+        _post_subtitles(client, video, SRT, name="revy.en.srt", title="Kommentarer")
+    video_file.refresh_from_db()
+    assert not services.needs_embedding(video_file)
+    assert video_file.embedded_subtitles == services.subtitle_fingerprint(video_file)
+    assert key_of(video_file.hd) != encoded_key and not get_video_storage().exists(encoded_key)
+    hd = _stored_copy(key_of(video_file.hd), tmp_path, "two.mp4")
+    assert video_file.hd_size == hd.stat().st_size
+    info = _ffmpeg_info(hd)
+    assert _subtitle_streams(info) == [("dan", "(default)", "Dansk"), ("eng", "", "Engelsk (Kommentarer)")]
+    assert _packet_hashes(hd) == encoded  # not re-encoded
+    assert "creation_time   : 2021-06-05T14:30:00" in info  # the original's recording time
+
+    # The download is that file.
+    response = client.get(reverse("gahkflix:download", args=[video.pk, "hd"]))
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == hd.read_bytes()  # type: ignore[attr-defined]
+
+    # Nothing changed: nothing done.
+    assert services.embed_subtitles(video_file) is False
+
+    # Replaced (removed and uploaded again, corrected), then removed: each download follows.
+    danish = video_file.subtitles.get(language="dan")
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(reverse("gahkflix:subtitle_delete", args=[video.pk, danish.pk]))
+    with django_capture_on_commit_callbacks(execute=True):
+        _post_subtitles(client, video, SRT_CP1252.replace(b"Ab", b"AB"), name="revy.sv.srt")
+    video_file.refresh_from_db()
+    streams = _subtitle_streams(_ffmpeg_info(_stored_copy(key_of(video_file.hd), tmp_path, "swap.mp4")))
+    assert streams == [("eng", "(default)", "Engelsk (Kommentarer)"), ("swe", "", "Svensk")]
+    for track in list(video_file.subtitles.all()):
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    video_file.refresh_from_db()
+    assert video_file.embedded_subtitles == ""
+    last = _stored_copy(key_of(video_file.hd), tmp_path, "none.mp4")
+    assert "Subtitle" not in _ffmpeg_info(last) and _packet_hashes(last) == encoded
+    assert key_of(video_file.hd) in services.referenced_keys()
+
+
+def test_a_file_with_its_own_subtitles_has_them_inside_its_renditions(
+    admin: Resident, tmp_path: Path, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    with django_capture_on_commit_callbacks(execute=True):
+        upload(client_for(admin), subtitled_mkv_bytes(), name="film.mkv")
+    video_file = Video.objects.get().files.get()
+    assert video_file.state == FileState.READY and not services.needs_embedding(video_file)
+    hd = _stored_copy(key_of(video_file.hd), tmp_path, "hd.mp4")
+    assert _subtitle_streams(_ffmpeg_info(hd)) == [("dan", "(default)", "Dansk"), ("eng", "", "Engelsk")]
+
+
+def test_a_download_waits_while_the_tracks_are_put_in(admin: Resident) -> None:
+    """Never a file missing a track, nor one with a track that is gone: a page that says so, asks again
+    by itself, and sends the job once more in case the first was lost."""
+    video = make_video(admin)
+    assert video.file is not None
+    client = client_for(admin)
+    hd_url = reverse("gahkflix:download", args=[video.pk, "hd"])
+    assert client.get(hd_url).status_code == 200  # no subtitles: as before
+    with patch("gahkflix.tasks.embed_subtitles.delay") as sent:
+        _post_subtitles(client, video, SRT)
+        waiting = client.get(hd_url)
+        client.get(hd_url)
+    assert waiting.status_code == 503 and waiting["Refresh"] and waiting["Cache-Control"] == "no-store"
+    assert "Undertekster lægges ind i videoen – prøv igen om lidt" in waiting.content.decode()
+    assert sent.call_count == 1  # not once per refresh
+    # The original never waits: it is the stored file, as uploaded.
+    original = client.get(reverse("gahkflix:download", args=[video.pk, "original"]))
+    assert original.status_code == 200
+    with get_video_storage().open(key_of(video.file.original), "rb") as stored:
+        expected = hashlib.sha256(stored.read()).hexdigest()
+    assert hashlib.sha256(b"".join(original.streaming_content)).hexdigest() == expected  # type: ignore[attr-defined]
+    assert original["Content-Type"] != "application/zip"
+    # Once the tracks are in, it is the file.
+    VideoFile.objects.filter(pk=video.file.pk).update(
+        embedded_subtitles=services.subtitle_fingerprint(video.file)
+    )
+    assert client.get(hd_url).status_code == 200
+
+
+def test_the_nightly_housekeeping_sends_files_whose_tracks_are_not_in_yet(admin: Resident) -> None:
+    with_track = make_video(admin, title="Med")
+    assert with_track.file is not None
+    track = VideoSubtitle(file=with_track.file, position=0, language="dan")
+    track.track.save("1-dan.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHej\n"), save=False)
+    track.save()
+    make_video(admin, title="Uden")  # no tracks: nothing to do
+    done = make_video(admin, title="Klar")
+    assert done.file is not None
+    VideoSubtitle.objects.create(file=done.file, position=0, language="eng", track="x/1-eng.vtt")
+    VideoFile.objects.filter(pk=done.file.pk).update(
+        embedded_subtitles=services.subtitle_fingerprint(done.file)
+    )
+    with patch("gahkflix.tasks.embed_subtitles.delay") as sent:
+        assert "1 subtitle embeds" in tasks.housekeeping()
+    sent.assert_called_once_with(with_track.file.pk)
+    with patch("gahkflix.tasks.embed_subtitles.delay") as sent:
+        assert services.queue_missing_embeds(limit=0) == 0
+    sent.assert_not_called()
+
+
+def test_a_replaced_rendition_is_deleted_only_once_nothing_refers_to_it(admin: Resident) -> None:
+    video = make_video(admin)
+    assert video.file is not None
+    live = key_of(video.file.hd)
+    old = get_video_storage().save(f"gahkflix/{video.uuid}/old-hd.mp4", ContentFile(b"old"))
+    assert services.delete_unused_renditions([live, old]) == 1
+    assert get_video_storage().exists(live) and not get_video_storage().exists(old)
+
+
+def test_editors_download_each_subtitle_file_as_it_was_uploaded(
+    admin: Resident, plain: Resident, member: Resident
+) -> None:
+    video = make_video(admin, title="Revy 2026")
+    assert video.file is not None
+    client = client_for(admin)
+    assert _errors(_post_subtitles(client, video, SRT_CP1252, name="Revy 2026.da.srt")) == []
+    assert _errors(_post_subtitles(client, video, TTML, name="revy/../tekster.ttml")) == []
+    # One that says no language: it waits for the editor, and the original waits with it.
+    assert _errors(_post_subtitles(client, video, SRT, name="uden sprog.srt")) == []
+    assert _errors(_post_language(client, video, language="eng")) == []
+    srt, ttml, asked = video.file.subtitles.all()
+    assert (srt.source_name, ttml.source_name, asked.source_name) == (
+        "Revy 2026.da.srt", "tekster.ttml", "uden sprog.srt",
+    )  # fmt: skip
+    assert {srt.source.name, ttml.source.name} <= services.referenced_keys()
+
+    def get(track: VideoSubtitle, as_client: Client = client) -> Any:  # noqa: ANN401
+        return as_client.get(reverse("gahkflix:subtitle_file", args=[video.pk, track.pk]))
+
+    for track, content, name, kind in (
+        (srt, SRT_CP1252, "Revy 2026.da.srt", "application/x-subrip"),
+        (ttml, TTML, "tekster.ttml", "application/ttml+xml"),
+        (asked, SRT, "uden sprog.srt", "application/x-subrip"),
+    ):
+        response = get(track)
+        assert response.status_code == 200 and response.content == content  # byte for byte
+        assert response["Content-Type"] == kind
+        assert (
+            response["Content-Disposition"].startswith("attachment;")
+            and quote(name) in response["Content-Disposition"]
+        )
+
+    # Uploaded before the original was kept, and the file's own: their WebVTT, and the page says so.
+    legacy = VideoSubtitle(file=video.file, position=3, language="dan", title="Gammel")
+    legacy.track.save(
+        f"{UPLOADED_SUBTITLE_PREFIX}dan-old.vtt",
+        ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nGammel\n"),
+        save=False,
+    )
+    legacy.save()
+    own = VideoSubtitle(file=video.file, position=4, language="eng")
+    own.track.save("5-eng.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nOwn\n"), save=False)
+    own.save()
+    response = get(legacy)
+    assert response.content.startswith(b"WEBVTT") and response["Content-Type"] == "text/vtt"
+    assert quote("Revy 2026 – Dansk (Gammel) (konverteret).vtt") in response["Content-Disposition"]
+    assert quote("Revy 2026 – Engelsk.vtt") in get(own)["Content-Disposition"]
+    page = client.get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
+    assert "Hent (konverteret WebVTT – originalfilen blev ikke gemt)" in page
+    assert "Hent (WebVTT, fra videofilen)" in page
+    assert page.count(">Hent</a>") == 3  # the three originals
+
+    # Editors only: another administrator may, a resident who only watches may not.
+    assert get(srt, client_for(member)).status_code == 200
+    assert get(srt, client_for(plain)).status_code == 403
+    other = make_video(admin, title="Anden")
+    assert client.get(reverse("gahkflix:subtitle_file", args=[other.pk, srt.pk])).status_code == 404
+    draft = make_video(admin, title="Kladde", published=False)
+    assert get(srt, client_for(plain)).status_code == 403
+    assert client_for(plain).get(reverse("gahkflix:subtitle_file", args=[draft.pk, 1])).status_code == 404
+
+
+def test_the_subtitle_zip_sits_beside_the_original(admin: Resident, plain: Resident) -> None:
+    video = make_video(admin, title='Revy: "Den store"')
+    assert video.file is not None
+    client = client_for(admin)
+    zip_url = reverse("gahkflix:subtitle_zip", args=[video.pk])
+    # No tracks: no ZIP, and no menu entry for one.
+    assert client.get(zip_url).status_code == 404
+    page = client.get(reverse("gahkflix:detail", args=[video.pk])).content.decode()
+    assert "Kun undertekster (ZIP)" not in page and zip_url not in page
+
+    for content, name in ((SRT_CP1252, "film.da.srt"), (SRT, "film.da.srt"), (TTML, "film.ttml")):
+        assert _errors(_post_subtitles(client, video, content, name=name)) == []
+    own = VideoSubtitle(file=video.file, position=9, language="eng")
+    own.track.save("9-eng.vtt", ContentFile(b"WEBVTT\n\n00:01.000 --> 00:02.000\nOwn\n"), save=False)
+    own.save()
+    page = client.get(reverse("gahkflix:detail", args=[video.pk])).content.decode()
+    assert "Kun undertekster (ZIP)" in page and zip_url in page
+    response = client.get(zip_url)
+    assert response.status_code == 200 and response["Content-Type"] == "application/zip"
+    assert quote("Revy Den store (undertekster).zip") in response["Content-Disposition"]
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        files = {info.filename: archive.read(info) for info in archive.infolist()}
+    assert files == {
+        "film.da.srt": SRT_CP1252,
+        "film.da (2).srt": SRT,
+        "film.ttml": TTML,
+        "Revy Den store – Engelsk.vtt": b"WEBVTT\n\n00:01.000 --> 00:02.000\nOwn\n",
+    }
+    # Whoever may download the video may download its subtitles; nobody else learns it exists.
+    assert client_for(plain).get(zip_url).status_code == 200
+    draft = make_video(admin, title="Kladde", published=False)
+    VideoSubtitle.objects.create(file=draft.file, position=0, language="dan", track=own.track.name)
+    assert client_for(plain).get(reverse("gahkflix:subtitle_zip", args=[draft.pk])).status_code == 404
+    assert client.get(reverse("gahkflix:subtitle_zip", args=[draft.pk])).status_code == 200
+
+
+def test_removing_an_uploaded_track_deletes_its_original_too(
+    admin: Resident, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    video = make_video(admin)
+    client = client_for(admin)
+    with patch("gahkflix.tasks.embed_subtitles.delay"):
+        _post_subtitles(client, video, SRT)
+        track = VideoSubtitle.objects.get()
+        keys = [track.track.name, track.source.name]
+        assert all(keys) and all(get_video_storage().exists(key) for key in keys)
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(reverse("gahkflix:subtitle_delete", args=[video.pk, track.pk]))
+    assert not any(get_video_storage().exists(key) for key in keys)
+
+
+def test_subtitle_filenames_are_safe_and_unique() -> None:
+    from gahkflix import subtitle_files
+
+    assert subtitle_files.safe_filename('..\\a/b:c*?"<>|.srt') == "bc.srt"
+    assert subtitle_files.safe_filename(" . ") == "undertekster"
+    assert len(subtitle_files.safe_filename("x" * 300 + ".srt")) == 150
+    assert subtitle_files.safe_filename("x" * 300 + ".srt").endswith(".srt")
+    assert subtitle_files.unique_names(["a.srt", "A.srt", "a.srt", "b"]) == [
+        "a.srt",
+        "A (2).srt",
+        "a (3).srt",
+        "b",
+    ]

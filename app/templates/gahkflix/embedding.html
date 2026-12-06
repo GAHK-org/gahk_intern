@@ -1,0 +1,15 @@
+{% extends "gahkflix/base.html" %}
+{% block title %}Undertekster lægges ind – {{ video.title }} – GAHKFlix{% endblock %}
+{% block content %}
+  <div class="flix-page flix-page-narrow">
+    <h1 class="flix-page-title">Undertekster lægges ind i videoen – prøv igen om lidt</h1>
+    <div class="flix-panel">
+      <p>Underteksterne til »{{ video.title }}« er lige blevet ændret, og de bliver nu lagt ind i filen, så du kan slå dem til og fra i din afspiller. Det tager normalt et minut eller to.</p>
+      <p>Siden prøver selv igen om {{ retry_seconds }} sekunder, og så starter hentningen.</p>
+      <div class="flix-actions">
+        <a class="flix-btn flix-btn-small" href="{{ retry_url }}">Prøv igen nu</a>
+        <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:detail' video.pk %}">Tilbage til videoen</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}

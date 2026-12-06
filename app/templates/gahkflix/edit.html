@@ -284,11 +284,14 @@
                 {% for entry in subtitle_tracks %}
                   <li>
                     <span>{{ entry.label }} <span class="muted">· {% if entry.track.is_uploaded %}uploadet{% else %}fra videofilen{% endif %}</span></span>
-                    {% if entry.track.is_uploaded %}
-                      <form method="post" action="{% url 'gahkflix:subtitle_delete' video.pk entry.track.pk %}" data-flix-confirm="Slet underteksterne »{{ entry.label }}«?">{% csrf_token %}
-                        <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Slet</button>
-                      </form>
-                    {% endif %}
+                    <span class="flix-subtitle-actions">
+                      <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:subtitle_file' video.pk entry.track.pk %}" title="{{ entry.download.filename }}" download>Hent{% if entry.download.note %} ({{ entry.download.note }}){% endif %}</a>
+                      {% if entry.track.is_uploaded %}
+                        <form method="post" action="{% url 'gahkflix:subtitle_delete' video.pk entry.track.pk %}" data-flix-confirm="Slet underteksterne »{{ entry.label }}«?">{% csrf_token %}
+                          <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Slet</button>
+                        </form>
+                      {% endif %}
+                    </span>
                   </li>
                 {% endfor %}
               </ul>

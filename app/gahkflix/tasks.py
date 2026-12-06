@@ -108,6 +108,28 @@ def redraw_frames(video_id: int) -> int:
     return services.redraw_frames(video) if video else 0
 
 
+@shared_task(time_limit=2 * 60 * 60, soft_time_limit=2 * 60 * 60 - 300)
+def embed_subtitles(file_id: int) -> bool:
+    """Put a file's subtitle tracks into its renditions (services.embed_subtitles), if they are not
+    there yet. A remux that fails raises, so the job is listed as failed; the nightly housekeeping
+    sends the file again."""
+    video_file = VideoFile.objects.select_related("video").filter(pk=file_id).first()
+    if video_file is None:
+        return False
+    try:
+        return services.embed_subtitles(video_file)
+    except SoftTimeLimitExceeded as exc:
+        raise services.NotProcessed(
+            f"Putting the subtitles into {video_file.name_and_size} ran too long."
+        ) from exc
+
+
+@shared_task
+def delete_unused_renditions(keys: list[str]) -> int:
+    """Renditions a remux replaced, once no player may still be reading them (services.delete_later)."""
+    return services.delete_unused_renditions(keys)
+
+
 @shared_task
 def recover_stalled() -> int:
     """Every quarter hour: send again what a lost worker or a lost message left waiting."""
@@ -130,21 +152,27 @@ def recover_stalled() -> int:
 @shared_task
 def housekeeping() -> str:
     """Nightly: empty the bin after 30 days and unpublished drafts after 90, let old requests expire,
-    and delete stored files nothing refers to."""
+    delete stored files nothing refers to, and send a few files whose renditions do not carry their
+    subtitle tracks yet (services.queue_missing_embeds)."""
     binned, drafts = services.purge()
     expired = services.expire_requests()
     sweep = services.sweep_orphans()
+    embeds = services.queue_missing_embeds()
     logger.info(
         "Purged %d binned video(s) and %d abandoned draft(s); %d request(s) expired; "
-        "%d unreferenced file(s) deleted of %d stored%s.",
+        "%d unreferenced file(s) deleted of %d stored%s; %d file(s) sent to have their subtitles put in.",
         binned,
         drafts,
         expired,
         len(sweep.deleted),
         sweep.stored,
         " (sweep refused)" if sweep.refused else "",
+        embeds,
     )
-    return f"{binned} binned, {drafts} drafts, {expired} requests, {len(sweep.deleted)} orphans"
+    return (
+        f"{binned} binned, {drafts} drafts, {expired} requests, {len(sweep.deleted)} orphans, "
+        f"{embeds} subtitle embeds"
+    )
 
 
 @shared_task
