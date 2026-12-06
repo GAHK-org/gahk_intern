@@ -42,6 +42,7 @@
                   </span>
                   {% if item.cancelled %}<span class="chip chip-neg">Aflyst</span>{% elif item.maerkedag %}<span class="chip chip-brass">Mærkedag</span>{% endif %}
                 {% if item.url %}</a>{% else %}</div>{% endif %}
+                {% if item.rsvp %}{% include "events/_agenda_rsvp.html" with strip=item.rsvp %}{% endif %}
               </li>
             {% empty %}
               <li class="muted">Ingen kommende begivenheder. <a href="{% url 'events:create' %}">Opret en →</a></li>
@@ -68,6 +69,48 @@
       </div>
     </div>
   </div>
+
+  {% if pinned_notices or quick_posts is not None %}
+    <div class="grid2 dash-grid">
+      {% if pinned_notices %}
+        {# Only drawn when something is pinned: an empty "Fastgjort" block is noise on the front page. #}
+        <div class="card-flat">
+          <div class="card-head"><h2>Fastgjort på opslagstavlen</h2><a href="{% url 'opslagstavle:board' %}">Opslagstavlen →</a></div>
+          <div class="card-pad">
+            <ul class="dash-list">
+              {% for notice in pinned_notices %}
+                <li>
+                  <a class="dash-row" href="{% url 'opslagstavle:detail' notice.pk %}">
+                    <span class="dash-text">{{ notice.excerpt|default:"(Billeder)" }}</span>
+                    <span class="dash-meta"><span class="chip chip-quiet">{{ notice.get_category_display }}</span> {{ notice.author.first_name }} · {{ notice.created_at|date:"j. b" }}</span>
+                  </a>
+                </li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      {% endif %}
+      {% if quick_posts is not None %}
+        <div class="card-flat">
+          <div class="card-head"><h2>Den Hurtige</h2><a href="{% url 'den_hurtige:feed' %}">Åbn Den Hurtige →</a></div>
+          <div class="card-pad">
+            <ul class="dash-list">
+              {% for post in quick_posts %}
+                <li>
+                  <a class="dash-row" href="{% url 'den_hurtige:feed' %}">
+                    <span class="dash-text">{% if post.excerpt %}{{ post.excerpt }}{% else %}<span class="muted">Billede</span>{% endif %}</span>
+                    <span class="dash-meta">{{ post.author.first_name }} · for {{ post.created_at|timesince }} siden</span>
+                  </a>
+                </li>
+              {% empty %}
+                <li class="muted">Stille lige nu. <a href="{% url 'den_hurtige:feed' %}">Skriv noget →</a></li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
 
   {% photo_album_strip %}
 {% endblock %}
