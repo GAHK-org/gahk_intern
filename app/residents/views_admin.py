@@ -33,7 +33,7 @@ from core.models import WorkerJobLog
 from core.tasks import task_time_limit
 from core.worker_logs import SENT_AT_HEADER, parse_sent_at
 
-from . import admin_access
+from . import admin_access, schedule_calendar
 from .models import AdminAccessGrant, Resident, Role, RoleAssignment, active_period
 from .permissions import (
     KITCHEN,
@@ -1174,6 +1174,24 @@ def worker_jobs_live(request: HttpRequest) -> HttpResponse:
     if not request.user.is_authenticated or Role.ADMINISTRATOR not in effective_roles(request):
         return HttpResponse(status=204)
     return render(request, "siteadmin/_worker_jobs_live.html", _live_context(timezone.now()))
+
+
+@role_required("administrator")
+def worker_schedule_calendar(request: HttpRequest) -> HttpResponse:
+    """Beat's periodic tasks laid out over a week: when each is set to be sent. Read-only."""
+    now = timezone.now()
+    today = timezone.localtime(now, schedule_calendar.display_zone()).date()
+    day = schedule_calendar.parse_day(request.GET.get("dato"), today)
+    return render(
+        request,
+        "siteadmin/worker_schedule_calendar.html",
+        {
+            "calendar": schedule_calendar.build(day, now, _plan),
+            "today": today,
+            "picked": day,
+            "max_listed": schedule_calendar.MAX_LISTED_TIMES,
+        },
+    )
 
 
 @role_required("administrator")
