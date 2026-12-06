@@ -10,7 +10,7 @@
   </div>
   {{ chart|json_script:"oel-stats-data" }}
 
-  <form method="get" class="card flex flex-wrap items-end gap-3">
+  <form method="get" class="card flex flex-wrap items-end gap-3" data-oel-stats-filters>
     <label class="text-sm">Fra<input type="date" name="start" value="{{ start|date:'Y-m-d' }}" class="w-auto!"></label>
     <label class="text-sm">Til<input type="date" name="end" value="{{ end|date:'Y-m-d' }}" class="w-auto!"></label>
     <label class="text-sm">Vare
@@ -35,7 +35,7 @@
         {% endfor %}
       </select>
     </label>
-    <button type="submit" class="btn">Vis</button>
+    <button type="submit" class="btn" data-oel-stats-submit>Vis</button>
   </form>
 
   <p class="muted">
@@ -52,11 +52,14 @@
 
   <div class="card">
     <h2>{% if metric == "antal" %}Antal solgt{% else %}Salg i kr{% endif %} pr. {{ interval_label|lower }}</h2>
+    {% if not product and product_rows|length > stacked_count %}
+      <p class="muted text-sm">De {{ stacked_count }} mest solgte varer i perioden har hver sin farve; resten er samlet i «Andre».</p>
+    {% endif %}
     {% if coarsened %}
       <p class="muted text-sm">Perioden er for lang til at vise pr. {{ requested_interval|lower }}, så den vises pr. {{ interval_label|lower }}.</p>
     {% endif %}
     {% if buckets %}
-      <div style="position:relative; height:280px"><canvas id="chart-oel-sales" role="img" aria-label="Søjlediagram over salget i perioden; samme tal står i tabellen nedenfor."></canvas></div>
+      <div style="position:relative; height:320px"><canvas id="chart-oel-sales" role="img" aria-label="Stablet søjlediagram over salget i perioden fordelt på varer; tallene pr. periode står i tabellen nedenfor."></canvas></div>
       <details class="oel-table-view">
         <summary>Vis som tabel</summary>
         <div class="overflow-x-auto">
@@ -80,27 +83,30 @@
 
   {% if not product %}
   <div class="card">
-    <h2>Mest solgte varer</h2>
-    {% if top_products %}
-      <div class="overflow-x-auto">
-      <table cellpadding="6" class="text-sm" style="width:100%; border-collapse:collapse">
-        <thead><tr style="text-align:left; border-bottom:1px solid var(--border-strong)">
-          <th>Vare</th><th class="w-2/5"><span class="sr-only">Andel af salget</span></th>
-          <th style="text-align:right">Antal</th><th style="text-align:right">Beløb</th>
-        </tr></thead>
-        <tbody>
-        {% for p in top_products %}
-          <tr style="border-bottom:1px solid var(--border)">
-            <td><a href="?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}&amp;vare={{ p.product_id }}&amp;vis={{ metric }}">{{ p.name }}</a></td>
-            <td><span class="oel-bar" style="width:{{ p.bar_pct|stringformat:'.1f' }}%" title="{{ p.share_pct|floatformat:1 }} % af salget"></span></td>
-            <td class="text-right">{{ p.quantity }}</td>
-            <td class="text-right whitespace-nowrap">{{ p.total_ore|kr }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
+    <h2>{% if metric == "antal" %}Antal solgt{% else %}Salg i kr{% endif %} pr. vare</h2>
+    {% if product_rows %}
+      <p class="muted text-sm">Hele perioden, alle solgte varer.{% if product_rows|length > stacked_count %} De grå er dem, søjlerne samler i «Andre».{% endif %}</p>
+      <div class="oel-pie-layout">
+        <div class="oel-pie"><canvas id="chart-oel-products" role="img" aria-label="Lagkagediagram over hver vares andel af salget i perioden; samme tal står i tabellen."></canvas></div>
+        <div class="overflow-x-auto">
+        <table cellpadding="5" class="text-sm" style="width:100%; border-collapse:collapse">
+          <thead><tr style="text-align:left; border-bottom:1px solid var(--border-strong)">
+            <th>Vare</th><th style="text-align:right">Antal</th><th style="text-align:right">Beløb</th><th style="text-align:right">Andel</th>
+          </tr></thead>
+          <tbody>
+          {% for p in product_rows %}
+            <tr style="border-bottom:1px solid var(--border)">
+              <td><span class="oel-swatch" style="background:{{ p.color }}" aria-hidden="true"></span><a href="?start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}&amp;vare={{ p.product_id }}&amp;interval={{ interval }}&amp;vis={{ metric }}">{{ p.name }}</a></td>
+              <td class="text-right">{{ p.quantity }}</td>
+              <td class="text-right whitespace-nowrap">{{ p.total_ore|kr }}</td>
+              <td class="text-right whitespace-nowrap">{{ p.share_pct|floatformat:1 }} %</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
       </div>
-      <p class="muted text-sm">Søjlen er varens salg i kr. i forhold til den mest solgte; holdes musen over, vises andelen af periodens salg. Klik på en vare for at se den alene.</p>
+      <p class="muted text-sm">Andelen er af periodens {% if metric == "antal" %}antal solgte varer{% else %}salg i kr{% endif %}. Klik på en vare for at se den alene.</p>
     {% else %}
       <p class="muted">Ingen salg i perioden.</p>
     {% endif %}

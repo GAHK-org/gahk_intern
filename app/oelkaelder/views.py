@@ -530,17 +530,23 @@ def void_sale(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     return redirect(f"{reverse('oelkaelder:all_sales')}?{query}")
 
 
-# ---- Statistik (ØK role): sales over time and the best sellers (GitHub #561) ----
-STATS_METRICS = {"beloeb": "Beløb", "antal": "Antal"}
+# ---- Statistik (ØK role): sales over time and per product (GitHub #561) ----
+STATS_METRICS = {"antal": "Antal", "beloeb": "Beløb"}
+STATS_DEFAULT_DAYS = 30
 
 
 @role_required("oelkaelder")
 def sales_statistics(request: HttpRequest) -> HttpResponse:
-    """Sales per day, week or month and the top products, optionally for one product.
+    """Sales per day, week or month, stacked by product, and every product's share of the period,
+    optionally for one product.
 
     Reads exactly the rows the Salgsrapport sums (`_sold_items`), so its totals equal the report's
-    for the same period. Defaults to the last 90 days, like the Salgsoverblik."""
-    start, end = _sales_range(request)
+    for the same period. Defaults to the last 30 days, per day, counted in items sold."""
+    start, end = _report_range(request)
+    try:
+        date.fromisoformat(request.GET.get("start", ""))
+    except ValueError:  # none given (or cleared): the last 30 days, today included
+        start = end - timedelta(days=STATS_DEFAULT_DAYS - 1)
     if end < start:
         start, end = end, start
     product = None
@@ -549,7 +555,7 @@ def sales_statistics(request: HttpRequest) -> HttpResponse:
         product = Product.objects.filter(pk=int(raw_product)).first()
     metric = request.GET.get("vis", "")
     if metric not in STATS_METRICS:
-        metric = "beloeb"
+        metric = "antal"
     interval, coarsened = stats.choose_interval(start, end, request.GET.get("interval", ""))
 
     items = _sold_items(start, end)
@@ -557,6 +563,7 @@ def sales_statistics(request: HttpRequest) -> HttpResponse:
         items = items.filter(product=product)
     period_totals = stats.totals(items)
     buckets = stats.series(items, start, end, interval) if period_totals["sales"] else []
+    ranked = stats.product_totals(items, metric) if buckets else []
     chart = {
         "labels": [b.label for b in buckets],
         "periods": [b.period for b in buckets],
@@ -564,6 +571,18 @@ def sales_statistics(request: HttpRequest) -> HttpResponse:
         "quantities": [b.quantity for b in buckets],
         "sales": [b.sales for b in buckets],
         "metric": metric,
+        "stacks": stats.stacks(items, buckets, interval, ranked, metric) if buckets else [],
+        # Every product sold, for the pie: no "Andre" slice, so it lists what the stack folds away.
+        "products": [
+            {
+                "name": p["name"],
+                "color": p["color"],
+                "value": p["quantity"] if metric == "antal" else p["total_ore"] / 100,
+                "amount": p["total_ore"] / 100,
+                "quantity": p["quantity"],
+            }
+            for p in ranked
+        ],
     }
     report_query = QueryDict(mutable=True)
     report_query.update({"start": start.isoformat(), "end": end.isoformat()})
@@ -588,7 +607,8 @@ def sales_statistics(request: HttpRequest) -> HttpResponse:
             else 0,
             "buckets": buckets,
             "chart": chart,
-            "top_products": stats.top_products(items, period_totals["total_ore"]) if not product else [],
+            "product_rows": ranked if not product else [],
+            "stacked_count": stats.STACKED_PRODUCTS,
             "report_query": report_query.urlencode(),
         },
     )

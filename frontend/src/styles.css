@@ -2737,11 +2737,14 @@
   .jobs-table-view summary { cursor:pointer; color:var(--muted); }
   .jobs-table-view table { margin-top:8px; }
 
-  /* Ølkælder sales statistics: four stat tiles, and the top-products bar (share of the period's kr).
-     The bar is the chart's one series colour (charts.ts ACCENT), with a 4px rounded data end. */
+  /* Ølkælder sales statistics: four stat tiles, and the per-product pie beside its table (stacked on
+     a phone). The swatch is the product's colour in both charts (statistics.STACK_COLORS). */
   .oel-stat { display:flex; flex-direction:column; gap:2px; margin:0; padding:12px 14px; }
   .oel-stat strong { font-size:20px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .oel-bar { display:block; height:10px; min-width:2px; border-radius:0 4px 4px 0; background:#2a78d6; }
+  .oel-pie-layout { display:grid; gap:16px; align-items:start; }
+  @media (min-width: 768px) { .oel-pie-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
+  .oel-pie { position:relative; height:280px; }
+  .oel-swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:8px; vertical-align:baseline; }
   .oel-table-view { margin-top:12px; font-size:13px; }
   .oel-table-view summary { cursor:pointer; color:var(--muted); }
   .oel-table-view table { margin-top:8px; }

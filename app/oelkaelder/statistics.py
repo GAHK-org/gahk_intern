@@ -23,7 +23,29 @@ _TRUNC_KIND = {DAY: "day", WEEK: "week", MONTH: "month"}
 # More bars than this stop being readable on a phone (and the day chart of a ten-year range would be
 # thousands of them), so a finer interval than that is coarsened instead of drawn.
 MAX_BUCKETS = 120
-TOP_PRODUCTS = 10
+# The stacked chart names this many products and folds the rest into one "Andre" segment: nine
+# product colours plus Andre's gray is as many hues as stay tellable apart.
+STACKED_PRODUCTS = 9
+OTHER_LABEL = "Andre"
+# The repo's validated categorical hues, reordered so neighbouring segments stay apart, plus a violet
+# for the ninth (checked with the dataviz validator: lightness, chroma, CVD and normal-vision
+# separation of adjacent pairs all pass). A product keeps its colour in both charts and the table.
+STACK_COLORS = (
+    "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948", "#9e4fc9",
+)  # fmt: skip
+# "Andre" in the stack; in the pie the products it folds away are grays, light and dark in turn, so
+# each is its own slice but all of them read as "the rest".
+OTHER_COLOR = "#a8a6a0"
+_REST_COLORS = ("#a8a6a0", "#c9c7c0")
+
+
+def product_color(rank: int) -> str:
+    """The colour of the product at this 0-based rank: its own hue in the top STACKED_PRODUCTS,
+    otherwise one of the rest's grays."""
+    if rank < STACKED_PRODUCTS:
+        return STACK_COLORS[rank]
+    return _REST_COLORS[(rank - STACKED_PRODUCTS) % len(_REST_COLORS)]
+
 
 _MONTHS = ("jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
 
@@ -34,13 +56,20 @@ class Totals(TypedDict):
     sales: int
 
 
-class TopProduct(TypedDict):
+class ProductTotal(TypedDict):
     product_id: int
     name: str
+    color: str
     total_ore: int
     quantity: int
-    share_pct: float  # of the period's total amount
-    bar_pct: float  # of the best seller's amount: the bar's width, so the top row fills it
+    share_pct: float  # of the period's total, in the ranking's metric
+
+
+class Stack(TypedDict):
+    product_id: int | None  # None for the "Andre" segment
+    name: str
+    color: str
+    values: list[float]  # one per bucket, in the chart's metric (kr or quantity)
 
 
 @dataclass(frozen=True)
@@ -82,18 +111,16 @@ def bucket_starts(start: date, end: date, interval: str) -> list[date]:
 def choose_interval(start: date, end: date, requested: str) -> tuple[str, bool]:
     """The interval to draw, and whether it is coarser than the one asked for.
 
-    With nothing (or nonsense) asked for, pick what reads well for the range: days up to two months,
-    weeks up to two years, months beyond. An interval that would draw more than MAX_BUCKETS bars is
-    coarsened to the next one that fits."""
-    days = (end - start).days + 1
-    if requested not in INTERVALS:
-        return (DAY if days <= 62 else WEEK if days <= 731 else MONTH), False
-    chosen = requested
-    for interval in INTERVALS[INTERVALS.index(requested) :]:
+    Per day unless something else is asked for. An interval that would draw more than MAX_BUCKETS
+    bars is coarsened to the next one that fits; the flag says so only when an interval was asked
+    for, so the page explains it instead of silently drawing something else."""
+    asked = requested in INTERVALS
+    chosen = requested if asked else DAY
+    for interval in INTERVALS[INTERVALS.index(chosen) :]:
         chosen = interval
         if len(bucket_starts(start, end, interval)) <= MAX_BUCKETS:
             break
-    return chosen, chosen != requested
+    return chosen, asked and chosen != requested
 
 
 def _day_month(d: date) -> str:
@@ -155,25 +182,78 @@ def totals(items: QuerySet[TransactionItem]) -> Totals:
     return Totals(total_ore=agg["total"] or 0, quantity=agg["qty"] or 0, sales=agg["sales"] or 0)
 
 
-def top_products(
-    items: QuerySet[TransactionItem], period_total_ore: int, limit: int = TOP_PRODUCTS
-) -> list[TopProduct]:
-    """The best sellers by amount (ties by name). Grouped by product id, not name: two products that
-    happen to share a name are still two rows."""
+def product_totals(items: QuerySet[TransactionItem], metric: str) -> list[ProductTotal]:
+    """Every product sold in the items, best first by the metric ("antal" = quantity, else amount),
+    ties by name. Grouped by product id, so two products sharing a name stay two rows."""
+    first = "-qty" if metric == "antal" else "-total"
+    second = "-total" if metric == "antal" else "-qty"
     rows = list(
         items.values("product_id", "product__name")
         .annotate(total=Sum("price_ore"), qty=Sum("quantity"))
-        .order_by("-total", "product__name", "product_id")[:limit]
+        .order_by(first, second, "product__name", "product_id")
     )
-    best = (rows[0]["total"] or 0) if rows else 0
+
+    measured: list[int] = [(r["qty"] if metric == "antal" else r["total"]) or 0 for r in rows]
+    whole = sum(measured)
     return [
-        TopProduct(
+        ProductTotal(
             product_id=r["product_id"],
             name=r["product__name"],
+            color=product_color(rank),
             total_ore=r["total"] or 0,
             quantity=r["qty"] or 0,
-            share_pct=round(100 * (r["total"] or 0) / period_total_ore, 1) if period_total_ore else 0.0,
-            bar_pct=round(100 * (r["total"] or 0) / best, 1) if best else 0.0,
+            share_pct=round(100 * measured[rank] / whole, 1) if whole else 0.0,
         )
-        for r in rows
+        for rank, r in enumerate(rows)
     ]
+
+
+def stacks(
+    items: QuerySet[TransactionItem],
+    buckets: list[Bucket],
+    interval: str,
+    ranked: list[ProductTotal],
+    metric: str,
+) -> list[Stack]:
+    """The stacked chart's series: the first STACKED_PRODUCTS of `ranked`, each with its value per
+    bucket, then one "Andre" series with the rest of each bucket (left out when nothing is left).
+    Andre is the bucket's total minus the named products, so the stack always sums to the bucket. One
+    query."""
+    by_amount = metric != "antal"
+    named = [p["product_id"] for p in ranked[:STACKED_PRODUCTS]]
+    rows = (
+        items.filter(product_id__in=named)
+        .annotate(bucket=Trunc("transaction__created_at", _TRUNC_KIND[interval], output_field=DateField()))
+        .values("bucket", "product_id")
+        .annotate(total=Sum("price_ore"), qty=Sum("quantity"))
+        .order_by()
+    )
+    starts = [bucket_start(b.start, interval) for b in buckets]
+    index = {s: i for i, s in enumerate(starts)}
+    values: dict[int, list[int]] = {pid: [0] * len(buckets) for pid in named}
+    for r in rows:
+        i = index.get(r["bucket"])
+        if i is not None:
+            values[r["product_id"]][i] = (r["total"] if by_amount else r["qty"]) or 0
+
+    def shown(v: int) -> float:
+        return v / 100 if by_amount else v
+
+    out = [
+        Stack(
+            product_id=p["product_id"],
+            name=p["name"],
+            color=p["color"],
+            values=[shown(v) for v in values[p["product_id"]]],
+        )
+        for p in ranked[:STACKED_PRODUCTS]
+    ]
+    rest = [
+        (b.total_ore if by_amount else b.quantity) - sum(values[pid][i] for pid in named)
+        for i, b in enumerate(buckets)
+    ]
+    if any(rest):
+        out.append(
+            Stack(product_id=None, name=OTHER_LABEL, color=OTHER_COLOR, values=[shown(v) for v in rest])
+        )
+    return out
