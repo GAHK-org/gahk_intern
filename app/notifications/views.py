@@ -6,6 +6,7 @@ gate — they are how the gated features reach people — and every query here i
 requesting resident's own rows, so there is nothing of anyone else's to gate.
 """
 
+import datetime
 import uuid
 from collections.abc import Callable
 
@@ -20,6 +21,7 @@ from django.views.decorators.http import require_POST
 
 from core import push
 from core.back_navigation import not_a_write
+from core.clock import current_datetime
 from gahkflix import access as gahkflix_access
 from residents.permissions import current_resident, is_kitchen
 
@@ -33,6 +35,22 @@ DROPDOWN_SIZE = 10
 VIEWS = (("kronologisk", "Kronologisk"), ("kategori", "Efter kategori"))
 TABS = (("current", "Aktuelle"), ("done", "Færdige"))
 
+# A read notification last touched longer ago than this moves from Aktuelle's main list into its
+# "Ældre" section, so what is still news is not buried under the week's read likes. Kritisk stays
+# up top: it is there until it is marked done.
+OLDER_AFTER = datetime.timedelta(days=3)
+
+
+def _is_older(row: Notification, cutoff: datetime.datetime) -> bool:
+    return row.is_seen and row.importance < Importance.KRITISK and row.updated_at < cutoff
+
+
+def _by_group(rows: list[Notification]) -> list[tuple[str, list[Notification]]]:
+    by_group: dict[str, list[Notification]] = {}
+    for row in rows:
+        by_group.setdefault(row.group, []).append(row)
+    return [(name, by_group[key]) for key, name in categories.GROUPS if key in by_group]
+
 
 def _safe(url: str) -> str:
     """Redirect target for a stored row. Rows are written by our own code with site-relative paths;
@@ -43,8 +61,9 @@ def _safe(url: str) -> str:
 @login_required
 def index(request: HttpRequest) -> HttpResponse:
     """Every active notification, in two tabs: the current ones (unseen first, then most important,
-    then newest) and `?tab=done`, the ones marked done (most recently done first). `?visning=kategori`
-    groups either tab under the categories' groups instead."""
+    then newest; read ones older than OLDER_AFTER under "Ældre" at the bottom) and `?tab=done`, the
+    ones marked done (most recently done first). `?visning=kategori` groups either tab under the
+    categories' groups instead."""
     resident = current_resident(request)
     view = request.GET.get("visning", "kronologisk")
     if view not in dict(VIEWS):
@@ -53,22 +72,27 @@ def index(request: HttpRequest) -> HttpResponse:
     if tab not in dict(TABS):
         tab = "current"
     mine = Notification.objects.filter(recipient=resident).visible()
+    older: list[Notification] = []
     if tab == "done":
         rows = list(mine.done().order_by("-done_at", "-pk"))
     else:
-        rows = list(mine.not_done().ranked())
-    groups: list[tuple[str, list[Notification]]] = []
-    if view == "kategori":
-        by_group: dict[str, list[Notification]] = {}
-        for row in rows:
-            by_group.setdefault(row.group, []).append(row)
-        groups = [(name, by_group[key]) for key, name in categories.GROUPS if key in by_group]
+        cutoff = current_datetime() - OLDER_AFTER
+        current = list(mine.not_done().ranked())
+        rows = [row for row in current if not _is_older(row, cutoff)]
+        # Newest first: they are all read and none is Kritisk, so that is all `ranked` would sort by.
+        older = sorted(
+            (row for row in current if _is_older(row, cutoff)),
+            key=lambda r: (r.updated_at, r.pk),
+            reverse=True,
+        )
+    groups = _by_group(rows) if view == "kategori" else []
     return render(
         request,
         "notifications/index.html",
         {
             "rows": rows,
             "groups": groups,
+            "older": older,
             "view": view,
             "views": VIEWS,
             "tab": tab,

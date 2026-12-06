@@ -170,6 +170,11 @@ Either tab has two views:
 - `?visning=kategori` — one section per group, in the group order above. A row whose category has
   since been retired is listed under Generelt rather than erroring.
 
+A read notification that has not changed for **3 days** (`views.OLDER_AFTER`) moves from Aktuelle's
+main list to an **Ældre** section below it, newest first, in either view. Unread and Kritisk ones
+stay in the main list however old they are. If only old read ones are left, the main list says
+"Intet nyt".
+
 Aktuelle is ordered **unseen first, then importance, then most recently updated**. `updated_at`, not
 `created_at`: a grouped notification that gains another like is news again, so it moves back up and
 becomes unseen.
@@ -270,11 +275,20 @@ A device that the push service reports as gone (404/410) is deleted; other failu
 
 ## TTL and retention
 
-Every notification has a TTL, used both as the push's TTL and as the in-app row's `expires_at`:
+Every notification has a TTL, used both as the push's TTL and as the in-app row's `expires_at`. It
+should last as long as what it is about. A feature may pass its own expiry; otherwise the
+**category's lifetime** applies (`Category.lifetime` in `notifications/categories.py`):
 
-- **default: 7 days**;
-- a Den Hurtige message, and replies and reactions to it: the **message's own expiry**;
-- an RSVP deadline reminder: the deadline.
+| What | Lifetime |
+|---|---|
+| A mention (`mentions`) | **2 days** |
+| A call for action (`gahkflix.approvals`, `photo_album.approvals`) | **30 days**, the longest a request can stay open, so it never expires before it is decided |
+| A new event, a change or cancellation, a waiting-list promotion | **until the event is over** (its end, or its start when it has no end) |
+| An RSVP deadline reminder | the deadline |
+| A Den Hurtige message, and replies, reactions and mentions in it | the **message's own expiry** |
+| Everything else | **7 days** |
+
+A notification about an event that is already over is not sent at all.
 
 Expiry is a comparison, not a sweep, so a row leaves the lists the moment its TTL runs out. The rows
 themselves are deleted **30 days after expiry** by a nightly Celery beat task (03:30), so the admin

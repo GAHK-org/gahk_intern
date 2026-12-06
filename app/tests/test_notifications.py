@@ -445,6 +445,71 @@ def test_an_expired_row_leaves_the_lists_at_once(make_resident: Callable[..., Re
     assert services.unseen_count(a.pk) == 1
 
 
+def _visible_at(resident: Resident, moment: datetime.datetime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The titles on the resident's list with the clock stepped to `moment`."""
+    from notifications import models as notification_models
+
+    monkeypatch.setattr(notification_models, "current_datetime", lambda: moment)
+    return list(Notification.objects.filter(recipient=resident).visible().values_list("title", flat=True))
+
+
+@pytest.mark.parametrize(
+    ("category", "lifetime"),
+    [
+        (categories.MENTIONS, datetime.timedelta(days=2)),
+        (categories.GAHKFLIX_APPROVALS, datetime.timedelta(days=30)),
+        (categories.PHOTO_ALBUM_APPROVALS, datetime.timedelta(days=30)),
+        (categories.EVENTS_NEW, datetime.timedelta(days=7)),
+        (categories.POSTS_LIKES, datetime.timedelta(days=7)),
+        (categories.GENERAL, datetime.timedelta(days=7)),
+    ],
+)
+def test_each_category_has_its_own_lifetime(
+    pushes: Recorded,
+    two: tuple[Resident, Resident],
+    monkeypatch: pytest.MonkeyPatch,
+    category: str,
+    lifetime: datetime.timedelta,
+) -> None:
+    """With no expiry of its own, a notification lives as long as its category says — on the row and
+    on the push — and leaves the list the moment that runs out."""
+    a, b = two
+    now = timezone.now().replace(microsecond=0)
+    monkeypatch.setattr(services, "current_datetime", lambda: now)
+
+    services.notify([a.pk], category=category, title="t", url=TARGET)
+    services.notify_grouped(b.pk, category=category, group_key="g", actor=a, verb="v", url=TARGET)
+
+    for row in Notification.objects.all():
+        assert row.expires_at - now == lifetime, row.recipient_id
+    # The push's TTL is counted from the real clock a moment later, so allow it a minute's slack.
+    expected_ttl = min(int(lifetime.total_seconds()), push.MAX_TTL_SECONDS)
+    assert pushes and all(expected_ttl - 60 <= ttl <= expected_ttl for _ids, _payload, ttl in pushes)
+    assert _visible_at(a, now + lifetime - datetime.timedelta(minutes=1), monkeypatch) == ["t"]
+    assert _visible_at(a, now + lifetime + datetime.timedelta(seconds=1), monkeypatch) == []
+
+
+def test_the_callers_expiry_beats_the_category_lifetime(
+    pushes: Recorded, two: tuple[Resident, Resident]
+) -> None:
+    """A mention in a Den Hurtige message that lasts a week lives a week, not the mention's 2 days."""
+    a, _b = two
+    expires = timezone.now() + datetime.timedelta(days=5)
+
+    services.notify([a.pk], category=categories.MENTIONS, title="t", url=TARGET, expires_at=expires)
+
+    assert Notification.objects.get().expires_at == expires
+
+
+def test_a_call_for_action_outlives_every_request_it_can_be_about() -> None:
+    """It must not expire while its request is still open."""
+    from gahkflix.models import REQUEST_TTL
+    from photo_album.models import PURGE_AFTER
+
+    for key in (categories.GAHKFLIX_APPROVALS, categories.PHOTO_ALBUM_APPROVALS):
+        assert categories.get(key).lifetime >= max(REQUEST_TTL, PURGE_AFTER), key
+
+
 # --- notify_grouped -----------------------------------------------------------------------------
 
 
@@ -724,6 +789,53 @@ def test_the_page_splits_current_and_done_into_tabs(
     assert html.count('aria-label="Markér som læst"') == 1
     assert html.count('aria-label="Markér som færdig"') == 2
     assert 'aria-label="Flyt tilbage til aktuelle"' in done.content.decode()
+
+
+def test_old_read_rows_move_under_aeldre(client: Client, make_resident: Callable[..., Resident]) -> None:
+    """Read and untouched for OLDER_AFTER: out of the main list, still on the page under "Ældre",
+    newest first. Unread or Kritisk ones stay up top however old they are."""
+    from notifications import views
+
+    a = make_resident(email="a@gahk.dk")
+    now = timezone.now()
+    old = now - views.OLDER_AFTER - datetime.timedelta(minutes=1)
+    make_notification(a, title="ny læst", seen_at=now)
+    make_notification(a, title="gammel ulæst", updated_at=old)
+    make_notification(a, title="gammel kritisk", importance=Importance.KRITISK, seen_at=now, updated_at=old)
+    make_notification(a, title="gammel læst", seen_at=now, updated_at=old)
+    make_notification(a, title="ældst læst", seen_at=now, updated_at=old - datetime.timedelta(days=1))
+    make_notification(a, title="gammel færdig", seen_at=now, done_at=now, updated_at=old)
+    client.force_login(a)
+
+    current = client.get(reverse("notifications:index"))
+    by_category = client.get(reverse("notifications:index"), {"visning": "kategori"})
+    done = client.get(reverse("notifications:index"), {"tab": "done"})
+
+    assert [r.title for r in current.context["rows"]] == ["gammel ulæst", "gammel kritisk", "ny læst"]
+    assert [r.title for r in current.context["older"]] == ["gammel læst", "ældst læst"]
+    html = current.content.decode()
+    assert "Ældre" in html and "ældst læst" in html
+    assert [r.title for r in by_category.context["older"]] == ["gammel læst", "ældst læst"]
+    assert [(name, len(rows)) for name, rows in by_category.context["groups"]] == [("Generelt", 3)]
+    assert done.context["older"] == []
+    assert [r.title for r in done.context["rows"]] == ["gammel færdig"]
+
+
+def test_only_old_read_rows_says_there_is_nothing_new(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    from notifications import views
+
+    a = make_resident(email="a@gahk.dk")
+    make_notification(
+        a, title="gammel læst", seen_at=timezone.now(), updated_at=timezone.now() - views.OLDER_AFTER * 2
+    )
+    client.force_login(a)
+
+    html = client.get(reverse("notifications:index")).content.decode()
+
+    assert "Intet nyt" in html and "gammel læst" in html
+    assert "Du har ingen notifikationer lige nu" not in html
 
 
 @pytest.mark.parametrize(
