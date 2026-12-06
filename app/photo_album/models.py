@@ -1038,3 +1038,71 @@ class FeaturedMedia(models.Model):
             models.UniqueConstraint(fields=["date", "position"], name="uniq_featured_position"),
             models.UniqueConstraint(fields=["date", "media"], name="uniq_featured_media"),
         ]
+
+
+# How long a request to delete an item of a locked album waits for a decision before it lapses.
+DELETION_REQUEST_TTL = timedelta(days=30)
+
+
+class MediaDeletionRequest(models.Model):
+    """A resident asking for an item of a LOCKED album to be deleted (photo_album.deletion_requests).
+
+    The lock stops everyone from deleting the media of a locked album; an approved request is the one
+    way past it. Approved, the item goes to the bin like any other deletion, so Fotogruppen can still
+    restore it for 30 days. Shaped like GAHKFlix's ChangeRequest, which does the same for old videos.
+    """
+
+    class State(models.TextChoices):
+        OPEN = "open", "Afventer"
+        APPROVED = "approved", "Godkendt"
+        REJECTED = "rejected", "Afvist"
+        WITHDRAWN = "withdrawn", "Trukket tilbage"
+        EXPIRED = "expired", "Udløbet"
+
+    media = models.ForeignKey(Media, on_delete=models.CASCADE, related_name="deletion_requests")
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="media_deletion_requests"
+    )
+    reason = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.OPEN)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    # What the decision said: a rejecting approver's comment, or why the request closed by itself.
+    note = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["media"], condition=Q(state="open"), name="uniq_open_media_deletion_request"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Sletning af {self.media}"
+
+    @property
+    def is_open(self) -> bool:
+        return self.state == self.State.OPEN
+
+    @property
+    def expires_at(self) -> datetime:
+        return self.created_at + DELETION_REQUEST_TTL
+
+
+class MediaDeletionVote(models.Model):
+    """One approver's decision on a deletion request, counted for one of the approver groups."""
+
+    request = models.ForeignKey(MediaDeletionRequest, on_delete=models.CASCADE, related_name="votes")
+    voter = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="media_deletion_votes"
+    )
+    # The key of the approver group (access.DELETION_APPROVER_GROUPS) the vote counts for.
+    group = models.CharField(max_length=40, blank=True)
+    approve = models.BooleanField()
+    comment = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        constraints = [models.UniqueConstraint(fields=["request", "voter"], name="uniq_media_deletion_vote")]

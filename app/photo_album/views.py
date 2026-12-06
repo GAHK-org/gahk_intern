@@ -1546,6 +1546,7 @@ def media_detail(request: HttpRequest, pk: int) -> JsonResponse:
             "albumUrl": reverse("photo_album:detail", args=[media.album_id]),
             "downloadUrl": reverse("photo_album:download_original", args=[media.pk]),
             "deleteUrl": reverse("photo_album:delete", args=[media.pk]) if can_delete else "",
+            **_deletion_request_links(request, media),
             "viewUrl": reverse("photo_album:record_view", args=[media.pk]),
             "mapUrl": _map_url(str(media.metadata.get("Sted", ""))),
             "uploadedBy": media.requested_by.full_name,
@@ -1558,6 +1559,24 @@ def media_detail(request: HttpRequest, pk: int) -> JsonResponse:
             **_view_counts(media),
         }
     )
+
+
+def _deletion_request_links(request: HttpRequest, media: Media) -> dict[str, str]:
+    """`Anmod om sletning` on an item of a locked album; or, once asked, the request, for whoever
+    may see it (photo_album.deletion_requests)."""
+    if media.deleted_at is not None or media.status != MediaStatus.APPROVED or not media.album.is_locked():
+        return {"requestDeletionUrl": "", "deletionRequestUrl": ""}
+    existing = access.open_deletion_request(media)
+    if existing is None:
+        return {
+            "requestDeletionUrl": reverse("photo_album:request_deletion", args=[media.pk]),
+            "deletionRequestUrl": "",
+        }
+    shown = access.can_view_deletion_request(existing, request)
+    return {
+        "requestDeletionUrl": "",
+        "deletionRequestUrl": reverse("photo_album:deletion_request", args=[existing.pk]) if shown else "",
+    }
 
 
 @login_required

@@ -14,7 +14,7 @@ from notifications.services import notify, notify_grouped
 from residents.models import Resident
 
 from . import access
-from .models import Album, AlbumImport
+from .models import Album, AlbumImport, MediaDeletionRequest
 
 if TYPE_CHECKING:
     from .approvals import Decision, Request
@@ -154,3 +154,59 @@ def approval_decided(
     if note:
         body.append(f"Fotogruppen skriver: {note}")
     notify([uploader.pk], category=categories.GENERAL, title=title, body=" ".join(body), url=url)
+
+
+# --- Requests to delete from a locked album (photo_album.deletion_requests) ---------------------
+
+
+def _deletion_url(change: MediaDeletionRequest) -> str:
+    return reverse("photo_album:deletion_request", args=[change.pk])
+
+
+def deletion_requested(change: MediaDeletionRequest) -> None:
+    """Tell the approvers, but not the resident who asked if they are one."""
+    album = change.media.album
+    notify(
+        access.deletion_approvers(),
+        category=categories.PHOTO_ALBUM_APPROVALS,
+        title=f"{change.requested_by.full_name} vil have et medie slettet fra {album.name}",
+        body=f"Albummet er låst, så det kræver en godkendelse. Begrundelse: {change.reason}",
+        url=_deletion_url(change),
+        exclude=change.requested_by_id,
+    )
+
+
+DELETION_OUTCOME = {
+    MediaDeletionRequest.State.APPROVED: (
+        "Din anmodning om at slette et medie fra {album} er godkendt",
+        "Det ligger i papirkurven i 30 dage og slettes derefter helt.",
+    ),
+    MediaDeletionRequest.State.REJECTED: (
+        "Din anmodning om at slette et medie fra {album} er afvist",
+        "Mediet bliver i albummet.",
+    ),
+    MediaDeletionRequest.State.EXPIRED: (
+        "Din anmodning om at slette et medie fra {album} er udløbet",
+        "Mediet bliver i albummet. Du kan anmode igen.",
+    ),
+}
+
+
+def deletion_decided(change: MediaDeletionRequest) -> None:
+    """Tell the resident who asked how it went, with the approver's comment or the reason it closed."""
+    if change.state not in DELETION_OUTCOME:
+        return
+    title, body = DELETION_OUTCOME[MediaDeletionRequest.State(change.state)]
+    if change.note:
+        body += (
+            f" Kommentar: {change.note}"
+            if change.state == MediaDeletionRequest.State.REJECTED
+            else f" {change.note}"
+        )
+    notify(
+        [change.requested_by_id],
+        category=categories.GENERAL,
+        title=title.format(album=change.media.album.name),
+        body=body,
+        url=_deletion_url(change),
+    )

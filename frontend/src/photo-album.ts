@@ -930,6 +930,9 @@ interface MediaDetail {
   albumUrl: string
   downloadUrl: string
   deleteUrl: string
+  // An item of a locked album: "Anmod om sletning" (the form), or the request already open for it
+  requestDeletionUrl: string
+  deletionRequestUrl: string
   viewUrl: string
   mapUrl: string
   uploadedBy: string
@@ -961,6 +964,10 @@ if (gallery && dialog) {
   const menuDownload = dialog.querySelector<HTMLAnchorElement>("[data-gallery-menu-download]")!
   const deleteForm = dialog.querySelector<HTMLFormElement>("[data-gallery-delete-form]")!
   const menuDeleteForm = dialog.querySelector<HTMLFormElement>("[data-gallery-menu-delete-form]")!
+  const deletionLinks = [
+    dialog.querySelector<HTMLAnchorElement>("[data-gallery-deletion-request]"),
+    dialog.querySelector<HTMLAnchorElement>("[data-gallery-menu-deletion-request]"),
+  ].filter((link): link is HTMLAnchorElement => link !== null)
   const menuButton = dialog.querySelector<HTMLButtonElement>("[data-gallery-menu-button]")!
   const menu = dialog.querySelector<HTMLElement>("[data-gallery-menu]")!
   const stage = dialog.querySelector<HTMLElement>(".album-viewer-stage")!
@@ -1191,6 +1198,7 @@ if (gallery && dialog) {
     if (menuViews) menuViews.textContent = ""
     deleteForm.hidden = true
     menuDeleteForm.hidden = true
+    deletionLinks.forEach((link) => (link.hidden = true))
     currentTagUrl = ""
     tagEditors.forEach((editor) => editor.show([], ""))
     menu.hidden = true
@@ -1229,6 +1237,12 @@ if (gallery && dialog) {
       deleteForm.action = detail.deleteUrl
       menuDeleteForm.hidden = !detail.deleteUrl
       menuDeleteForm.action = detail.deleteUrl
+      const deletionUrl = detail.requestDeletionUrl || detail.deletionRequestUrl
+      deletionLinks.forEach((link) => {
+        link.hidden = !deletionUrl
+        link.href = deletionUrl
+        link.textContent = detail.requestDeletionUrl ? "Anmod om sletning" : "Sletning afventer godkendelse"
+      })
       renderMetadata(detail)
       currentTagUrl = detail.tagUrl
       tagEditors.forEach((editor) => editor.show(detail.tags, detail.tagUrl))
