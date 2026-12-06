@@ -1,0 +1,31 @@
+{% comment %}
+  One event's answer strip on the dashboard (events.agenda.rsvp_strip): where you stand, and Ja/Nej
+  while you still owe an answer. Swapped on its own (hx-target on this id), the same way the event
+  page swaps _rsvp.html, and by the same answer view — `panel=forside` tells it which partial to
+  send back. Outside the row's link on purpose: a form inside an <a> is invalid HTML and a tap on a
+  button would also follow the link.
+{% endcomment %}
+{% with s=strip %}{% if s.state or s.open or s.deadline %}
+<div class="agenda-rsvp" id="agenda-rsvp-{{ s.event_pk }}">
+  {% if s.state == "kommer" %}
+    <span class="chip">Du kommer</span>
+  {% elif s.state == "venteliste" %}
+    <span class="chip chip-brass">På venteliste</span>
+  {% elif s.state == "nej" %}
+    <span class="chip chip-neg">Du kan ikke</span>
+  {% elif s.open %}
+    <span class="agenda-rsvp-text">
+      <strong>Du har ikke svaret</strong>{% if s.deadline %} · svarfrist {% if s.deadline_soon %}{{ s.deadline|date:"l" }}{% else %}{{ s.deadline|date:"j. b" }}{% endif %} kl. {{ s.deadline|date:"H.i" }}{% endif %}
+    </span>
+    <form class="agenda-rsvp-actions" hx-post="{% url 'events:answer' s.event_pk %}" hx-target="#agenda-rsvp-{{ s.event_pk }}" hx-swap="outerHTML">
+      {% csrf_token %}
+      <input type="hidden" name="panel" value="forside">
+      <button type="submit" name="svar" value="ja" class="btn btn-sm">{% if s.full %}Venteliste{% else %}Ja{% endif %}</button>
+      <button type="submit" name="svar" value="nej" class="btn btn-sm btn-secondary">Nej</button>
+    </form>
+  {% else %}
+    {# Closed by its svarfrist, not yet held: say so once, without buttons that would only be refused. #}
+    <span class="agenda-rsvp-text"><strong>Du har ikke svaret</strong> · svarfristen er udløbet</span>
+  {% endif %}
+</div>
+{% endif %}{% endwith %}
