@@ -850,6 +850,36 @@ def test_a_new_event_notifies_everyone_but_the_organiser(
     assert [p[0] for p in pushes] == [[other.pk]]
 
 
+def test_event_notices_last_until_the_event_is_over(
+    beboer: Resident, other: Resident, third: Resident, pushes: list
+) -> None:
+    """New, moved, cancelled, promoted: each lives until the event ends (or starts, with no end set),
+    not a flat week — a month-away event stays on the list, tonight's leaves it tonight."""
+    for who in (beboer, other, third):
+        subscribe(who, f"https://push.example/{who.pk}")
+    starts = (timezone.now() + datetime.timedelta(days=20)).replace(second=0, microsecond=0)
+    ends = starts + datetime.timedelta(hours=5)
+    event = make_event(beboer, starts_at=starts, ends_at=ends, capacity=1)
+    services.notify_new_event(event)
+    assert set(
+        Notification.objects.filter(category=categories.EVENTS_NEW).values_list("expires_at", flat=True)
+    ) == {ends}
+
+    services.set_answer(event.pk, beboer, Answer.JA)
+    services.set_answer(event.pk, other, Answer.JA)
+    services.set_answer(event.pk, beboer, Answer.NEJ)  # other moves up from the waiting list
+    promoted = Notification.objects.get(category=categories.EVENTS_PERSONAL)
+    assert promoted.recipient_id == other.pk and promoted.expires_at == ends
+
+    tonight = make_event(
+        third, starts_at=(timezone.now() + datetime.timedelta(hours=3)).replace(microsecond=0)
+    )
+    services.set_answer(tonight.pk, other, Answer.JA)
+    services.notify_cancelled(tonight)
+    cancelled = Notification.objects.get(category=categories.EVENTS_CHANGES)
+    assert cancelled.expires_at == tonight.starts_at
+
+
 def test_the_notification_links_to_the_event_not_the_list(
     client: Client, beboer: Resident, other: Resident, pushes: list
 ) -> None:

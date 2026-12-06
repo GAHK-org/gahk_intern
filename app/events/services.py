@@ -268,6 +268,10 @@ def significant_change(before: tuple, after: Event) -> bool:
 #
 # Four categories on the settings page: new events, changes and cancellations (high importance —
 # you planned around it), reminders and waitlist promotions (personal, high), and comments to hosts.
+#
+# The clock also sets how long they live: a new event, a change, a cancellation and a promotion last
+# until the event is over (Event.effective_end), a reminder until its deadline. Comments and
+# reactions keep their category's lifetime: a comment on last night's party is still worth reading.
 
 
 def _audience(event: Event) -> QuerySet[Resident]:
@@ -318,6 +322,7 @@ def notify_new_event(event: Event, skip: Collection[int] = ()) -> None:
         body=push.preview(f"{_when(event)} · {plain_text(event.description)}"),
         url=_url(event),
         exclude=event.organiser_id,
+        expires_at=event.effective_end,
     )
 
 
@@ -331,6 +336,7 @@ def notify_changed(event: Event) -> None:
         body=push.preview(f"Nu {_when(event)}"),
         url=_url(event),
         exclude=event.organiser_id,
+        expires_at=event.effective_end,
     )
 
 
@@ -342,6 +348,8 @@ def notify_cancelled(event: Event) -> None:
         title=f"Aflyst: {event.title}",
         body=push.preview(f"{_when(event)} bliver ikke til noget."),
         url=_url(event),
+        # Until it would have been over: someone who planned around it should still see why not.
+        expires_at=event.effective_end,
     )
 
 
@@ -533,4 +541,5 @@ def notify_promoted(rsvp: Rsvp) -> None:
         title=rsvp.event.title,
         body="Du er rykket op fra ventelisten og har nu en plads.",
         url=_url(rsvp.event),
+        expires_at=rsvp.event.effective_end,
     )

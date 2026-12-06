@@ -29,10 +29,14 @@
     Aktuelle: unseen first, then most important, then newest — in both views. A cancelled event
     outranks three likes even when the likes are newer; that ordering is the point of having
     importance levels at all. Færdige: most recently done first.
+    Ældre (Aktuelle only): read rows not touched for views.OLDER_AFTER, newest first, one list below
+    the rest in either view — still there, just out of the way of what is news.
   {% endcomment %}
   <div id="notif-content">
-  {% if not rows %}
+  {% if not rows and not older %}
     <div class="card-flat card-pad"><p class="muted">{% if tab == "done" %}Du har ingen færdige notifikationer.{% else %}Du har ingen notifikationer lige nu.{% endif %}</p></div>
+  {% elif not rows %}
+    <div class="card-flat card-pad notif-section"><p class="muted">Intet nyt — kun ældre notifikationer, du har læst.</p></div>
   {% elif view == "kategori" %}
     {% for name, items in groups %}
       <section class="card-flat notif-section">
@@ -46,6 +50,14 @@
     <section class="card-flat notif-section">
       <div class="notif-list">
         {% for row in rows %}{% include "notifications/_item.html" %}{% endfor %}
+      </div>
+    </section>
+  {% endif %}
+  {% if older %}
+    <section class="card-flat notif-section notif-older" aria-labelledby="notif-older-head">
+      <div class="card-head"><h2 id="notif-older-head">Ældre</h2></div>
+      <div class="notif-list">
+        {% for row in older %}{% include "notifications/_item.html" %}{% endfor %}
       </div>
     </section>
   {% endif %}
