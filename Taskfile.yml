@@ -303,6 +303,8 @@ tasks:
     dir: '{{.APP}}'
     env:
       DJANGO_DEBUG: '0'
+      # Match Dockerfile: collectstatic needs a database URL to load settings, but never connects.
+      DATABASE_URL: 'sqlite:///:memory:'
     cmds:
       - task: frontend:build
       - '{{.PY}} manage.py collectstatic --noinput'
