@@ -1449,7 +1449,10 @@ def test_a_video_out_less_than_a_day_can_be_made_a_draft_again(
     admin2: Resident,
     member: Resident,
     django_capture_on_commit_callbacks: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from notifications import live
+
     video = make_video(admin, title="Revyen", published=False, days_old=120)  # uploaded long ago
     services.apply_changes(video, {"cast": [{"resident": member.pk, "name": "", "role": ""}]}, admin)
     client = client_for(admin)
@@ -1458,12 +1461,15 @@ def test_a_video_out_less_than_a_day_can_be_made_a_draft_again(
     edit = client.get(reverse("gahkflix:edit", args=[video.pk])).content.decode()
     assert "Gør til kladde igen" in edit and "Træk udgivelsen tilbage" in edit
 
+    changed: list[int] = []
+    monkeypatch.setattr(live, "inbox_changed", changed.extend)
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(reverse("gahkflix:unpublish", args=[video.pk])).status_code == 302
     video.refresh_from_db()
     assert video.is_draft and video.announced_at is None
     # What everybody was told is taken back, and it is a draft for 90 days from now, not from its upload.
     assert not notified(admin2, categories.GAHKFLIX_NEW) and not notified(member, categories.GAHKFLIX_CAST)
+    assert {admin2.pk, member.pk} <= set(changed)  # their open bells drop it at once
     assert video.draft_deleted_on == timezone.localdate() + timedelta(days=90)
     assert video not in services.expired_drafts() and video not in services.drafts_to_remind()
     assert video.events.filter(kind=VideoEvent.Kind.UNPUBLISHED, actor=admin).exists()
@@ -3681,3 +3687,55 @@ def test_a_video_made_a_draft_again_leaves_the_others_in_the_notification(
     with django_capture_on_commit_callbacks(execute=True):
         services.unpublish(first, admin)
     assert not notified(admin2, categories.GAHKFLIX_NEW)
+
+
+def test_taking_back_the_first_of_two_in_a_window_keeps_the_second_and_refreshes_the_bells(
+    admin: Resident,
+    admin2: Resident,
+    member: Resident,
+    django_capture_on_commit_callbacks: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Everything said about a withdrawn video goes through the notifications app, which refreshes
+    the open bells: its item leaves the collected row (the other film stays), and its cast's rows and
+    any new-video row from before they were collected are deleted. GAHKFlix deletes nothing itself."""
+    from notifications import live
+
+    start = (timezone.now() - timedelta(hours=5)).replace(microsecond=0)
+    first = come_out(admin, "Revyen", start, django_capture_on_commit_callbacks)
+    second = come_out(
+        admin,
+        "Julefrokosten",
+        start + timedelta(hours=1),
+        django_capture_on_commit_callbacks,
+        description="Jul",
+    )
+    notify.credited(first, [member.pk], by=admin)
+    [cast] = notified(member, categories.GAHKFLIX_CAST)
+    assert cast.group_key == ""
+    # A new-video row from before they were collected: ungrouped, linking to the video itself.
+    now = timezone.now()
+    old = Notification.objects.create(
+        recipient=member, category=categories.GAHKFLIX_NEW, title="Ny på GAHKFlix: Revyen",
+        url=reverse("gahkflix:detail", args=[first.pk]), created_at=now, updated_at=now,
+        expires_at=now + timedelta(days=30),
+    )  # fmt: skip
+    # Someone else's film's own row stays, even in the same categories.
+    other = make_video(admin2, title="Sommerfesten")
+    notify.credited(other, [member.pk], by=admin2)
+    [grouped] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert grouped.title == "Ny på GAHKFlix: Julefrokosten og Revyen"
+
+    changed: list[int] = []
+    monkeypatch.setattr(live, "inbox_changed", changed.extend)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.unpublish(first, admin)
+
+    [row] = notified(admin2, categories.GAHKFLIX_NEW)
+    assert row.pk == grouped.pk  # the same row, rewritten
+    assert (row.title, row.body) == ("Ny på GAHKFlix: Julefrokosten", "Jul")
+    assert row.url == reverse("gahkflix:detail", args=[second.pk])
+    assert [item["name"] for item in row.actors] == ["Julefrokosten"]
+    assert not Notification.objects.filter(pk__in=[cast.pk, old.pk]).exists()
+    assert [n.title for n in notified(member, categories.GAHKFLIX_CAST)] == ["Du medvirker i Sommerfesten"]
+    assert {admin2.pk, member.pk} <= set(changed)  # both bells drop what is gone at once

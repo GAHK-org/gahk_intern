@@ -11,7 +11,7 @@ from django.utils.formats import date_format
 from notifications import categories
 from notifications.categories import Importance
 from notifications.models import Notification
-from notifications.services import everyone, notify, notify_collected, withdraw_collected
+from notifications.services import everyone, notify, notify_collected, withdraw, withdraw_collected
 from residents.models import Resident
 
 from . import access
@@ -114,11 +114,12 @@ def withdraw_announcement(video: Video) -> int:
     collected = withdraw_collected(
         category=categories.GAHKFLIX_NEW, group_prefix=NEW_GROUP, item_id=video.pk, render=_render_new
     )
-    # The cast's, and any new-video notification from before they were collected.
-    deleted, _ = (
-        Notification.objects.filter(url=_video_url(video), group_key="")
-        .filter(category__in=(categories.GAHKFLIX_NEW, categories.GAHKFLIX_CAST))
-        .delete()
+    # The cast's, and any new-video notification from before they were collected. Ungrouped rows
+    # only: a collected row is withdraw_collected's, even one that links here.
+    deleted = withdraw(
+        url=_video_url(video),
+        category_in=(categories.GAHKFLIX_NEW, categories.GAHKFLIX_CAST),
+        group_key="",
     )
     return collected + deleted
 
