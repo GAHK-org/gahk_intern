@@ -3,7 +3,7 @@
 # Run by .github/workflows/branch-policy.yml, which explains what the two statuses are for.
 #
 # It only reads the pull requests' commits with git plumbing; it never checks them out or runs them.
-# That is what makes it safe to run under pull_request_target.
+# That is what makes it safe to run with a token that can post statuses on any pull request.
 set -euo pipefail
 
 # Which branches may open a pull request into main and into dev (bash regexes on the head branch).
@@ -23,17 +23,21 @@ declare -A current  # "sha context" -> "state<TAB>description" of the latest sta
 declare -A loaded   # sha -> 1 once its statuses are in `current`
 failed=0
 
+load() {  # sha: reads its latest statuses into `current`, once
+  local sha=$1 context state description
+  [ -z "${loaded[$sha]:-}" ] || return 0
+  while IFS=$'\t' read -r context state description; do
+    if [ -n "$context" ]; then
+      current["$sha $context"]=$state$'\t'$description
+    fi
+  done < <(gh api "repos/${GITHUB_REPOSITORY}/commits/$sha/status" \
+    --jq '.statuses[] | [.context, .state, .description] | @tsv')
+  loaded[$sha]=1
+}
+
 post() {  # sha context state description
-  local sha=$1 context=$2 state=$3 description=$4 old_context old_state old_description
-  if [ -z "${loaded[$sha]:-}" ]; then
-    while IFS=$'\t' read -r old_context old_state old_description; do
-      if [ -n "$old_context" ]; then
-        current["$sha $old_context"]=$old_state$'\t'$old_description
-      fi
-    done < <(gh api "repos/${GITHUB_REPOSITORY}/commits/$sha/status" \
-      --jq '.statuses[] | [.context, .state, .description] | @tsv')
-    loaded[$sha]=1
-  fi
+  local sha=$1 context=$2 state=$3 description=$4
+  load "$sha"
   if [ "${current["$sha $context"]:-}" = "$state"$'\t'"$description" ]; then
     echo "  $context: $state - $description (unchanged)"
     return
@@ -110,12 +114,16 @@ prs=$(for base in main dev; do
     --jq ".[] | [.number, \"$base\", .headRefName, .headRefOid, .isCrossRepository] | @tsv"
 done)
 
-# After a push to main or dev, block merging until the pull requests are judged against it. A push to
-# dev cannot change in-sync of a pull request into main, which compares it with main alone.
+# After a push to main or dev, block merging until the pull requests are judged against it. Only those
+# that could merge need it: one without a passing in-sync is blocked already. A push to dev cannot
+# change in-sync of a pull request into main, which compares it with main alone.
 if [ "$GITHUB_EVENT_NAME" = push ]; then
   while IFS=$'\t' read -r number base head sha cross; do
     [ -n "$number" ] || continue
     [ "$GITHUB_REF_NAME" = dev ] && [ "$base" = main ] && continue
+    load "$sha"
+    in_sync=${current["$sha in-sync"]:-}
+    [ "${in_sync%%$'\t'*}" = success ] || continue
     post "$sha" in-sync pending "Re-checking after a push to $GITHUB_REF_NAME"
   done <<<"$prs"
 fi
