@@ -23,18 +23,23 @@ name: Branch policy
 # dev. A status that would not change is not posted again: GitHub refuses more than 1000 per commit
 # and context, which long-lived pull requests (old Dependabot ones) used to reach.
 #
-# workflow_dispatch is for sync-main-to-dev.yml: GitHub starts no pull_request_target run for the
-# pull request it opens with GITHUB_TOKEN, so it dispatches this workflow once that pull request
-# exists. Anyone with write access may dispatch it too; a run only re-judges, so that is harmless.
+# A pull request is judged when CI starts on it: GitHub blocks pull_request_target on public
+# repositories unless an Actions policy allows it (since 2026-12-02), and pull_request would run this
+# file as the pull request has it, so a pull request could loosen its own check. workflow_run always
+# runs this file and the script as they are on main, with a token that can post statuses, and only
+# for CI runs on pull requests (CI's own runs on pushes to main are covered by `push` here). The
+# script only reads the pull requests' commits with git; it never checks out or runs them. A change to
+# this file or the script therefore takes effect for pull request runs once it is released to main.
+# Changing a pull request's base starts no CI run; the next push to main or dev judges it.
 #
-# pull_request_target runs this file and the script as they are on the base branch, never as the pull
-# request has them, so a pull request cannot loosen its own check. That trigger is safe here because
-# the script only reads the pull request's commits with git; it never checks out or runs them.
+# workflow_dispatch is for sync-main-to-dev.yml: GitHub starts no workflow for the pull request it
+# opens with GITHUB_TOKEN, so it dispatches this workflow once that pull request exists. Anyone with
+# write access may dispatch it too; a run only re-judges, so that is harmless.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited]
-    branches: [main, dev]
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
   push:
     branches: [main, dev]
   workflow_dispatch:
@@ -50,6 +55,7 @@ concurrency:
 
 jobs:
   judge:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
