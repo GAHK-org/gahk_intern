@@ -250,6 +250,37 @@
   .quick svg { width:18px; height:18px; color:var(--green); flex:none; stroke:currentColor; fill:none; }
   .kv { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--border); font-size:13.5px; }
   .kv .l { color:var(--muted); } .kv .r { font-weight:600; }
+
+  /* The profile's timeline of rooms, embedsgrupper, rengøring and orlov (#346), as a Gantt chart: lane
+     names in a fixed column, the months in a scroller (at least 36px a month, so a long stay scrolls
+     on a phone instead of shrinking its months to slivers; a bar too narrow for its label drops it).
+     A label sticks to the scroller's left edge, so a long bar that starts off-screen still names itself;
+     that is why the bar clips (`overflow:clip`) instead of hiding, which would make it a scroller. `direction:rtl` opens the scroller at its
+     right end, the newest months. Each lane has its colour, and its name beside it; orlov is hatched. */
+  .gantt { display:flex; gap:10px; font-size:12.5px; --lane:30px; --axis:22px; }
+  .gantt-names { flex:none; padding-top:var(--axis); }
+  .gantt-name { height:var(--lane); display:flex; align-items:center; color:var(--muted); font-weight:600; }
+  .gantt-scroll { flex:1; min-width:0; overflow-x:auto; direction:rtl; padding-bottom:4px; }
+  .gantt-plot { direction:ltr; position:relative; min-width:calc(var(--months) * 36px); padding-top:var(--axis); margin-right:14px; }
+  .gantt-tick { position:absolute; top:0; bottom:0; border-left:1px solid var(--border); }
+  .gantt-tick span, .gantt-now span { position:absolute; top:2px; left:4px; white-space:nowrap; color:var(--muted); font-size:11.5px; }
+  .gantt-now { position:absolute; top:0; bottom:0; right:0; border-right:2px solid var(--green); }
+  .gantt-now span { left:auto; right:4px; color:var(--green); font-weight:600; }
+  .gantt-lane { position:relative; height:var(--lane); }
+  .gantt-bar { position:absolute; top:4px; bottom:4px; box-sizing:border-box; border:1.5px solid; border-radius:6px; overflow:clip;
+    display:flex; align-items:center; padding:0 4px; color:var(--ink); background-clip:padding-box; box-shadow:0 0 0 1px var(--surface);
+    container-type:inline-size; }
+  .gantt-bar span { position:sticky; left:4px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  @container (max-width: 18px) { .gantt-bar span { display:none; } }
+  .gantt-bar.is-room { background-color:var(--green-100); border-color:var(--green); }
+  .gantt-bar.is-workgroup { background-color:var(--warn-bg); border-color:var(--brass); }
+  .gantt-bar.is-cleaning { background-color:#E3EBF5; border-color:#3B6EA5; }
+  .gantt-bar.is-orlov { border-style:dashed; border-color:var(--border-strong); color:var(--muted); font-style:italic;
+    background:repeating-linear-gradient(135deg, var(--sunken) 0 5px, var(--surface) 5px 9px); }
+  .gantt-list { margin-top:10px; font-size:13px; }
+  .gantt-list summary { cursor:pointer; color:var(--muted); }
+  .gantt-list ol { list-style:none; margin:6px 0 0; padding:0; }
+  .gantt-list li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:6px 0; border-top:1px solid var(--border); }
   .code { font-family:ui-monospace,Menlo,monospace; background:var(--sunken); border:1px solid var(--border); border-radius:6px; padding:2px 8px; font-size:12.5px; }
 
   /* Double-tap-to-zoom off. `manipulation` keeps panning and scrolling, and only drops the
