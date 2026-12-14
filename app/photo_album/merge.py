@@ -34,7 +34,7 @@ from django.db.models.fields.files import FieldFile
 from django.db.models.functions import Concat, Substr
 from django.utils import timezone
 
-from residents.models import Resident
+from residents.models import Account
 
 from .models import (
     MAX_ALBUM_DEPTH,
@@ -189,7 +189,7 @@ def request_merge(
     target: Album,
     source: Album,
     *,
-    by: Resident,
+    by: Account,
     approve_media_ids: list[int] | None = None,
     approve_album_ids: list[int] | None = None,
 ) -> AlbumMerge:

@@ -31,7 +31,7 @@ from django.utils import timezone
 
 from audit import trail
 from audit.demo import HOUSE, IPV6, PHONES, Moment, ago
-from residents.models import Resident, Role, RoleAssignment
+from residents.models import Account, Role, RoleAssignment
 
 from . import services
 from .models import CmsImage, MenuItem, NewsItem, Page, PageRedirect, PageVersion, SiteSettings
@@ -69,7 +69,7 @@ HISTORIE = (
 )
 
 
-def history(residents: list[Resident], now: datetime, rng: random.Random) -> list[Moment]:
+def history(residents: list[Account], now: datetime, rng: random.Random) -> list[Moment]:
     people = _people(now)
     if people is None:
         return []
@@ -87,7 +87,7 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
     news_at = ago(now, 33, 11, 40)
     christmas_at = ago(now, 21, 20, 5)
 
-    def edit(at: datetime, by: Resident, page: Page, data: dict[str, str]) -> Moment:
+    def edit(at: datetime, by: Account, page: Page, data: dict[str, str]) -> Moment:
         return Moment(
             at,
             _dated(at, lambda: services.save_page(Page.objects.get(pk=page.pk), data, by)),
@@ -289,15 +289,15 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
     return moments
 
 
-def _people(now: datetime) -> tuple[Resident, Resident, Resident, Resident] | None:
+def _people(now: datetime) -> tuple[Account, Account, Account, Account] | None:
     """formand@ and admin@, and a holder of each of two editor roles the seed hands out at random."""
-    formand = Resident.objects.filter(email="formand@gahk.dk").first()
-    admin = Resident.objects.filter(email="admin@gahk.dk").first()
+    formand = Account.objects.filter(email="formand@gahk.dk").first()
+    admin = Account.objects.filter(email="admin@gahk.dk").first()
     if formand is None or admin is None:
         return None
     today = timezone.localdate(now)
 
-    def holder(role: str, besides: Resident | None = None) -> Resident:
+    def holder(role: str, besides: Account | None = None) -> Account:
         found = (
             RoleAssignment.objects.filter(role=role, year=today.year, month=today.month)
             .exclude(resident=besides)
@@ -344,7 +344,7 @@ def _dated(at: datetime, play: Callable[[], object]) -> Callable[[], None]:
     return run
 
 
-def _upload(by: Resident) -> CmsImage:
+def _upload(by: Account) -> CmsImage:
     from PIL import Image, ImageDraw
 
     picture = Image.new("RGB", (1600, 1000), "#2f5d50")
@@ -377,14 +377,14 @@ def _menu_with_optagelse_second() -> list[dict[str, str]]:
     return menu
 
 
-def _restore(page: Page, author: Resident, by: Resident) -> services.RestoreResult:
+def _restore(page: Page, author: Account, by: Account) -> services.RestoreResult:
     version = PageVersion.objects.filter(page=page, created_by=author, note="Redigeret").latest(
         "created_at", "pk"
     )
     return services.restore_version(Page.objects.get(pk=page.pk), version, by)
 
 
-def _site_event(action: str, by: Resident) -> Callable[[], None]:
+def _site_event(action: str, by: Account) -> Callable[[], None]:
     """The overview's two buttons, as events only: the real ones also queue a publish or ask the
     webhost to update its code, which a seed must not set off."""
 

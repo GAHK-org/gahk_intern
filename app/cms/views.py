@@ -36,7 +36,7 @@ from django.views.decorators.http import require_POST
 
 from audit import presentation, trail
 from audit.models import AuditEntity, AuditEvent
-from residents.models import Resident, Role
+from residents.models import Account, Role
 from residents.permissions import CMS_EDITOR_ROLES, current_resident, request_has_role, role_required
 
 from . import services
@@ -530,7 +530,7 @@ def _item_edit(
     instance: NewsItem | Event | None,
     form_class: type[NewsForm | EventForm],
     initial: dict[str, Any],
-    save: Callable[[Any, dict[str, Any], Resident], NewsItem | Event],
+    save: Callable[[Any, dict[str, Any], Account], NewsItem | Event],
     template: str,
     kind: str,
     edit_url: str,
@@ -979,7 +979,7 @@ def change_log(request: HttpRequest) -> HttpResponse:
     elif person.isdigit():
         events = events.filter(actor_id=int(person))
     page_obj = Paginator(events, 50).get_page(request.GET.get("page"))
-    people = Resident.objects.filter(pk__in=_cms_events().values("actor_id")).order_by(
+    people = Account.objects.filter(pk__in=_cms_events().values("actor_id")).order_by(
         "first_name", "last_name"
     )
     query = request.GET.copy()

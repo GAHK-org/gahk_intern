@@ -183,25 +183,34 @@ def residents(request: HttpRequest, query: Query, limit: int) -> Section | None:
     year, month = active_period()
     rows = list(
         resident_search.matching(
-            Residency.objects.filter(year=year, month=month).select_related("resident", "room", "workgroup"),
+            Residency.objects.filter(year=year, month=month).select_related(
+                "resident__person__account", "room", "workgroup"
+            ),
             query.text,
-        ).order_by("resident__first_name", "resident__last_name", "resident_id")[: limit + 1]
+        ).order_by("resident__person__first_name", "resident__person__last_name", "resident_id")[: limit + 1]
     )
     hits = []
     for row in rows:
-        person = row.resident
+        resident = row.resident
+        # The profile and the picture are the login's; a resident without one (no e-mail) is found on
+        # the alumneliste instead, as its own rows show them.
+        account = resident.login
         detail = [f"Værelse {row.room.number:03d}"]
         if row.workgroup is not None:
             detail.append(row.workgroup.name)
-        if person.study:
-            detail.append(person.study)
+        if resident.study:
+            detail.append(resident.study)
         hits.append(
             Hit(
-                title=person.full_name,
-                url=reverse("resident_profile", args=[person.pk]),
+                title=resident.full_name,
+                url=(
+                    reverse("resident_profile", args=[account.pk])
+                    if account is not None
+                    else _with_query(reverse("directory"), Query(resident.full_name, []))
+                ),
                 detail=" · ".join(detail),
-                avatar=person.avatar_url,
-                initials=f"{person.first_name[:1]}{person.last_name[:1]}",
+                avatar=account.avatar_url if account is not None else "",
+                initials=f"{resident.first_name[:1]}{resident.last_name[:1]}",
             )
         )
     section = Section(

@@ -5,7 +5,7 @@ from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
-from residents.models import Resident, Role, RoleAssignment, active_period
+from residents.models import Account, Role, RoleAssignment, active_period
 from residents.permissions import current_resident, request_has_role
 
 from .models import MANUAL_MAX_ALBUM_DEPTH, Album, Media, MediaStatus
@@ -47,17 +47,17 @@ def can_approve(request: HttpRequest) -> bool:
     return is_photo_group_member(request)
 
 
-def approvers() -> QuerySet[Resident]:
+def approvers() -> QuerySet[Account]:
     """Who is told about uploads awaiting approval: Fotogruppen this month — or the administrators
     while nobody is in it, so a request is never told to no one."""
     year, month = active_period()
     holders = RoleAssignment.objects.filter(year=year, month=month)
-    group = Resident.objects.filter(
+    group = Account.objects.filter(
         pk__in=holders.filter(role=Role.FOTO).values("resident_id"), is_active=True
     )
     if group.exists():
         return group
-    return Resident.objects.filter(
+    return Account.objects.filter(
         Q(pk__in=holders.filter(role=Role.ADMINISTRATOR).values("resident_id")) | Q(is_superuser=True),
         is_active=True,
     )

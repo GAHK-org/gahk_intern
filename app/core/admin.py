@@ -9,7 +9,7 @@ INSTALLED_APPS, so theirs are registered by the time this runs):
   database every time Beat starts, so a schedule changed here is silently put back at the next
   deploy; /admin/worker-jobs shows them. Only `enabled` stays editable: pausing a job is the one
   thing worth doing without a deploy, and Beat leaves that column alone.
-- Groups are not used: Django-admin rights come from the `administrator` role (Resident.has_perm).
+- Groups are not used: Django-admin rights come from the `administrator` role (Account.has_perm).
   A group made here would be a second way to hand them out.
 
 It also holds the rule every admin here follows — look, don't touch. Every feature has its own

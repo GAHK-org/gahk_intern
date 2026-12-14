@@ -17,7 +17,7 @@ from den_hurtige.models import QuickComment, QuickPost
 from events.models import Event, EventComment
 from opslagstavle import access as board_access
 from opslagstavle.models import Category, Notice, NoticeComment
-from residents.models import Resident
+from residents.models import Account
 
 pytestmark = pytest.mark.django_db
 
@@ -37,7 +37,7 @@ def tokens_in(html: str) -> list[str]:
 
 
 @pytest.fixture
-def me(client: Client, make_resident: Callable[..., Resident]) -> Resident:
+def me(client: Client, make_resident: Callable[..., Account]) -> Account:
     resident = make_resident(email="a@gahk.dk")
     client.force_login(resident)
     return resident
@@ -53,7 +53,7 @@ def media(settings: object, tmp_path: object) -> None:
     settings.MEDIA_ROOT = tmp_path  # type: ignore[attr-defined]
 
 
-def an_event(organiser: Resident) -> Event:
+def an_event(organiser: Account) -> Event:
     return Event.objects.create(
         organiser=organiser,
         title="Fællesspisning",
@@ -68,7 +68,7 @@ def png() -> SimpleUploadedFile:
 # --- the forms carry a token ------------------------------------------------------------------------
 
 
-def test_every_send_form_carries_its_own_token(client: Client, me: Resident) -> None:
+def test_every_send_form_carries_its_own_token(client: Client, me: Account) -> None:
     post = QuickPost.objects.create(author=me, content="Kaffe?")
     notice = Notice.objects.create(author=me, body="Fællesspisning")
     NoticeComment.objects.create(notice=notice, author=me, body="Hvad skal vi have?")
@@ -94,7 +94,7 @@ def test_every_send_form_carries_its_own_token(client: Client, me: Resident) -> 
 # --- Den Hurtige ------------------------------------------------------------------------------------
 
 
-def test_a_message_arriving_twice_is_saved_once_and_answered_alike(client: Client, me: Resident) -> None:
+def test_a_message_arriving_twice_is_saved_once_and_answered_alike(client: Client, me: Account) -> None:
     sent = token()
 
     first = client.post("/den-hurtige/opret", message(sent), headers=HX)
@@ -105,7 +105,7 @@ def test_a_message_arriving_twice_is_saved_once_and_answered_alike(client: Clien
     assert "Nogen der har en oplader?" in second.content.decode()
 
 
-def test_the_same_text_sent_again_on_purpose_is_a_new_message(client: Client, me: Resident) -> None:
+def test_the_same_text_sent_again_on_purpose_is_a_new_message(client: Client, me: Account) -> None:
     """A new send is a new token, whatever it says."""
     client.post("/den-hurtige/opret", message(token()))
     client.post("/den-hurtige/opret", message(token()))
@@ -113,7 +113,7 @@ def test_the_same_text_sent_again_on_purpose_is_a_new_message(client: Client, me
     assert QuickPost.objects.count() == 2
 
 
-def test_a_photo_reply_arriving_twice_is_saved_once(client: Client, me: Resident, media: None) -> None:
+def test_a_photo_reply_arriving_twice_is_saved_once(client: Client, me: Account, media: None) -> None:
     post = QuickPost.objects.create(author=me, content="Hvem har set min cykel?")
     sent = token()
 
@@ -128,7 +128,7 @@ def test_a_photo_reply_arriving_twice_is_saved_once(client: Client, me: Resident
     assert QuickComment.objects.count() == 1
 
 
-def test_a_refused_message_keeps_its_token_for_the_send_that_follows(client: Client, me: Resident) -> None:
+def test_a_refused_message_keeps_its_token_for_the_send_that_follows(client: Client, me: Account) -> None:
     """Nothing was saved, so the same form sending again (now with a duration) is not a copy."""
     sent = token()
     refused = client.post("/den-hurtige/opret", {"content": "Hej", "send_token": sent}, headers=HX)
@@ -139,7 +139,7 @@ def test_a_refused_message_keeps_its_token_for_the_send_that_follows(client: Cli
     assert QuickPost.objects.count() == 1
 
 
-def test_a_send_without_a_token_is_saved_as_before(client: Client, me: Resident) -> None:
+def test_a_send_without_a_token_is_saved_as_before(client: Client, me: Account) -> None:
     """A page drawn before tokens existed, or a token that is not one."""
     client.post("/den-hurtige/opret", {"content": "Hej", "duration": "60"})
     client.post("/den-hurtige/opret", {"content": "Hej", "duration": "60"})
@@ -150,7 +150,7 @@ def test_a_send_without_a_token_is_saved_as_before(client: Client, me: Resident)
 
 
 def test_a_token_is_only_ever_someone_elses_copy_if_it_is_theirs(
-    client: Client, me: Resident, make_resident: Callable[..., Resident]
+    client: Client, me: Account, make_resident: Callable[..., Account]
 ) -> None:
     sent = token()
     client.post("/den-hurtige/opret", message(sent))
@@ -161,7 +161,7 @@ def test_a_token_is_only_ever_someone_elses_copy_if_it_is_theirs(
     assert QuickPost.objects.count() == 2
 
 
-def test_tokens_are_kept_a_day(client: Client, me: Resident) -> None:
+def test_tokens_are_kept_a_day(client: Client, me: Account) -> None:
     old = SentForm.objects.create(resident=me, token=uuid.uuid4())
     SentForm.objects.filter(pk=old.pk).update(created_at=old.created_at - KEPT - timedelta(minutes=1))
 
@@ -173,7 +173,7 @@ def test_tokens_are_kept_a_day(client: Client, me: Resident) -> None:
 # --- opslagstavlen ----------------------------------------------------------------------------------
 
 
-def test_a_post_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Resident) -> None:
+def test_a_post_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Account) -> None:
     data = {"category": Category.NYT, "body": "Vaskemaskine 2 er i stykker.", "send_token": token()}
 
     first = client.post("/opslagstavle/opret", data)
@@ -183,7 +183,7 @@ def test_a_post_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, m
     assert first["Location"] == second["Location"] == f"/opslagstavle/{notice.pk}"
 
 
-def test_a_comment_arriving_twice_is_saved_once(client: Client, me: Resident) -> None:
+def test_a_comment_arriving_twice_is_saved_once(client: Client, me: Account) -> None:
     notice = Notice.objects.create(author=me, body="Fællesspisning fredag")
     data = {"body": "Jeg tager dessert med", "send_token": token()}
 
@@ -193,7 +193,7 @@ def test_a_comment_arriving_twice_is_saved_once(client: Client, me: Resident) ->
     assert NoticeComment.objects.count() == 1
 
 
-def test_a_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Resident) -> None:
+def test_a_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Account) -> None:
     notice = Notice.objects.create(author=me, body="Fællesspisning fredag")
     question = NoticeComment.objects.create(notice=notice, author=me, body="Hvad skal vi have?")
     data = {"body": "Lasagne", "parent": str(question.pk), "send_token": token()}
@@ -208,7 +208,7 @@ def test_a_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, 
 # --- begivenheder -----------------------------------------------------------------------------------
 
 
-def test_an_event_comment_arriving_twice_is_saved_once(client: Client, me: Resident, media: None) -> None:
+def test_an_event_comment_arriving_twice_is_saved_once(client: Client, me: Account, media: None) -> None:
     event = an_event(me)
     sent = token()
 
@@ -218,7 +218,7 @@ def test_an_event_comment_arriving_twice_is_saved_once(client: Client, me: Resid
     assert EventComment.objects.count() == 1
 
 
-def test_an_event_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Resident) -> None:
+def test_an_event_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: Client, me: Account) -> None:
     event = an_event(me)
     question = EventComment.objects.create(event=event, author=me, body="Hvornår starter vi?")
     data = {"body": "Kl. 18", "parent": str(question.pk), "send_token": token()}
@@ -230,7 +230,7 @@ def test_an_event_reply_arriving_twice_is_saved_once_and_both_go_to_it(client: C
     assert first["Location"] == second["Location"] == f"/begivenheder/{event.pk}#kommentar-{reply.pk}"
 
 
-def test_the_same_reply_sent_again_on_purpose_is_a_new_reply(client: Client, me: Resident) -> None:
+def test_the_same_reply_sent_again_on_purpose_is_a_new_reply(client: Client, me: Account) -> None:
     event = an_event(me)
     question = EventComment.objects.create(event=event, author=me, body="Hvornår starter vi?")
 

@@ -21,7 +21,7 @@ from events import icalendar as event_ics
 from events.models import ICAL_UID_DOMAIN, Answer, Rsvp
 from events.services import my_state
 from residents import birthdays
-from residents.models import Resident
+from residents.models import Account
 
 from .models import CalendarSubscription, EventChoice
 
@@ -45,7 +45,7 @@ PREFIXES = {
 }
 
 
-def _event_entries(resident: Resident, choice: str) -> list[str]:
+def _event_entries(resident: Account, choice: str) -> list[str]:
     events = (
         access.visible_to(resident)
         .filter(starts_at__gte=current_datetime() - LOOKBACK)

@@ -12,7 +12,7 @@ from calendars.models import CalendarSubscription, EventChoice
 from calendars.views import STALE_AFTER
 from events import services
 from events.models import Answer, Rsvp
-from residents.models import Resident
+from residents.models import Account
 from tests.test_events import _residency, make_event, make_private
 
 pytestmark = pytest.mark.django_db
@@ -21,16 +21,16 @@ SETTINGS = "/calendar/settings"
 
 
 @pytest.fixture
-def beboer(make_resident: Callable[..., Resident]) -> Resident:
+def beboer(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="a@gahk.dk", first_name="Anton", last_name="Storgaard")
 
 
 @pytest.fixture
-def other(make_resident: Callable[..., Resident]) -> Resident:
+def other(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="b@gahk.dk", first_name="Mette", last_name="Hansen")
 
 
-def _subscription(resident: Resident, **choices: object) -> CalendarSubscription:
+def _subscription(resident: Account, **choices: object) -> CalendarSubscription:
     subscription = CalendarSubscription.for_resident(resident)
     for name, value in choices.items():
         setattr(subscription, name, value)
@@ -38,11 +38,11 @@ def _subscription(resident: Resident, **choices: object) -> CalendarSubscription
     return subscription
 
 
-def _feed_url(resident: Resident) -> str:
+def _feed_url(resident: Account) -> str:
     return f"/calendar/feed/{CalendarSubscription.for_resident(resident).token}.ics"
 
 
-def _unfolded(resident: Resident) -> str:
+def _unfolded(resident: Account) -> str:
     return Client().get(_feed_url(resident)).content.decode().replace("\r\n ", "")
 
 
@@ -53,7 +53,7 @@ def _summaries(body: str) -> list[str]:
 # --- the feed: who may fetch it ------------------------------------------------------------------
 
 
-def test_the_feed_needs_no_session(beboer: Resident) -> None:
+def test_the_feed_needs_no_session(beboer: Account) -> None:
     """The whole point. Google's servers fetch this, not the subscriber's browser — no cookies, no
     login form. Behind @login_required this would 200 with the login page's HTML and Google would
     show an empty calendar with no error anywhere."""
@@ -70,7 +70,7 @@ def test_an_unknown_token_is_404_not_403() -> None:
     assert Client().get("/calendar/feed/ikke-et-rigtigt-token.ics").status_code == 404
 
 
-def test_a_rotated_token_stops_working_and_the_new_one_works(beboer: Resident) -> None:
+def test_a_rotated_token_stops_working_and_the_new_one_works(beboer: Account) -> None:
     old_url = _feed_url(beboer)
     CalendarSubscription.for_resident(beboer).rotate()
 
@@ -78,7 +78,7 @@ def test_a_rotated_token_stops_working_and_the_new_one_works(beboer: Resident) -
     assert Client().get(_feed_url(beboer)).status_code == 200
 
 
-def test_the_old_address_redirects_permanently(beboer: Resident) -> None:
+def test_the_old_address_redirects_permanently(beboer: Account) -> None:
     """gahk.dk's pass-through and anybody subscribed straight to intern still ask for /kalender/."""
     token = CalendarSubscription.for_resident(beboer).token
 
@@ -89,7 +89,7 @@ def test_the_old_address_redirects_permanently(beboer: Resident) -> None:
     assert Client().get(f"/kalender/{token}.ics", follow=True).status_code == 200
 
 
-def test_the_feed_response_refuses_to_be_cached_or_indexed(beboer: Resident) -> None:
+def test_the_feed_response_refuses_to_be_cached_or_indexed(beboer: Account) -> None:
     """The URL is a bearer credential, so it must not sit in a proxy or turn up in a crawler."""
     response = Client().get(_feed_url(beboer))
 
@@ -101,7 +101,7 @@ def test_the_feed_response_refuses_to_be_cached_or_indexed(beboer: Resident) -> 
     assert response["Content-Disposition"].startswith("inline")
 
 
-def test_the_calendar_declares_a_name_and_a_refresh_interval(beboer: Resident) -> None:
+def test_the_calendar_declares_a_name_and_a_refresh_interval(beboer: Account) -> None:
     """Both spellings of the name: NAME is RFC 7986, X-WR-CALNAME is what Apple and Google read."""
     body = Client().get(_feed_url(beboer)).content.decode()
 
@@ -112,9 +112,7 @@ def test_the_calendar_declares_a_name_and_a_refresh_interval(beboer: Resident) -
 # --- the feed: what is in it ---------------------------------------------------------------------
 
 
-def test_by_default_every_visible_event_is_in_it_marked_by_my_answer(
-    beboer: Resident, other: Resident
-) -> None:
+def test_by_default_every_visible_event_is_in_it_marked_by_my_answer(beboer: Account, other: Account) -> None:
     coming = make_event(other, title="Jeg kommer")
     make_event(other, title="Fest")
     declined = make_event(other, title="Tur")
@@ -126,7 +124,7 @@ def test_by_default_every_visible_event_is_in_it_marked_by_my_answer(
     assert sorted(summaries) == ["Ikke svaret: Fest", "Jeg kommer", "Sagt nej: Tur"]
 
 
-def test_only_a_ja_blocks_the_time(beboer: Resident, other: Resident) -> None:
+def test_only_a_ja_blocks_the_time(beboer: Account, other: Account) -> None:
     coming = make_event(other, title="Jeg kommer")
     make_event(other, title="Fest")
     services.set_answer(coming.pk, beboer, Answer.JA)
@@ -137,7 +135,7 @@ def test_only_a_ja_blocks_the_time(beboer: Resident, other: Resident) -> None:
     assert body.count("TRANSP:TRANSPARENT") == 1
 
 
-def test_accepted_only_leaves_out_what_i_have_not_said_ja_to(beboer: Resident, other: Resident) -> None:
+def test_accepted_only_leaves_out_what_i_have_not_said_ja_to(beboer: Account, other: Account) -> None:
     _subscription(beboer, events=EventChoice.ACCEPTED)
     coming = make_event(other, title="Jeg kommer")
     make_event(other, title="Ikke svaret endnu")
@@ -148,7 +146,7 @@ def test_accepted_only_leaves_out_what_i_have_not_said_ja_to(beboer: Resident, o
     assert _summaries(_unfolded(beboer)) == ["Jeg kommer"]
 
 
-def test_a_waitlisted_event_is_tentative_and_transparent(beboer: Resident, other: Resident) -> None:
+def test_a_waitlisted_event_is_tentative_and_transparent(beboer: Account, other: Account) -> None:
     """It shows in the calendar but does not block the time — queuing for a trip should not make you
     look busy for an afternoon you may not get."""
     event = make_event(beboer, capacity=1, title="Fuld tur")
@@ -162,7 +160,7 @@ def test_a_waitlisted_event_is_tentative_and_transparent(beboer: Resident, other
     assert "TRANSP:TRANSPARENT" in body
 
 
-def test_every_entry_links_to_its_event(beboer: Resident, settings: object) -> None:
+def test_every_entry_links_to_its_event(beboer: Account, settings: object) -> None:
     """In DESCRIPTION as well as URL: Google and Outlook never show URL."""
     settings.SITE_URL = "https://intern.gahk.dk"  # type: ignore[attr-defined]
     event = make_event(beboer, description="Tag en ret med")
@@ -175,7 +173,7 @@ def test_every_entry_links_to_its_event(beboer: Resident, settings: object) -> N
 
 
 def test_the_feed_never_contains_a_private_event_i_was_not_invited_to(
-    beboer: Resident, other: Resident
+    beboer: Account, other: Account
 ) -> None:
     """The leak that would matter most, because the file leaves the building."""
     event = make_private(other, [], title="Hemmelig fest")
@@ -184,14 +182,14 @@ def test_the_feed_never_contains_a_private_event_i_was_not_invited_to(
     assert "Hemmelig fest" not in _unfolded(beboer)
 
 
-def _celebrant(make_resident: Callable[..., Resident], born: datetime.date) -> Resident:
+def _celebrant(make_resident: Callable[..., Account], born: datetime.date) -> Account:
     resident = make_resident(email="f@gahk.dk", first_name="Mette", last_name="Hansen", birthday=born)
     _residency(resident)
     return resident
 
 
 def test_birthdays_are_all_day_entries_that_do_not_block_time(
-    beboer: Resident, make_resident: Callable[..., Resident]
+    beboer: Account, make_resident: Callable[..., Account]
 ) -> None:
     soon = timezone.localdate() + datetime.timedelta(days=10)
     celebrant = _celebrant(make_resident, soon.replace(year=soon.year - 23))
@@ -204,7 +202,7 @@ def test_birthdays_are_all_day_entries_that_do_not_block_time(
     assert "TRANSP:TRANSPARENT" in body
 
 
-def test_birthdays_can_be_switched_off(beboer: Resident, make_resident: Callable[..., Resident]) -> None:
+def test_birthdays_can_be_switched_off(beboer: Account, make_resident: Callable[..., Account]) -> None:
     soon = timezone.localdate() + datetime.timedelta(days=10)
     _celebrant(make_resident, soon.replace(year=soon.year - 23))
     _subscription(beboer, include_birthdays=False)
@@ -216,7 +214,7 @@ def test_birthdays_can_be_switched_off(beboer: Resident, make_resident: Callable
 
 
 def test_the_feed_parses_with_an_independent_implementation(
-    beboer: Resident, other: Resident, make_resident: Callable[..., Resident]
+    beboer: Account, other: Account, make_resident: Callable[..., Account]
 ) -> None:
     """Events and all-day birthdays together, read back by the `icalendar` package (dev only)."""
     import icalendar as oracle
@@ -235,7 +233,7 @@ def test_the_feed_parses_with_an_independent_implementation(
 # --- the feed: how often it is fetched -----------------------------------------------------------
 
 
-def test_every_fetch_is_counted(beboer: Resident) -> None:
+def test_every_fetch_is_counted(beboer: Account) -> None:
     url = _feed_url(beboer)
     Client().get(url)
     Client().get(url)
@@ -245,7 +243,7 @@ def test_every_fetch_is_counted(beboer: Resident) -> None:
     assert subscription.last_used_at is not None
 
 
-def test_a_new_address_starts_unused(beboer: Resident) -> None:
+def test_a_new_address_starts_unused(beboer: Account) -> None:
     Client().get(_feed_url(beboer))
     subscription = CalendarSubscription.objects.get(resident=beboer)
 
@@ -264,14 +262,14 @@ def test_the_settings_page_needs_a_login() -> None:
     assert response.status_code == 302
 
 
-def test_the_old_settings_address_redirects(client: Client, beboer: Resident) -> None:
+def test_the_old_settings_address_redirects(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
     response = client.get("/begivenheder/kalender/abonnement")
     assert response.status_code == 301
     assert response["Location"] == SETTINGS
 
 
-def test_the_page_shows_the_address_to_copy_and_to_subscribe_with(client: Client, beboer: Resident) -> None:
+def test_the_page_shows_the_address_to_copy_and_to_subscribe_with(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
     token = CalendarSubscription.for_resident(beboer).token
 
@@ -284,7 +282,7 @@ def test_the_page_shows_the_address_to_copy_and_to_subscribe_with(client: Client
         assert app in body
 
 
-def test_the_token_appears_on_no_page_but_the_settings_page(client: Client, beboer: Resident) -> None:
+def test_the_token_appears_on_no_page_but_the_settings_page(client: Client, beboer: Account) -> None:
     make_event(beboer)
     token = CalendarSubscription.for_resident(beboer).token
     client.force_login(beboer)
@@ -294,13 +292,13 @@ def test_the_token_appears_on_no_page_but_the_settings_page(client: Client, bebo
         assert token not in client.get(path).content.decode()
 
 
-def test_everything_is_on_by_default(client: Client, beboer: Resident) -> None:
+def test_everything_is_on_by_default(client: Client, beboer: Account) -> None:
     subscription = CalendarSubscription.for_resident(beboer)
     assert subscription.events == EventChoice.ALL
     assert subscription.include_birthdays
 
 
-def test_saving_the_choices(client: Client, beboer: Resident) -> None:
+def test_saving_the_choices(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
 
     response = client.post(SETTINGS, {"events": "accepted"})  # birthdays unticked
@@ -311,9 +309,7 @@ def test_saving_the_choices(client: Client, beboer: Resident) -> None:
     assert not subscription.include_birthdays
 
 
-def test_kitchen_and_cleaning_shifts_are_shown_but_not_yet_choosable(
-    client: Client, beboer: Resident
-) -> None:
+def test_kitchen_and_cleaning_shifts_are_shown_but_not_yet_choosable(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
     body = client.get(SETTINGS).content.decode()
 
@@ -322,7 +318,7 @@ def test_kitchen_and_cleaning_shifts_are_shown_but_not_yet_choosable(
     assert body.count("checked disabled") == 2
 
 
-def test_the_page_says_when_the_address_was_last_fetched(client: Client, beboer: Resident) -> None:
+def test_the_page_says_when_the_address_was_last_fetched(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
     assert "Ikke hentet af en kalender-app endnu" in client.get(SETTINGS).content.decode()
 
@@ -333,14 +329,14 @@ def test_the_page_says_when_the_address_was_last_fetched(client: Client, beboer:
     assert "ikke hentet adressen i over en uge" not in body
 
 
-def test_a_week_without_a_fetch_warns(client: Client, beboer: Resident) -> None:
+def test_a_week_without_a_fetch_warns(client: Client, beboer: Account) -> None:
     _subscription(beboer, last_used_at=timezone.now() - STALE_AFTER - datetime.timedelta(hours=1))
     client.force_login(beboer)
 
     assert "ikke hentet adressen i over en uge" in client.get(SETTINGS).content.decode()
 
 
-def test_a_new_link_is_minted_on_post(client: Client, beboer: Resident) -> None:
+def test_a_new_link_is_minted_on_post(client: Client, beboer: Account) -> None:
     before = CalendarSubscription.for_resident(beboer).token
     client.force_login(beboer)
 
@@ -350,7 +346,7 @@ def test_a_new_link_is_minted_on_post(client: Client, beboer: Resident) -> None:
     assert CalendarSubscription.objects.get(resident=beboer).token != before
 
 
-def test_a_token_is_minted_lazily_and_is_unique(beboer: Resident, other: Resident) -> None:
+def test_a_token_is_minted_lazily_and_is_unique(beboer: Account, other: Account) -> None:
     """Never backfilled by a migration: sixty secrets for people who may never use the feature."""
     assert not CalendarSubscription.objects.exists()
 
@@ -362,13 +358,13 @@ def test_a_token_is_minted_lazily_and_is_unique(beboer: Resident, other: Residen
     assert CalendarSubscription.for_resident(beboer).pk == mine.pk
 
 
-def test_deleting_a_resident_deletes_their_subscription(beboer: Resident) -> None:
+def test_deleting_a_resident_deletes_their_subscription(beboer: Account) -> None:
     CalendarSubscription.for_resident(beboer)
     beboer.delete()
     assert not CalendarSubscription.objects.exists()
 
 
-def test_the_kitchen_account_may_not_open_the_settings_page(make_resident: Callable[..., Resident]) -> None:
+def test_the_kitchen_account_may_not_open_the_settings_page(make_resident: Callable[..., Account]) -> None:
     from core.middleware import kitchen_may_open
 
     assert not kitchen_may_open(SETTINGS)
@@ -394,7 +390,7 @@ def _changes(event: AuditEvent) -> dict[str, tuple[object, object, bool]]:
     return {c.field: (c.before, c.after, c.redacted) for c in entity.changes.all()}
 
 
-def test_the_first_visit_makes_the_subscription_once_and_says_so(client: Client, beboer: Resident) -> None:
+def test_the_first_visit_makes_the_subscription_once_and_says_so(client: Client, beboer: Account) -> None:
     client.force_login(beboer)
 
     client.get(SETTINGS)
@@ -408,7 +404,7 @@ def test_the_first_visit_makes_the_subscription_once_and_says_so(client: Client,
 
 
 def test_saving_the_settings_records_what_changed_and_saving_them_unchanged_nothing(
-    client: Client, beboer: Resident
+    client: Client, beboer: Account
 ) -> None:
     CalendarSubscription.for_resident(beboer)
     client.force_login(beboer)
@@ -425,7 +421,7 @@ def test_saving_the_settings_records_what_changed_and_saving_them_unchanged_noth
     }
 
 
-def test_a_new_address_is_recorded_without_either_address(client: Client, beboer: Resident) -> None:
+def test_a_new_address_is_recorded_without_either_address(client: Client, beboer: Account) -> None:
     subscription = CalendarSubscription.for_resident(beboer)
     subscription.record_fetch()
     client.force_login(beboer)
@@ -440,7 +436,7 @@ def test_a_new_address_is_recorded_without_either_address(client: Client, beboer
     assert set(changes) == {"token", "rotated_at"}, "the fetch bookkeeping it resets is not an action"
 
 
-def test_a_calendar_app_fetching_the_feed_leaves_no_trail(beboer: Resident) -> None:
+def test_a_calendar_app_fetching_the_feed_leaves_no_trail(beboer: Account) -> None:
     feed_url = _feed_url(beboer)
     set_up = _last_event_id()
 

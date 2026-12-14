@@ -20,7 +20,7 @@ from io import BytesIO
 from django.core.files.base import ContentFile
 
 from core.models import Room
-from residents.models import Resident
+from residents.models import Account
 
 from .models import RepairComment, RepairImage, RepairTask
 
@@ -113,7 +113,7 @@ TASKS = [
 ]
 
 
-def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
+def seed(residents: list[Account], now: datetime, rng: random.Random) -> int:
     """Create the demo board. Returns the number of tickets made."""
     if len(residents) < 3:
         return 0
@@ -146,7 +146,7 @@ def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
     return len(made)
 
 
-def seed_kitchen(kitchen: Resident, residents: list[Resident], now: datetime) -> int:
+def seed_kitchen(kitchen: Account, residents: list[Account], now: datetime) -> int:
     """What the kitchen account reported: one new ticket with a photo and an answer from a resident,
     so the kitchen's own card, its detail page and a note it did not write are all there to look at."""
     if not residents:
@@ -175,7 +175,7 @@ def _task(created_at: datetime, **fields: object) -> RepairTask:
     return task
 
 
-def _note(task: RepairTask, author: Resident, body: str, at: datetime) -> RepairComment:
+def _note(task: RepairTask, author: Account, body: str, at: datetime) -> RepairComment:
     note = RepairComment.objects.create(task=task, author=author, body=body)
     RepairComment.objects.filter(pk=note.pk).update(created_at=at)
     return note

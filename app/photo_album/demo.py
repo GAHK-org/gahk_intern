@@ -15,7 +15,7 @@ from notifications import categories
 from notifications.categories import Importance
 from notifications.models import Notification
 from notifications.services import grouped_title
-from residents.models import Resident
+from residents.models import Account
 
 from . import approvals
 from .access import approvers
@@ -120,7 +120,7 @@ def _album(folder: str, path: str) -> Album:
     return parent
 
 
-def seed(residents: list[Resident], _now: datetime, _rng: random.Random) -> int:
+def seed(residents: list[Account], _now: datetime, _rng: random.Random) -> int:
     if not residents:
         return 0
     made = 0
@@ -198,7 +198,7 @@ FAILED_MERGE_ERROR = "Begge albummer skal være låst op, før de kan flettes."
 APPROVALS_VERB = "har uploadet til fotoalbummet"  # notify.approval_requested's
 
 
-def _seed_approvals(residents: list[Resident], now: datetime) -> int:
+def _seed_approvals(residents: list[Account], now: datetime) -> int:
     """A Godkend page with a request of every kind on it, and what a rejection leaves behind.
 
     Requests are worked out from the pending rows (approvals.pending_requests), so these are pending
@@ -276,7 +276,7 @@ def _seed_approvals(residents: list[Resident], now: datetime) -> int:
 
 
 def _pending_album(
-    folder: str, name: str, maker: Resident, created_at: datetime, parent: Album | None = None
+    folder: str, name: str, maker: Account, created_at: datetime, parent: Album | None = None
 ) -> Album:
     """An album `maker` asked for (services.create_album, pending), made at `created_at`."""
     existing = Album.objects.filter(
@@ -291,12 +291,12 @@ def _pending_album(
 
 def _upload(
     album: Album,
-    uploader: Resident,
+    uploader: Account,
     count: int,
     added_at: datetime,
     *,
     approved: bool = False,
-    rejected_by: Resident | None = None,
+    rejected_by: Account | None = None,
 ) -> int:
     """`count` of `uploader`'s pictures in `album`, pending unless `approved`, a minute apart from
     `added_at`; `rejected_by` puts them in the bin a day later. Returns how many were new."""
@@ -324,7 +324,7 @@ def _upload(
     return made
 
 
-def _seed_approval_notifications(now: datetime, *, newest: list[Resident]) -> None:
+def _seed_approval_notifications(now: datetime, *, newest: list[Account]) -> None:
     """Fotogruppen's bell — the administrators', while nobody is in it (access.approvers): the grouped
     row of the latest requests, and this morning's reminder of those that have waited a day, worded
     as notify.approval_requested and notify.approvals_waiting word them. Written directly, as

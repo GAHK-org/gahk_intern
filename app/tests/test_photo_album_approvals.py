@@ -18,7 +18,7 @@ from photo_album import approvals
 from photo_album.models import Album, AlbumMerge, Media, MediaStatus
 from photo_album.services import store_upload
 from photo_album.tasks import process_album_merge
-from residents.models import Resident, Role
+from residents.models import Account, Role
 
 from .media_samples import image_upload, jpeg_bytes
 
@@ -26,21 +26,21 @@ Capture = Callable[..., AbstractContextManager[list[Callable[[], object]]]]
 
 
 @pytest.fixture
-def anders(make_resident: Callable[..., Resident]) -> Resident:
+def anders(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="anders@gahk.dk", first_name="Anders", last_name="And")
 
 
 @pytest.fixture
-def bente(make_resident: Callable[..., Resident]) -> Resident:
+def bente(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="bente@gahk.dk", first_name="Bente", last_name="Bo")
 
 
 @pytest.fixture
-def photographer(make_resident: Callable[..., Resident]) -> Resident:
+def photographer(make_resident: Callable[..., Account]) -> Account:
     return make_resident(email="foto@gahk.dk", first_name="Foto", roles=(Role.FOTO,))
 
 
-def _upload(album: Album, by: Resident, name: str = "a.jpg", *, approved: bool = False) -> Media:
+def _upload(album: Album, by: Account, name: str = "a.jpg", *, approved: bool = False) -> Media:
     media = store_upload(
         album=album, uploaded_file=SimpleUploadedFile(name, jpeg_bytes()), resident=by, approved=approved
     ).media
@@ -48,13 +48,13 @@ def _upload(album: Album, by: Resident, name: str = "a.jpg", *, approved: bool =
     return media
 
 
-def _request(album: Album, uploader: Resident | None) -> approvals.Request:
+def _request(album: Album, uploader: Account | None) -> approvals.Request:
     found = approvals.find(album.pk, uploader.pk if uploader else 0)
     assert found is not None
     return found
 
 
-def _approvals_for(resident: Resident) -> list[Notification]:
+def _approvals_for(resident: Account) -> list[Notification]:
     return list(Notification.objects.filter(recipient=resident, category=categories.PHOTO_ALBUM_APPROVALS))
 
 
@@ -62,7 +62,7 @@ def _approvals_for(resident: Resident) -> list[Notification]:
 
 
 @pytest.mark.django_db
-def test_a_request_is_one_residents_uploads_to_one_album_tree(anders: Resident, bente: Resident) -> None:
+def test_a_request_is_one_residents_uploads_to_one_album_tree(anders: Account, bente: Account) -> None:
     party = Album.objects.create(folder="2026", name="Sommerfest")
     saturday = Album.objects.create(folder="2026", name="Lørdag", parent=party)
     other = Album.objects.create(folder="2026", name="Julefrokost")
@@ -90,7 +90,7 @@ def test_a_request_is_one_residents_uploads_to_one_album_tree(anders: Resident, 
 
 @pytest.mark.django_db
 def test_approving_approves_what_was_shown_but_what_was_picked_for_rejection(
-    anders: Resident, photographer: Resident
+    anders: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     good, bad, also_good = (_upload(album, anders, name) for name in ("a.jpg", "b.jpg", "c.jpg"))
@@ -116,7 +116,7 @@ def test_approving_approves_what_was_shown_but_what_was_picked_for_rejection(
 
 
 @pytest.mark.django_db
-def test_rejecting_a_request_bins_what_was_shown(anders: Resident, photographer: Resident) -> None:
+def test_rejecting_a_request_bins_what_was_shown(anders: Account, photographer: Account) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     items = [_upload(album, anders, name) for name in ("a.jpg", "b.jpg")]
 
@@ -128,7 +128,7 @@ def test_rejecting_a_request_bins_what_was_shown(anders: Resident, photographer:
 
 
 @pytest.mark.django_db
-def test_a_decided_request_cannot_be_decided_again(anders: Resident, photographer: Resident) -> None:
+def test_a_decided_request_cannot_be_decided_again(anders: Account, photographer: Account) -> None:
     album = Album.objects.create(folder="2026", name="Nyt", pending=True, created_by=anders)
     pending = _request(album, anders)
     approvals.approve(pending, by=photographer, shown=set(), rejected=set())
@@ -141,7 +141,7 @@ def test_a_decided_request_cannot_be_decided_again(anders: Resident, photographe
 
 
 @pytest.mark.django_db
-def test_only_fotogruppen_sees_the_approval_pages(client: Client, anders: Resident) -> None:
+def test_only_fotogruppen_sees_the_approval_pages(client: Client, anders: Account) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     _upload(album, anders)
     client.force_login(anders)
@@ -153,7 +153,7 @@ def test_only_fotogruppen_sees_the_approval_pages(client: Client, anders: Reside
 
 @pytest.mark.django_db
 def test_the_approval_page_shows_everything_and_approves_all_but_the_picked(
-    client: Client, anders: Resident, photographer: Resident, django_capture_on_commit_callbacks: Capture
+    client: Client, anders: Account, photographer: Account, django_capture_on_commit_callbacks: Capture
 ) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     good, bad = _upload(album, anders, "a.jpg"), _upload(album, anders, "b.jpg")
@@ -188,7 +188,7 @@ def test_the_approval_page_shows_everything_and_approves_all_but_the_picked(
 
 @pytest.mark.django_db
 def test_a_new_album_is_its_makers_and_fotogruppens_until_approved(
-    client: Client, anders: Resident, bente: Resident, photographer: Resident
+    client: Client, anders: Account, bente: Account, photographer: Account
 ) -> None:
     client.force_login(anders)
     client.post(reverse("photo_album:create_album"), {"folder": "2026", "name": "Kælderfest"})
@@ -214,7 +214,7 @@ def test_a_new_album_is_its_makers_and_fotogruppens_until_approved(
 
 @pytest.mark.django_db
 def test_a_new_album_is_approved_under_the_name_and_in_the_folder_chosen(
-    client: Client, anders: Resident, photographer: Resident, django_capture_on_commit_callbacks: Capture
+    client: Client, anders: Account, photographer: Account, django_capture_on_commit_callbacks: Capture
 ) -> None:
     album = Album.objects.create(folder="2026", name="kælderfest", pending=True, created_by=anders)
     item = _upload(album, anders)
@@ -244,7 +244,7 @@ def test_a_new_album_is_approved_under_the_name_and_in_the_folder_chosen(
 
 @pytest.mark.django_db
 def test_an_album_awaiting_approval_holds_no_name(
-    client: Client, anders: Resident, bente: Resident, photographer: Resident
+    client: Client, anders: Account, bente: Account, photographer: Account
 ) -> None:
     """Others may make or ask for an album of the same name meanwhile; the approver renames or merges."""
     client.force_login(anders)
@@ -267,7 +267,7 @@ def test_an_album_awaiting_approval_holds_no_name(
 
 @pytest.mark.django_db
 def test_a_name_taken_meanwhile_starts_the_page_on_merging_and_refuses_keeping(
-    client: Client, anders: Resident, photographer: Resident
+    client: Client, anders: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Kælderfest", pending=True, created_by=anders)
     existing = Album.objects.create(folder="2026", name="kælderfest")
@@ -303,7 +303,7 @@ def test_a_name_taken_meanwhile_starts_the_page_on_merging_and_refuses_keeping(
 
 @pytest.mark.django_db
 def test_a_new_album_merged_into_another_folders_album_is_approved_by_the_merge(
-    anders: Resident, photographer: Resident, django_capture_on_commit_callbacks: Capture
+    anders: Account, photographer: Account, django_capture_on_commit_callbacks: Capture
 ) -> None:
     target = Album.objects.create(folder="2025", name="Sommerfest")
     existing = _upload(target, photographer, "old.jpg", approved=True)
@@ -344,7 +344,7 @@ def test_a_new_album_merged_into_another_folders_album_is_approved_by_the_merge(
 
 
 @pytest.mark.django_db
-def test_a_merged_new_album_takes_its_new_sub_albums_along(anders: Resident, photographer: Resident) -> None:
+def test_a_merged_new_album_takes_its_new_sub_albums_along(anders: Account, photographer: Account) -> None:
     target = Album.objects.create(folder="2026", name="Sommerfest")
     friday_there = Album.objects.create(folder="2026", name="Fredag", parent=target)
     someone_elses = Album.objects.create(folder="2026", name="Lørdag", parent=target, pending=True)
@@ -378,7 +378,7 @@ def test_a_merged_new_album_takes_its_new_sub_albums_along(anders: Resident, pho
 
 
 @pytest.mark.django_db
-def test_a_merge_that_fails_puts_the_request_back(anders: Resident, photographer: Resident) -> None:
+def test_a_merge_that_fails_puts_the_request_back(anders: Account, photographer: Account) -> None:
     target = Album.objects.create(folder="2026", name="Sommerfest")
     album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
     item = _upload(album, anders)
@@ -402,7 +402,7 @@ def test_a_merge_that_fails_puts_the_request_back(anders: Resident, photographer
 
 
 @pytest.mark.django_db
-def test_a_new_album_cannot_be_merged_into_a_locked_one(anders: Resident, photographer: Resident) -> None:
+def test_a_new_album_cannot_be_merged_into_a_locked_one(anders: Account, photographer: Account) -> None:
     target = Album.objects.create(folder="2026", name="Sommerfest", manually_locked_at=timezone.now())
     album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
     item = _upload(album, anders)
@@ -423,7 +423,7 @@ def test_a_new_album_cannot_be_merged_into_a_locked_one(anders: Resident, photog
 
 @pytest.mark.django_db
 def test_rejecting_a_new_album_bins_what_is_in_it_until_restored(
-    client: Client, anders: Resident, photographer: Resident, django_capture_on_commit_callbacks: Capture
+    client: Client, anders: Account, photographer: Account, django_capture_on_commit_callbacks: Capture
 ) -> None:
     album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
     empty = Album.objects.create(folder="2026", name="Tom", parent=album, pending=True, created_by=anders)
@@ -458,7 +458,7 @@ def test_rejecting_a_new_album_bins_what_is_in_it_until_restored(
 
 @pytest.mark.django_db
 def test_rejected_uploads_to_an_album_that_exists_go_to_the_bin(
-    anders: Resident, photographer: Resident
+    anders: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     item = _upload(album, anders)
@@ -470,7 +470,7 @@ def test_rejected_uploads_to_an_album_that_exists_go_to_the_bin(
 
 
 @pytest.mark.django_db
-def test_the_maker_may_withdraw_a_new_album(client: Client, anders: Resident, bente: Resident) -> None:
+def test_the_maker_may_withdraw_a_new_album(client: Client, anders: Account, bente: Account) -> None:
     album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
     _upload(album, anders)
     withdraw = reverse("photo_album:withdraw_album", args=[album.pk])
@@ -484,7 +484,7 @@ def test_the_maker_may_withdraw_a_new_album(client: Client, anders: Resident, be
 
 
 @pytest.mark.django_db
-def test_a_new_album_is_no_merge_target_and_no_board_embed(anders: Resident) -> None:
+def test_a_new_album_is_no_merge_target_and_no_board_embed(anders: Account) -> None:
     from opslagstavle.embeds import _album_choices, _album_shareable
     from photo_album import merge
 
@@ -501,7 +501,7 @@ def test_a_new_album_is_no_merge_target_and_no_board_embed(anders: Resident) -> 
 
 @pytest.mark.django_db
 def test_fotogruppen_hears_of_a_request_once(
-    client: Client, anders: Resident, bente: Resident, photographer: Resident
+    client: Client, anders: Account, bente: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     upload = reverse("photo_album:upload", args=[album.pk])
@@ -526,7 +526,7 @@ def test_fotogruppen_hears_of_a_request_once(
 
 @pytest.mark.django_db
 def test_a_new_album_is_told_about_when_it_is_made_not_again_on_upload(
-    client: Client, anders: Resident, photographer: Resident
+    client: Client, anders: Account, photographer: Account
 ) -> None:
     client.force_login(anders)
     client.post(reverse("photo_album:create_album"), {"folder": "2026", "name": "Kælderfest"})
@@ -541,7 +541,7 @@ def test_a_new_album_is_told_about_when_it_is_made_not_again_on_upload(
 
 @pytest.mark.django_db
 def test_without_fotogruppen_the_administrators_are_told(
-    client: Client, anders: Resident, make_resident: Callable[..., Resident]
+    client: Client, anders: Account, make_resident: Callable[..., Account]
 ) -> None:
     administrator = make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,))
     album = Album.objects.create(folder="2026", name="Sommerfest")
@@ -554,7 +554,7 @@ def test_without_fotogruppen_the_administrators_are_told(
 
 @pytest.mark.django_db
 def test_the_daily_reminder_names_the_oldest_request(
-    anders: Resident, bente: Resident, photographer: Resident
+    anders: Account, bente: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     old = _upload(album, anders)
@@ -571,7 +571,7 @@ def test_the_daily_reminder_names_the_oldest_request(
 
 
 @pytest.mark.django_db
-def test_the_reminder_is_urgent_days_before_uploads_go(anders: Resident, photographer: Resident) -> None:
+def test_the_reminder_is_urgent_days_before_uploads_go(anders: Account, photographer: Account) -> None:
     album = Album.objects.create(folder="2026", name="Sommerfest")
     old = _upload(album, anders)
     Media.objects.filter(pk=old.pk).update(added_at=timezone.now() - timedelta(days=28))
@@ -583,7 +583,7 @@ def test_the_reminder_is_urgent_days_before_uploads_go(anders: Resident, photogr
 
 
 @pytest.mark.django_db
-def test_no_reminder_without_anything_waiting_a_day(anders: Resident, photographer: Resident) -> None:
+def test_no_reminder_without_anything_waiting_a_day(anders: Account, photographer: Account) -> None:
     _upload(Album.objects.create(folder="2026", name="Sommerfest"), anders)
 
     assert approvals.remind() == 0
@@ -594,7 +594,7 @@ def test_no_reminder_without_anything_waiting_a_day(anders: Resident, photograph
 
 
 @pytest.mark.django_db
-def test_a_new_album_left_empty_for_30_days_goes(anders: Resident) -> None:
+def test_a_new_album_left_empty_for_30_days_goes(anders: Account) -> None:
     old = Album.objects.create(folder="2026", name="Gammel", pending=True, created_by=anders)
     fresh = Album.objects.create(folder="2026", name="Ny", pending=True, created_by=anders)
     used = Album.objects.create(folder="2026", name="Brugt", pending=True, created_by=anders)
@@ -611,7 +611,7 @@ def test_a_new_album_left_empty_for_30_days_goes(anders: Resident) -> None:
 
 
 @pytest.mark.django_db
-def test_an_import_neither_minds_nor_adds_to_an_album_awaiting_approval(anders: Resident) -> None:
+def test_an_import_neither_minds_nor_adds_to_an_album_awaiting_approval(anders: Account) -> None:
     import zipfile
     from io import BytesIO
 
@@ -639,7 +639,7 @@ def test_an_import_neither_minds_nor_adds_to_an_album_awaiting_approval(anders: 
 
 @pytest.mark.django_db
 def test_a_resident_asks_for_a_sub_album_which_only_they_and_fotogruppen_see(
-    client: Client, anders: Resident, bente: Resident, photographer: Resident
+    client: Client, anders: Account, bente: Account, photographer: Account
 ) -> None:
     party = Album.objects.create(folder="2026", name="Sommerfest")
     client.force_login(anders)
@@ -669,7 +669,7 @@ def test_a_resident_asks_for_a_sub_album_which_only_they_and_fotogruppen_see(
 
 @pytest.mark.django_db
 def test_sub_albums_of_an_album_awaiting_approval_are_its_makers(
-    client: Client, anders: Resident, photographer: Resident
+    client: Client, anders: Account, photographer: Account
 ) -> None:
     album = Album.objects.create(folder="2026", name="Fest", pending=True, created_by=anders)
     url = reverse("photo_album:create_sub_album", args=[album.pk])
@@ -688,7 +688,7 @@ def test_sub_albums_of_an_album_awaiting_approval_are_its_makers(
 
 
 @pytest.mark.django_db
-def test_new_sub_albums_are_decided_each_on_their_own(anders: Resident, photographer: Resident) -> None:
+def test_new_sub_albums_are_decided_each_on_their_own(anders: Account, photographer: Account) -> None:
     """Two merges into one folder at once: approvals do not wait for each other."""
     party = Album.objects.create(folder="2026", name="Sommerfest")
     weekend = Album.objects.create(folder="2026", name="Weekend", parent=party)
@@ -721,7 +721,7 @@ def test_new_sub_albums_are_decided_each_on_their_own(anders: Resident, photogra
 
 
 @pytest.mark.django_db
-def test_a_new_sub_album_is_told_about(client: Client, anders: Resident, photographer: Resident) -> None:
+def test_a_new_sub_album_is_told_about(client: Client, anders: Account, photographer: Account) -> None:
     party = Album.objects.create(folder="2026", name="Sommerfest")
     client.force_login(anders)
 

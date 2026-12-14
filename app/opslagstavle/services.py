@@ -34,7 +34,7 @@ from . import access
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-    from residents.models import Resident
+    from residents.models import Account
 
     from .models import Notice, NoticeComment
 
@@ -48,7 +48,7 @@ def comment_url(comment: "NoticeComment") -> str:
     return f"{notice_url(comment.notice)}#kommentar-{comment.pk}"
 
 
-def _can_open(resident: "Resident") -> bool:
+def _can_open(resident: "Account") -> bool:
     """Whether this resident can still open the board (rollout gate, or moved out). The kitchen
     account is not in everyone(), but can always open its own posts and the threads under them."""
     if resident.is_kitchen:
@@ -136,7 +136,7 @@ def notify_new_comment(comment: "NoticeComment") -> None:
     )
 
 
-def notify_reaction(notice: "Notice", reactor: "Resident", emoji: str) -> None:
+def notify_reaction(notice: "Notice", reactor: "Account", emoji: str) -> None:
     """Somebody reacted to `notice`. Called on a NEW reaction only (core.reactions.apply_toggle)."""
     if not _author_can_open(notice):
         return
@@ -151,7 +151,7 @@ def notify_reaction(notice: "Notice", reactor: "Resident", emoji: str) -> None:
     )
 
 
-def notify_comment_reaction(comment: "NoticeComment", reactor: "Resident", emoji: str) -> None:
+def notify_comment_reaction(comment: "NoticeComment", reactor: "Account", emoji: str) -> None:
     """Somebody reacted to `comment`: its author only, grouped per comment. NEW reactions only."""
     if not _can_open(comment.author):
         return

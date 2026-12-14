@@ -35,7 +35,7 @@ from django.db import connection
 from django.utils import timezone
 
 from config.celery import app as celery_app
-from residents.models import Resident
+from residents.models import Account
 
 from .models import WorkerJobLog
 from .tasks import LOST_JOB_TRACEBACK
@@ -108,7 +108,7 @@ def task_id(key: str) -> str:
     return str(uuid5(_NAMESPACE, key))
 
 
-def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
+def seed(residents: list[Account], now: datetime, rng: random.Random) -> int:
     if not residents:
         return 0
     jobs = [
@@ -365,7 +365,7 @@ def _film_jobs(now: datetime) -> list[_Job]:
     return [job for job in jobs if job is not None]
 
 
-def _photo_jobs(residents: list[Resident], now: datetime, rng: random.Random) -> list[_Job]:
+def _photo_jobs(residents: list[Account], now: datetime, rng: random.Random) -> list[_Job]:
     """An album ZIP import with a thumbnail sub-job per picture, an upload's thumbnails, a ZIP for
     download, and a thumbnail being made right now."""
     from photo_album.models import Album, AlbumImport, AlbumImportState, Media, MediaStatus

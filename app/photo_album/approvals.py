@@ -27,7 +27,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from residents.models import Resident
+from residents.models import Account
 
 from . import merge, notify, services
 from .models import (
@@ -55,7 +55,7 @@ def root_id(album: Album) -> int:
 @dataclass
 class Request:
     album: Album  # the root album
-    uploader: Resident | None  # None only for an empty new album whose maker was deleted
+    uploader: Account | None  # None only for an empty new album whose maker was deleted
     media: list[Media] = field(default_factory=list)
     # The albums in it its uploader made, awaiting approval: shallowest first, then by name.
     new_albums: list[Album] = field(default_factory=list)
@@ -139,7 +139,7 @@ def pending_requests() -> list[Request]:
     ]
     # A request is made by a pending item, or by a new album with nothing in it yet; a new album that
     # holds only binned items (rejected) joins its maker's request when there is one.
-    uploaders: dict[tuple[int, int | None], Resident | None] = {}
+    uploaders: dict[tuple[int, int | None], Account | None] = {}
     for item in items:
         uploaders[(root_id(item.album), item.requested_by_id)] = item.requested_by
     for album in new_albums:
@@ -193,7 +193,7 @@ def find(album_pk: int, uploader_pk: int) -> Request | None:
     return None
 
 
-def is_new_request(album: Album, uploader: Resident) -> bool:
+def is_new_request(album: Album, uploader: Account) -> bool:
     """Whether a pending upload to `album`, or a new album in it, would start a request: Fotogruppen
     hears of each once.
 
@@ -257,7 +257,7 @@ def _items(request: Request, root: Album, shown: set[int]) -> tuple[list[Media],
 def approve(
     request: Request,
     *,
-    by: Resident,
+    by: Account,
     shown: set[int],
     rejected: set[int],
     shown_albums: set[int] | None = None,
@@ -334,7 +334,7 @@ def _approve_album(album: Album, *, name: str, folder: str, inside: list[int]) -
 
 
 def reject(
-    request: Request, *, by: Resident, shown: set[int], shown_albums: set[int] | None = None, note: str = ""
+    request: Request, *, by: Account, shown: set[int], shown_albums: set[int] | None = None, note: str = ""
 ) -> Decision:
     """Reject the request: every item shown goes to the bin, new albums' too, where Fotogruppen can
     restore them for 30 days. A new album shown with nothing in it at all is deleted; one with binned
@@ -355,7 +355,7 @@ def reject(
     return decision
 
 
-def _tell(request: Request, by: Resident, decision: Decision, *, note: str, rejected: bool = False) -> None:
+def _tell(request: Request, by: Account, decision: Decision, *, note: str, rejected: bool = False) -> None:
     uploader = request.uploader
     if uploader is not None and uploader.pk != by.pk:
         transaction.on_commit(

@@ -17,7 +17,7 @@ the random draws of everything seeded after this stay as they were.
 import random
 from datetime import datetime, timedelta
 
-from residents.models import Resident
+from residents.models import Account
 
 from .models import CalendarSubscription, EventChoice
 
@@ -34,7 +34,7 @@ NONE_FOR = {"admin@gahk.dk", "regnskab@gahk.dk"}
 OTHERS_EVERY = 3
 
 
-def seed(residents: list[Resident], now: datetime, rng: random.Random) -> int:
+def seed(residents: list[Account], now: datetime, rng: random.Random) -> int:
     """Create the subscriptions. Returns how many were made."""
     made = 0
     for resident in residents:
