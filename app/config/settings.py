@@ -82,6 +82,7 @@ INSTALLED_APPS = [
     "opslagstavle",
     "events",
     "calendars",
+    "facilities",
     "reparationer",
     "photo_album",
     "notifications",
