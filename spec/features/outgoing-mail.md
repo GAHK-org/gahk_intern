@@ -30,6 +30,8 @@ pace the account can take, and retried when it does not go through.
 | admissions auto-reply | GAHK Indstillingen | indstillingen@gahk.dk |
 | alumneregninger | GAHK Regnskabsgruppen | regnskab@gahk.dk |
 | ølkælder warnings and overviews | GAHK Ølkælderen | bierkeller@gahk.dk |
+| GAHK-konto statements | GAHK Regnskabsgruppen | regnskab@gahk.dk |
+| GAHK-konto anchors (to the treasurers) | GAHK Intern | noreply@gahk.dk |
 
 - Every mail is marked as sent automatically, so out-of-office and other automatic replies are not
   sent back to it.
