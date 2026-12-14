@@ -15,7 +15,7 @@ from django.contrib import admin
 
 from core.admin import ReadOnlyAdmin
 
-from .models import Account, Person, Residency, Resident, RoleAssignment
+from .models import Account, Person, Residency, Resident
 
 
 @admin.register(Account)
@@ -54,10 +54,3 @@ class ResidencyAdmin(ReadOnlyAdmin):
     list_display = ("resident", "year", "month", "room", "workgroup", "cleaning")
     list_filter = ("year", "month")
     search_fields = ("resident__person__first_name", "resident__person__last_name")
-
-
-@admin.register(RoleAssignment)
-class RoleAssignmentAdmin(ReadOnlyAdmin):
-    list_display = ("resident", "role", "year", "month")
-    list_filter = ("role", "year", "month")
-    search_fields = ("resident__email", "resident__first_name", "resident__last_name")

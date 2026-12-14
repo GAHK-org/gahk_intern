@@ -29,9 +29,10 @@ from django.db.models import Max
 from django.urls import reverse
 from django.utils import timezone
 
+from access.api import holding
 from audit import trail
 from audit.demo import HOUSE, IPV6, PHONES, Moment, ago
-from residents.models import Account, Role, RoleAssignment
+from residents.models import Account, Role
 
 from . import services
 from .models import CmsImage, MenuItem, NewsItem, Page, PageRedirect, PageVersion, SiteSettings
@@ -295,17 +296,12 @@ def _people(now: datetime) -> tuple[Account, Account, Account, Account] | None:
     admin = Account.objects.filter(email="admin@gahk.dk").first()
     if formand is None or admin is None:
         return None
-    today = timezone.localdate(now)
 
     def holder(role: str, besides: Account | None = None) -> Account:
-        found = (
-            RoleAssignment.objects.filter(role=role, year=today.year, month=today.month)
-            .exclude(resident=besides)
-            .select_related("resident")
-            .order_by("pk")
-            .first()
-        )
-        return found.resident if found else admin
+        found = holding({role}).order_by("pk")
+        if besides is not None:
+            found = found.exclude(pk=besides.pk)
+        return found.first() or admin
 
     indstilling = holder(Role.INDSTILLING)
     return formand, admin, indstilling, holder(Role.INSPEKTION, besides=indstilling)

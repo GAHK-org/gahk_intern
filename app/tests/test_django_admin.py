@@ -28,6 +28,8 @@ EXCEPTIONS = {
     "events.event": (False, False, True),
     "events.eventcomment": (False, False, True),
     "django_celery_beat.periodictask": (False, True, False),  # enabled only
+    # Until the access page (#503): grants of roles the roles page does not give, and their dates.
+    "access.grant": (True, True, False),
 }
 # Admin actions are writes too. Every one besides Django's own delete_selected (which follows the
 # delete right above) is listed; any other model offers none. (A failed mail is sent again on
@@ -183,3 +185,42 @@ def test_comment_replies_and_their_reactions_open_read_only(superuser: Account) 
     c.post(f"/django-admin/events/eventcomment/{event_top.pk}/delete/", {"post": "yes"})
     assert not EventComment.objects.filter(pk__in=[event_top.pk, event_reply.pk]).exists()
     assert not EventCommentReaction.objects.exists()
+
+
+@pytest.mark.django_db
+def test_a_grant_made_here_names_its_maker_and_keeps_who_and_what(
+    administrator: Account, make_resident: Callable
+) -> None:
+    """Until the access page (#503) this admin makes the grants nothing else does: whoever makes one
+    is its granter, and only its reason and dates change afterwards."""
+    from access.models import Grant
+
+    guest = make_resident(email="gaest@gahk.dk", first_name="Gæst")
+    c = Client()
+    c.force_login(administrator)
+    response = c.post(
+        "/django-admin/access/grant/add/",
+        {
+            "account": guest.pk,
+            "role": "resident",
+            "reason": "Bor her i tre måneder",
+            "starts_on": "2026-12-01",
+        },
+    )
+    assert response.status_code == 302
+    grant = Grant.objects.get(account=guest)
+    assert grant.granted_by == administrator
+
+    c.post(
+        f"/django-admin/access/grant/{grant.pk}/change/",
+        {
+            "account": administrator.pk,
+            "role": "administrator",
+            "reason": "Forlænget",
+            "starts_on": "2026-12-01",
+            "ends_on": "2027-02-28",
+        },
+    )
+    grant.refresh_from_db()
+    assert (grant.account, grant.role, grant.reason) == (guest, "resident", "Forlænget")
+    assert str(grant.ends_on) == "2027-02-28"

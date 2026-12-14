@@ -200,7 +200,8 @@ def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa
     from django.test import Client
     from django.utils import timezone
 
-    from residents.models import Role, RoleAssignment
+    from access.models import Grant
+    from residents.models import Role
 
     settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
@@ -249,7 +250,7 @@ def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa
     # The history ends at the seeded data: the two administrators it approved and refused lost the
     # role again, and the passwords it changed are still the documented one.
     assert set(
-        RoleAssignment.objects.filter(role=Role.ADMINISTRATOR).values_list("resident__email", flat=True)
+        Grant.objects.active().filter(role=Role.ADMINISTRATOR).values_list("account__email", flat=True)
     ) == {"formand@gahk.dk"}
     for email in ("ak@gahk.dk", "oel@gahk.dk"):
         assert Account.objects.get(email=email).check_password("demo1234")
@@ -357,6 +358,7 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
     from notifications.categories import PHOTO_ALBUM_APPROVALS, Importance
     from notifications.models import Notification
     from photo_album import approvals
+    from photo_album.access import approvers
     from photo_album.models import Album, Media, MediaStatus
 
     call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
@@ -407,7 +409,9 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
             reverse("photo_album:approval", args=[failed.album.pk, failed.uploader_pk])
         ).content.decode()
     )
-    approvals_rows = Notification.objects.filter(recipient=formand, category=PHOTO_ALBUM_APPROVALS)
+    # The bell is Fotogruppen's, from the list in effect, or the administrators' while nobody is in it.
+    approver = approvers().order_by("pk").first()
+    approvals_rows = Notification.objects.filter(recipient=approver, category=PHOTO_ALBUM_APPROVALS)
     assert approvals_rows.filter(importance=Importance.HOEJ).exists(), "the reminder, Høj"
     assert approvals_rows.exclude(group_key="").get().actors
 
