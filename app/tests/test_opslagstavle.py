@@ -2525,3 +2525,137 @@ def test_the_thread_costs_no_extra_query_per_comment_reply_or_reaction(
         client.get(f"{BOARD}{notice.pk}")
 
     assert len(after.captured_queries) == len(before.captured_queries)
+
+
+# --- an image two opslag show (NET-124) -----------------------------------------------------------
+#
+# One FK per image cannot say "two posts embed this". Before the fix, the second post never owned
+# the image, so when the first let go of it (edit or delete) the sweep or the CASCADE removed a file
+# the second post was still displaying.
+
+
+def _two_posts_sharing_an_image(client: Client, author: Resident) -> tuple[Notice, Notice, NoticeImage]:
+    client.force_login(author)
+    url = json.loads(client.post(BOARD + "billede", {"file": png()}).content)["url"]
+    client.post(BOARD + "opret", {"category": Category.NYT, "body": f"A ![]({url})"})
+    client.post(BOARD + "opret", {"category": Category.NYT, "body": f"B ![]({url})"})
+    return (
+        Notice.objects.get(body__startswith="A"),
+        Notice.objects.get(body__startswith="B"),
+        NoticeImage.objects.get(),
+    )
+
+
+def _a_week_later() -> None:
+    NoticeImage.objects.update(uploaded_at=timezone.now() - timedelta(days=7))
+
+
+def test_editing_an_image_out_hands_it_to_the_other_post_that_shows_it(
+    client: Client, beboer: Resident, media_tmp: Path, django_capture_on_commit_callbacks: Callable
+) -> None:
+    from django.core.management import call_command
+
+    notice_a, notice_b, image = _two_posts_sharing_an_image(client, beboer)
+    assert image.notice_id == notice_a.pk
+    stored = media_tmp / image.file.name
+
+    client.post(f"{BOARD}{notice_a.pk}/rediger", {"category": Category.NYT, "body": "A uden billede"})
+    assert NoticeImage.objects.get().notice_id == notice_b.pk
+
+    _a_week_later()
+    with django_capture_on_commit_callbacks(execute=True):
+        call_command("purge_notices")
+
+    assert NoticeImage.objects.get().notice_id == notice_b.pk
+    assert stored.is_file(), "the sweep deleted an image post B still shows"
+
+
+def test_deleting_a_post_keeps_an_image_another_post_shows(
+    client: Client, beboer: Resident, media_tmp: Path, django_capture_on_commit_callbacks: Callable
+) -> None:
+    notice_a, notice_b, image = _two_posts_sharing_an_image(client, beboer)
+    stored = media_tmp / image.file.name
+
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(f"{BOARD}{notice_a.pk}/slet")
+
+    assert not Notice.objects.filter(pk=notice_a.pk).exists()
+    assert NoticeImage.objects.get().notice_id == notice_b.pk
+    assert stored.is_file()
+
+    # …and it is still tied to B, so deleting B now takes it, as for any other post.
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(f"{BOARD}{notice_b.pk}/slet")
+    assert not NoticeImage.objects.exists()
+    assert not stored.exists()
+
+
+def test_a_bulk_delete_keeps_an_image_a_surviving_post_shows(
+    client: Client, beboer: Resident, media_tmp: Path, django_capture_on_commit_callbacks: Callable
+) -> None:
+    notice_a, notice_b, image = _two_posts_sharing_an_image(client, beboer)
+    stored = media_tmp / image.file.name
+
+    with django_capture_on_commit_callbacks(execute=True):
+        Notice.objects.filter(pk=notice_a.pk).delete()
+
+    assert NoticeImage.objects.get().notice_id == notice_b.pk
+    assert stored.is_file()
+
+
+def test_bulk_deleting_every_post_that_shows_an_image_deletes_it(
+    client: Client, beboer: Resident, media_tmp: Path, django_capture_on_commit_callbacks: Callable
+) -> None:
+    """The hand-off never picks a post that is going in the same delete."""
+    _, _, image = _two_posts_sharing_an_image(client, beboer)
+    stored = media_tmp / image.file.name
+
+    with django_capture_on_commit_callbacks(execute=True):
+        Notice.objects.all().delete()
+
+    assert not NoticeImage.objects.exists()
+    assert not stored.exists()
+
+
+def test_the_sweep_keeps_an_upload_another_resident_posted(
+    client: Client,
+    beboer: Resident,
+    other: Resident,
+    media_tmp: Path,
+    django_capture_on_commit_callbacks: Callable,
+) -> None:
+    """Resident 1 uploads but never posts; resident 2 pastes the URL. Resident 2's post cannot claim it
+    at save time (see test_an_image_someone_else_uploaded_cannot_be_claimed), so the sweep must not
+    treat it as abandoned — it adopts it into the post that shows it."""
+    from django.core.management import call_command
+
+    client.force_login(beboer)
+    url = json.loads(client.post(BOARD + "billede", {"file": png()}).content)["url"]
+    client.force_login(other)
+    client.post(BOARD + "opret", {"category": Category.NYT, "body": f"![]({url})"})
+    stored = media_tmp / NoticeImage.objects.get().file.name
+
+    _a_week_later()
+    with django_capture_on_commit_callbacks(execute=True):
+        call_command("purge_notices")
+
+    assert NoticeImage.objects.get().notice_id == Notice.objects.get().pk
+    assert stored.is_file()
+
+
+def test_the_sweep_still_deletes_an_upload_shown_only_inside_a_code_fence(
+    client: Client, beboer: Resident, media_tmp: Path, django_capture_on_commit_callbacks: Callable
+) -> None:
+    """The body pre-filter matches the URL; the token walk is what decides, so a code sample is not
+    a reference and does not keep a file alive."""
+    from django.core.management import call_command
+
+    client.force_login(beboer)
+    url = json.loads(client.post(BOARD + "billede", {"file": png()}).content)["url"]
+    client.post(BOARD + "opret", {"category": Category.NYT, "body": f"```\n![]({url})\n```"})
+
+    _a_week_later()
+    with django_capture_on_commit_callbacks(execute=True):
+        call_command("purge_notices")
+
+    assert not NoticeImage.objects.exists()

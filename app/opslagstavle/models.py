@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F
 from django.db.models.base import ModelBase
 from django.db.models.signals import post_delete
@@ -88,6 +88,16 @@ class NoticeQuerySet(models.QuerySet["Notice"]):
         the paginator on every page — otherwise a pin would only be visible on page 1, which makes
         pinning pointless once the board is a few pages deep."""
         return self.filter(pinned_at__isnull=True).order_by("-created_at")
+
+    def delete(self) -> tuple[int, dict[str, int]]:
+        """Hand shared images to a surviving post first, so the CASCADE takes only the ones nothing
+        else shows (NET-124). Covers the admin's bulk action and any shell/feature bulk delete."""
+        from .images import hand_off  # images imports this module
+
+        with transaction.atomic(using=self.db):
+            ids = set(self.values_list("pk", flat=True))
+            hand_off(NoticeImage.objects.filter(notice_id__in=ids), leaving=ids)
+            return super().delete()
 
 
 class AuthoredByResident(models.Model):
@@ -220,6 +230,14 @@ class Notice(AuthoredByResident):
         # No title to name a post by any more, so identify it the way the board does: by who wrote
         # it. The pk keeps two posts from one person distinguishable in the admin changelist.
         return f"Opslag #{self.pk} af {self.author.full_name}"
+
+    def delete(self, using: str | None = None, keep_parents: bool = False) -> tuple[int, dict[str, int]]:
+        """See NoticeQuerySet.delete: an image another post still shows is handed over, not deleted."""
+        from .images import hand_off  # images imports this module
+
+        with transaction.atomic(using=using):
+            hand_off(self.images.all(), leaving={self.pk})
+            return super().delete(using=using, keep_parents=keep_parents)
 
     @property
     def is_pinned(self) -> bool:
