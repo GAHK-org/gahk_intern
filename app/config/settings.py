@@ -644,8 +644,10 @@ EMAIL_HOST_USER = os.environ.get("SMTP_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 EMAIL_PORT = int(os.environ.get("SMTP_PORT", "587"))
 # Port 465 = implicit TLS/SMTPS (e.g. one.com's send.one.com); 587 = STARTTLS. Django forbids both.
+# SMTP_STARTTLS=0 is for a plain local catcher only (Mailpit in docker-compose.yml, which `task dev`
+# points mail at); a real server is always reached over TLS, so leave it unset everywhere else.
 EMAIL_USE_SSL = EMAIL_PORT == 465
-EMAIL_USE_TLS = not EMAIL_USE_SSL
+EMAIL_USE_TLS = not EMAIL_USE_SSL and os.environ.get("SMTP_STARTTLS", "1") == "1"
 # Every mail goes out from MAIL_SENDER, a mailbox used for nothing but sending: SMTP_USER itself (one.com
 # refuses any From that is not the account or an alias of it, "550 5.7.1 [M9]"). A mail shows whose it
 # is by the name in front of the address (core.mail.sender) and sends replies to that group's own

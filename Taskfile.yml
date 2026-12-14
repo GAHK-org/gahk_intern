@@ -32,6 +32,10 @@ vars:
   # serve them the way production does instead of redirecting to S3. Set per server task rather than
   # in `env:` below so the tests keep exercising the redirect path. Gitignored; delete it to empty it.
   PHOTO_ALBUM_CACHE_DIR: '{{.ROOT_DIR}}/app/cache'
+  # Mailpit's published ports (docker-compose.yml), which the host-run servers send mail to and
+  # `task mail` points at. Set MAILPIT_SMTP_PORT / MAILPIT_UI_PORT in the shell to move them.
+  MAILPIT_SMTP_PORT: '{{.MAILPIT_SMTP_PORT | default "1025"}}'
+  MAILPIT_UI_PORT: '{{.MAILPIT_UI_PORT | default "8025"}}'
 
 env:
   DJANGO_DEBUG: '1'
@@ -55,6 +59,14 @@ tasks:
     dir: '{{.APP}}'
     env:
       PHOTO_ALBUM_CACHE_DIR: '{{.PHOTO_ALBUM_CACHE_DIR}}'
+      # Mail goes to Mailpit, as in `task dev` (docker-compose.yml's x-dev-mail): these win over app/.env.
+      EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+      SMTP_HOST: localhost
+      SMTP_PORT: '{{.MAILPIT_SMTP_PORT}}'
+      SMTP_STARTTLS: '0'
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      ALUMNEREGNING_SEND_MAIL: '1'
     cmds:
       - task: services:up
       - task: frontend:build
@@ -66,6 +78,14 @@ tasks:
     dir: '{{.APP}}'
     env:
       PHOTO_ALBUM_CACHE_DIR: '{{.PHOTO_ALBUM_CACHE_DIR}}'
+      # Mail goes to Mailpit, as in `task dev` (docker-compose.yml's x-dev-mail): these win over app/.env.
+      EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+      SMTP_HOST: localhost
+      SMTP_PORT: '{{.MAILPIT_SMTP_PORT}}'
+      SMTP_STARTTLS: '0'
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      ALUMNEREGNING_SEND_MAIL: '1'
       # So a breakpoint() left in the code stops in the IDE rather than dropping this terminal into
       # pdb, which fights the attached debugger for stdin. task debug:pdb is the other way round.
       PYTHONBREAKPOINT: debugpy.breakpoint
@@ -92,6 +112,14 @@ tasks:
     dir: '{{.APP}}'
     env:
       PHOTO_ALBUM_CACHE_DIR: '{{.PHOTO_ALBUM_CACHE_DIR}}'
+      # Mail goes to Mailpit, as in `task dev` (docker-compose.yml's x-dev-mail): these win over app/.env.
+      EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+      SMTP_HOST: localhost
+      SMTP_PORT: '{{.MAILPIT_SMTP_PORT}}'
+      SMTP_STARTTLS: '0'
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      ALUMNEREGNING_SEND_MAIL: '1'
       PYTHONBREAKPOINT: pdb.set_trace
     cmds:
       - task: services:up
@@ -229,12 +257,12 @@ tasks:
     cmds: ['docker compose exec mariadb mariadb -ugahk -pgahk gahk_dk']
 
   services:up:
-     desc: Start Postgres, S3, Celery worker, and Beat (use `db:up` for MariaDB ETL too)
-     cmds: ['docker compose --profile docker up -d postgres s3 s3-init worker beat']
+     desc: Start Postgres, S3, Mailpit, Celery worker, and Beat (use `db:up` for MariaDB ETL too)
+     cmds: ['docker compose --profile docker up -d postgres s3 s3-init mailpit worker beat']
 
   services:down:
-     desc: Stop Postgres, S3, Celery worker, and Beat
-     cmds: ['docker compose --profile docker stop postgres s3 s3-init worker beat']
+     desc: Stop Postgres, S3, Mailpit, Celery worker, and Beat
+     cmds: ['docker compose --profile docker stop postgres s3 s3-init mailpit worker beat']
 
   s3:up:
     desc: Start the local S3 (SeaweedFS) alone (S3-compatible object storage standing in for Hetzner locally)
@@ -248,6 +276,12 @@ tasks:
     desc: Print the local S3 file-browser URL (SeaweedFS filer UI)
     cmds:
       - 'echo "http://localhost:8888/buckets/  (no login; S3 API on :9000, key: gahkdev / secret: gahkdevsecret)"'
+    silent: true
+
+  mail:
+    desc: Print the Mailpit URL, where every mail the dev app sends ends up
+    cmds:
+      - 'echo "http://localhost:{{.MAILPIT_UI_PORT}}/  (no login; SMTP on localhost:{{.MAILPIT_SMTP_PORT}})"'
     silent: true
 
   dev:
