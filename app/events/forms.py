@@ -95,7 +95,8 @@ class EventForm(forms.ModelForm):
             "rsvp_deadline_at",
         ]
         widgets = {
-            "description": forms.Textarea(attrs={"rows": 6, "data-mentionable": ""}),
+            # The visual editor (frontend/src/post-editor.ts); the description stays Markdown.
+            "description": forms.Textarea(attrs={"rows": 6, "data-mentionable": "", "data-post-editor": ""}),
             "starts_at": LocalDateTimeInput(),
             "ends_at": LocalDateTimeInput(),
             "rsvp_deadline_at": LocalDateTimeInput(),
