@@ -42,11 +42,12 @@ from audit.models import AuditChange, AuditEntity, AuditEvent
 from calendars.demo import seed as seed_calendars
 from calendars.models import CalendarSubscription
 from cms.demo import history as cms_history
+from cms.demo import seed as seed_cms_pictures
+from cms.models import CmsImage, NewsItem, Page, PageVersion, PylonEvent
 
 # CmsEvent, never Event: the internal events app has one of the same name, and both are seeded
 # here. See events.models on the three-way collision.
 from cms.models import Event as CmsEvent
-from cms.models import NewsItem, Page, PageVersion, PylonEvent
 from core.demo import seed as seed_mail
 from core.models import Cleaning, OutgoingMail, Room, WorkerJobLog, Workgroup
 from core.worker_jobs_demo import seed as seed_worker_jobs
@@ -161,6 +162,8 @@ WIPE_ORDER: list[type[models.Model]] = [
     PageVersion,
     Page,
     NewsItem,
+    # Its post_delete signal removes the file too, so the library does not pile up across re-seeds.
+    CmsImage,
     CmsEvent,
     PylonEvent,
     DailyVisitCount,
@@ -255,6 +258,8 @@ class Command(BaseCommand):
         self._seed_oelkaelder(residents)
         self._seed_admissions(residents)
         self._seed_cms()
+        # After the pages: puts its pictures into two of them.
+        seed_cms_pictures(residents, self.now, self.rng)
         self._seed_room_conditions(rooms, residents)
         self._seed_kvotient(residents, rooms)
         self._seed_stats()
