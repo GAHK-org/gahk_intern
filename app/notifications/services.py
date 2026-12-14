@@ -6,7 +6,9 @@ resident's own settings:
 
   * whether they get an in-app row, a push, both or neither (NotificationPreference, per category);
   * whether the push vibrates (NotificationSettings plus the category's vibrate toggle);
-  * how long it lives (the TTL, also handed to the push service so a stale push is dropped there).
+  * how long it lives (the TTL, also handed to the push service so a stale push is dropped there):
+    the caller's `expires_at` if it brings one, else its category's `lifetime` (categories,
+    "Lifetimes").
 
 KRITISK overrides every setting: the in-app row (where the category has one) and the push both go
 out, vibrating. That is what the level is for, and the only reason an administrator would pick it.
@@ -41,19 +43,19 @@ from . import categories, live
 from .categories import Importance
 from .models import Notification, NotificationPreference, NotificationSettings
 
-# The TTL of anything that does not bring its own. A Den Hurtige message brings its expiry.
-DEFAULT_TTL = datetime.timedelta(days=7)
+# The TTL of anything whose category does not set its own. A Den Hurtige message brings its expiry.
+DEFAULT_TTL = categories.DEFAULT_LIFETIME
 
 
-def _default_expiry(now: datetime.datetime) -> datetime.datetime:
-    """`now` plus DEFAULT_TTL as elapsed time: exactly seven times 24 hours.
+def _default_expiry(now: datetime.datetime, category: categories.Category) -> datetime.datetime:
+    """`now` plus the category's lifetime as elapsed time: "7 days" is exactly seven times 24 hours.
 
     `now` is local time (core.clock.current_datetime), and Python adds a timedelta to an aware
     datetime on the wall clock. Across a change to or from summer time "+7 days" would then be an
     hour more or less than seven days — longer than the TTL handed to the push service. In UTC there
     is no such change.
     """
-    return now.astimezone(datetime.UTC) + DEFAULT_TTL
+    return now.astimezone(datetime.UTC) + category.lifetime
 
 
 # How many actors a grouped row remembers. Only the first two are ever named; the rest are a count,
@@ -192,7 +194,7 @@ def notify(
     cat = categories.get(category)
     level = Importance(importance or cat.importance)
     now = current_datetime()
-    expires_at = expires_at or _default_expiry(now)
+    expires_at = expires_at or _default_expiry(now, cat)
     if expires_at <= now:
         return 0
     ids = [rid for rid in _ids(recipients) if rid != exclude]
@@ -286,7 +288,7 @@ def notify_grouped(
     cat = categories.get(category)
     level = Importance(importance or cat.importance)
     now = current_datetime()
-    expires_at = expires_at or _default_expiry(now)
+    expires_at = expires_at or _default_expiry(now, cat)
     if expires_at <= now:
         return None
 
@@ -381,7 +383,7 @@ def notify_collected(
     cat = categories.get(category)
     level = Importance(importance or cat.importance)
     now = current_datetime()
-    expires_at = _default_expiry(now)
+    expires_at = _default_expiry(now, cat)
     ids = [rid for rid in _ids(recipients) if rid != exclude]
     if not ids:
         return 0

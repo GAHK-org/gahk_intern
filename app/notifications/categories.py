@@ -17,6 +17,21 @@ features that share a category:
     category takes the in-app toggle off the settings page and the row out of the dropdown.
   * **Default importance.** A caller may raise it for one notification (an event that was cancelled
     matters more than one that was created), but the category says what is normal.
+  * **Default lifetime** — how long a notification lives when its caller brings no expiry of its own
+    (see "Lifetimes" below).
+
+LIFETIMES. A notification should last as long as what it is about, not a flat week. Each category
+has a `lifetime`; services.notify uses it whenever the call site passes no `expires_at`:
+
+  * **Mentions: 2 days.** "Anders nævnte dig" is news today and noise next week. (A mention in a
+    time-limited Den Hurtige message still lives exactly as long as the message.)
+  * **Calls for action (`*.approvals`): 30 days**, the longest a request can stay open
+    (gahkflix.models.REQUEST_TTL, photo_album.models.PURGE_AFTER). They must not expire before they
+    are decided. Marking them done when they are decided is NET-57's (PR #550).
+  * **Events:** the new-event, change and waiting-list notices carry the event's own end
+    (events.services passes it), so they last until the event is over — a week is too short for an
+    event in a month, and far too long for one tonight. Their `lifetime` is only the fallback.
+  * **Everything else: 7 days** (`DEFAULT_LIFETIME`), as before.
 
 **Before adding a category**, check that a resident would actually want to switch it off on its own.
 The settings page is a table every resident scrolls; every leaf is another row of toggles. A new
@@ -34,6 +49,7 @@ So a feature does *not* get its own group just because it is a feature: a notice
 was deleted is `general`, not a new "Søg værelse" group.
 """
 
+import datetime
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -64,6 +80,15 @@ IMPORTANCE_LABELS = {
 
 IMPORTANCE_CHOICES = [(int(level), label) for level, label in IMPORTANCE_LABELS.items()]
 
+# How long a notification lives when neither its category nor its caller says otherwise.
+DEFAULT_LIFETIME = datetime.timedelta(days=7)
+# A mention is news for a day or two.
+MENTION_LIFETIME = datetime.timedelta(days=2)
+# A call for action lives as long as its request can stay open (gahkflix.models.REQUEST_TTL,
+# photo_album.models.PURGE_AFTER), so it never expires before it is decided. Not imported from
+# there: this is a leaf module, and those import notifications.
+CALL_FOR_ACTION_LIFETIME = datetime.timedelta(days=30)
+
 
 @dataclass(frozen=True)
 class Category:
@@ -78,6 +103,8 @@ class Category:
     # Whether the resident may turn the in-app row off. False for what the house itself says (system
     # and general): those are few, and the list is where somebody who has push off still sees them.
     in_app_optional: bool = True
+    # How long a notification lives when its caller passes no `expires_at`. See "Lifetimes" above.
+    lifetime: datetime.timedelta = DEFAULT_LIFETIME
 
 
 # Display order. System and general last: they are rare and cannot be turned off in-app, so the
@@ -222,6 +249,7 @@ def _build() -> tuple[Category, ...]:
             "Ændringer og sletninger, som en administrator skal godkende.",
             importance=Importance.HOEJ,
             in_app_optional=False,
+            lifetime=CALL_FOR_ACTION_LIFETIME,
         ),
         Category(
             GAHKFLIX_DRAFTS,
@@ -236,6 +264,7 @@ def _build() -> tuple[Category, ...]:
             "photo_album",
             "Uploads og nye albummer, der venter på godkendelse, og en daglig påmindelse om dem, der stadig venter. Til Fotogruppen.",
             in_app_optional=False,
+            lifetime=CALL_FOR_ACTION_LIFETIME,
         ),
         Category(
             MENTIONS,
@@ -243,6 +272,7 @@ def _build() -> tuple[Category, ...]:
             "mentions",
             "Når nogen nævner dig eller din embedsgruppe med @ i et opslag, en kommentar, Den Hurtige, en begivenhed eller en reparation.",
             importance=Importance.HOEJ,
+            lifetime=MENTION_LIFETIME,
         ),
         Category(
             SYSTEM,
