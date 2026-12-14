@@ -705,20 +705,13 @@ class Command(BaseCommand):
             ("faciliteter/kokken", "Køkkenet", "<p>Fælleskøkkenet på hver gang.</p>"),
             ("legater", "Legater", "<p>Legater til alumner.</p>"),
             ("kontakt", "Kontakt", "<p>Skriv til os.</p>"),
-            (
-                "optagelse",
-                "Optagelse",
-                (
-                    '<p>Sådan søger du ind.</p><ul><li><a href="/optagelse/ansoeg">Anmod om rundvisning</a></li>'
-                    '<li><a href="/optagelse/fremlej">Ansøg om fremleje</a></li></ul>'
-                ),
-            ),
             ("arkiv/gammel-side", "En side uden for menuen", "<p>Kun med et direkte link.</p>"),
         ]
         for slug, header, body in pages:
             Page.objects.update_or_create(
                 slug=slug, defaults={"header": header, "body": body, "menu_category": 1}
             )
+        self._seed_admissions_page()
         for _ in range(6):
             NewsItem.objects.create(
                 title=self.fake.sentence(nb_words=6),
@@ -737,6 +730,49 @@ class Command(BaseCommand):
         PylonEvent.objects.create(
             title="Arkiveret begivenhed", description="(migreret)", starts_on=today - timedelta(days=400)
         )
+
+    def _seed_admissions_page(self) -> None:
+        """/optagelse, the admissions page type (cms.page_types): its texts are fields, not a body.
+
+        With the history the migration (cms 0014) leaves on a real database:
+          * "Før siden fik faste felter": the page as one body, no fields. Restoring it leaves the
+            fields alone with a warning, which only such a version shows;
+          * "Faste felter som den gamle optagelsesside": the first fields.
+        The editors' changes since (an HTML text and a plain one, so the history and the change log
+        each show a text diff and a before -> after) are part of the made-up history, cms.demo.
+        """
+        from cms.services import snapshot_page
+
+        old_body = (
+            '<p>Sådan søger du ind.</p><ul><li><a href="/optagelse/ansoeg">Anmod om rundvisning</a></li>'
+            '<li><a href="/optagelse/fremlej">Ansøg om fremleje</a></li></ul>'
+        )
+        first_fields = {
+            "intro": "<p>Vil du bo her, skal du først på en <strong>rundvisning</strong>.</p>",
+            "criteria": (
+                "<h2>Kriterier for at søge ind</h2><p>Studerende fra 3. semester.</p>"
+                "<h2>Husleje</h2><p>Pt. <strong>5.616 kr. pr. måned</strong> med fuld madordning.</p>"
+                "<h2>Sprog</h2><p>Dansktalende.</p><p><em>We prefer Danish-speaking applicants.</em></p>"
+            ),
+            "quote": "«Valget skal træffes under hensyn til vidnesbyrd, flid, begavelse og trang.»",
+            "quote_by": "Gustav Adolph Hagemann",
+        }
+        page, _ = Page.objects.update_or_create(
+            slug="optagelse",
+            defaults={
+                "header": "Optagelse",
+                "body": old_body,
+                "menu_category": 1,
+                "page_type": "",
+                "fields": {},
+            },
+        )
+        migrated_at = self.now - timedelta(days=40)
+        versions = [snapshot_page(page, None, note="Før siden fik faste felter")]
+        page.page_type, page.fields, page.body = "admissions", first_fields, ""
+        page.save()
+        versions.append(snapshot_page(page, None, note="Faste felter som den gamle optagelsesside"))
+        PageVersion.objects.filter(pk__in=[v.pk for v in versions]).update(created_at=migrated_at)
 
     # ------------------------------------------------------ room conditions
     def _seed_room_conditions(self, rooms: list[Room], residents: list[Resident]) -> None:
