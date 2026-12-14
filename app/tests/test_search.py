@@ -301,6 +301,20 @@ def test_website_pages_only_for_its_editors(beboer: Resident, make_resident: Mak
     assert hit_titles(editor, "faciliteter", "website") == ["Faciliteter"]
 
 
+def test_a_page_in_the_hjemmeside_bin_is_not_found(make_resident: MakeResident) -> None:
+    """Search reads Page.objects, whose default manager leaves the bin out (cms.models.Binnable)."""
+    from cms import bin as cms_bin
+
+    Page.objects.create(slug="faciliteter", header="Faciliteter")
+    binned = Page.objects.create(slug="faciliteter/vaskeri", header="Faciliteter: vaskeriet")
+    editor = make_resident(email="pr@gahk.dk", roles=(Role.PR,))
+    cms_bin.put_in_bin(binned, editor)
+    assert hit_titles(editor, "faciliteter", "website") == ["Faciliteter"]
+
+    cms_bin.restore(binned, editor)
+    assert hit_titles(editor, "faciliteter", "website") == ["Faciliteter", "Faciliteter: vaskeriet"]
+
+
 # --- the dropdown ------------------------------------------------------------------------------------
 
 
