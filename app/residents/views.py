@@ -34,7 +34,7 @@ from .models import (
     active_period,
     next_period,
 )
-from .permissions import current_resident, effective_roles, role_required
+from .permissions import current_resident, effective_roles, request_has_role, role_required
 
 logger = logging.getLogger(__name__)
 
@@ -256,8 +256,9 @@ def edit_resident(request: HttpRequest, pk: int) -> HttpResponse | HttpResponseR
     """Indstilling edits a resident's core data (name, e-mail, phone, dates, studie, fylgje). Room,
     embedsgruppe and rengøring are per-month and stay on the next-month list editor."""
     resident = get_object_or_404(Resident, pk=pk)
+    lock_email = _email_locked(request, resident)
     if request.method == "POST":
-        form = ResidentEditForm(request.POST, instance=resident)
+        form = ResidentEditForm(request.POST, instance=resident, lock_email=lock_email)
         if form.is_valid():
             with trail.event("residents.resident.updated", subject=resident, only_if_changed=True):
                 form.save()
@@ -268,8 +269,23 @@ def edit_resident(request: HttpRequest, pk: int) -> HttpResponse | HttpResponseR
             return redirect("directory")
         messages.error(request, "Ret fejlene og prøv igen.")
     else:
-        form = ResidentEditForm(instance=resident)
+        form = ResidentEditForm(instance=resident, lock_email=lock_email)
     return render(request, "alumneliste/edit_resident.html", {"form": form, "resident": resident})
+
+
+def _email_locked(request: HttpRequest, resident: Resident) -> bool:
+    """Whether the editor may not change this resident's e-mail. The e-mail is the login name and the
+    password-reset address, so whoever sets it can take the account over: only an administrator may
+    change it on a superuser or administrator account. That includes an administrator assignment for
+    a coming month: the account becomes all-access when the month starts."""
+    if request_has_role(request, Role.ADMINISTRATOR):
+        return False
+    if resident.is_superuser:
+        return True
+    year, month = active_period()
+    return resident.role_assignments.filter(
+        Q(year__gt=year) | Q(year=year, month__gte=month), role=Role.ADMINISTRATOR
+    ).exists()
 
 
 def _iso(d: date | None) -> str:
