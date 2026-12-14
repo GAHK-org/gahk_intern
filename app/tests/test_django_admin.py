@@ -19,7 +19,7 @@ EXCEPTIONS = {
     "core.cleaning": (True, True, False),
     "photo_album.tag": (True, True, True),
     "gahkflix.tag": (True, True, True),
-    "residents.account": (False, True, False),  # is_active and is_kitchen only
+    "residents.account": (False, True, False),  # is_active only
     "events.rsvp": (False, True, False),  # answered_at only
     "opslagstavle.noticeimage": (False, True, False),  # notice only
     "admissions.application": (False, False, True),
@@ -96,9 +96,7 @@ def test_every_admin_page_opens(superuser: Account, administrator: Account) -> N
 
 
 @pytest.mark.django_db
-def test_an_account_change_only_touches_the_two_switches(
-    administrator: Account, make_resident: Callable
-) -> None:
+def test_an_account_change_only_touches_its_switch(administrator: Account, make_resident: Callable) -> None:
     target = make_resident(email="target@gahk.dk", first_name="Tove")
     c = Client()
     c.force_login(administrator)
@@ -106,16 +104,16 @@ def test_an_account_change_only_touches_the_two_switches(
 
     page = c.get(url).content.decode()
     assert target.password not in page
-    assert 'name="is_active"' in page and 'name="is_kitchen"' in page
+    assert 'name="is_active"' in page
     assert 'name="is_superuser"' not in page and 'name="first_name"' not in page
 
     response = c.post(
         url,
-        {"is_kitchen": "on", "is_superuser": "on", "is_staff": "on", "first_name": "Ændret"},
+        {"is_superuser": "on", "is_staff": "on", "first_name": "Ændret"},
     )
     assert response.status_code == 302
     target.refresh_from_db()
-    assert not target.is_active and target.is_kitchen
+    assert not target.is_active
     assert not target.is_superuser and not target.is_staff and target.first_name == "Tove"
 
 

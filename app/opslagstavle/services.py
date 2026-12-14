@@ -48,12 +48,12 @@ def comment_url(comment: "NoticeComment") -> str:
     return f"{notice_url(comment.notice)}#kommentar-{comment.pk}"
 
 
-def _can_open(resident: "Account") -> bool:
-    """Whether this resident can still open the board (rollout gate, or moved out). The kitchen
-    account is not in everyone(), but can always open its own posts and the threads under them."""
-    if resident.is_kitchen:
-        return resident.is_active
-    return access.allowed_residents(services.everyone()).filter(pk=resident.pk).exists()
+def _can_open(account: "Account") -> bool:
+    """Whether this account can still open the board (rollout gate, or moved out). The kitchen staff
+    are not in everyone(), but can always open their own posts and the threads under them."""
+    if services.kitchen().filter(pk=account.pk).exists():
+        return True
+    return access.allowed_residents(services.everyone()).filter(pk=account.pk).exists()
 
 
 def _author_can_open(notice: "Notice") -> bool:
