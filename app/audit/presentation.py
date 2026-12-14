@@ -64,6 +64,9 @@ DETAIL_LABELS = {
     "date_from": "Fra",
     "date_to": "Til",
     "count": "Antal",
+    "approved": "Godkendt",
+    "rejected": "Afvist",
+    "note": "Besked",
 }
 
 
