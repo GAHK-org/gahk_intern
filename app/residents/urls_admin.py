@@ -14,8 +14,9 @@ app_name = "siteadmin"
 urlpatterns = [
     path("", views_admin.home, name="home"),
     path("worker-jobs", views_admin.worker_jobs, name="worker_jobs"),
-    # Before the job page, whose <task_id> would take "live" too.
+    # Before the job page, whose <task_id> would take "live" and "kalender" too.
     path("worker-jobs/live", views_admin.worker_jobs_live, name="worker_jobs_live"),
+    path("worker-jobs/kalender", views_admin.worker_schedule_calendar, name="worker_schedule_calendar"),
     path("worker-jobs/<str:task_id>", views_admin.worker_job_detail, name="worker_job_detail"),
     path("mails", mail_admin.mails, name="mails"),
     path("mails/live", mail_admin.mails_live, name="mails_live"),
