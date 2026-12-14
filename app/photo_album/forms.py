@@ -194,3 +194,19 @@ class SystemSidecarDatesForm(ZipAlbumImportForm):
     """The import script's sidecars for an album already imported, paths relative to `album`."""
 
     album = forms.CharField(max_length=140, validators=[validate_album_name])
+
+
+class DeletionRequestForm(forms.Form):
+    """`Anmod om sletning` on an item of a locked album (photo_album.deletion_requests)."""
+
+    reason = forms.CharField(
+        label="Hvorfor skal det slettes?",
+        max_length=1000,
+        widget=forms.Textarea(attrs={"rows": 4}),
+        error_messages={"required": "Skriv, hvorfor mediet skal slettes."},
+    )
+
+
+class DeletionVoteForm(forms.Form):
+    decision = forms.ChoiceField(choices=[("approve", "Godkend"), ("reject", "Afvis")])
+    comment = forms.CharField(max_length=255, required=False, label="Kommentar (valgfri)")

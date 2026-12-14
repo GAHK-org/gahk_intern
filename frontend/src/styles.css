@@ -2419,6 +2419,17 @@
    .approval-request-title { overflow-wrap:anywhere; }
    .approval-request-meta { color:var(--muted); font-size:13px; }
    .approval-request-error, .approval-warning { color:var(--neg); font-size:13px; }
+   /* Requests to delete media of a locked album (deletion_request*.html), and their list on the approvals page. */
+   .approval-section { margin:22px 0 6px; font-size:18px; }
+   .album-viewer [data-gallery-deletion-request], .album-viewer [data-gallery-menu-deletion-request] { margin-top:10px; }
+   .album-viewer [data-gallery-deletion-request][hidden], .album-viewer [data-gallery-menu-deletion-request][hidden] { display:none; }
+   .deletion-request-card { display:flex; flex-wrap:wrap; align-items:flex-start; gap:20px; }
+   .deletion-request-card > div { flex:1 1 300px; min-width:0; }
+   .deletion-request-picture { display:block; width:220px; max-width:100%; height:auto; border-radius:8px; background:var(--sunken); }
+   .deletion-request-reason { margin:10px 0; padding:8px 12px; border-left:3px solid var(--brass); white-space:normal; overflow-wrap:anywhere; }
+   .deletion-request-votes { margin:10px 0; padding-left:18px; }
+   .deletion-request-form { display:grid; gap:8px; margin-top:14px; }
+   .deletion-request-form textarea, .deletion-request-form input[type="text"] { width:100%; box-sizing:border-box; }
    .approval-clash { padding:8px 10px; border:1px solid var(--warn-line); border-radius:6px; background:var(--warn-bg); color:var(--brass-ink); font-size:13px; }
    .approval-warning { border-color:var(--neg-line); background:var(--neg-bg); }
    .approval-album { display:grid; gap:10px; max-width:640px; }

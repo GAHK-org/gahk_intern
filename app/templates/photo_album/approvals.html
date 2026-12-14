@@ -9,6 +9,25 @@
 			<p class="album-subtitle">Uploads og nye albummer fra beboere uden for Fotogruppen, ét pr. beboer og album. Det, der ikke er godkendt efter 30 dage, slettes.</p>
 		</div>
 	</header>
+	{% if may_decide_deletions %}
+	<h2 class="approval-section">Anmodninger om sletning</h2>
+	<p class="album-subtitle">Medier i låste albummer, som en beboer vil have slettet. Godkendt lægges mediet i papirkurven i 30 dage. En anmodning udløber efter 30 dage.</p>
+	<ul class="approval-requests">
+	{% for change in deletion_requests %}
+		<li><a class="approval-request" href="{% url 'photo_album:deletion_request' change.pk %}">
+			<span class="approval-request-covers" aria-hidden="true">{% if change.media.has_derivatives %}<img src="{{ change.media.thumbnail.url }}" alt="" loading="lazy">{% else %}<span></span>{% endif %}</span>
+			<span class="approval-request-body">
+				<span class="approval-request-title"><strong>{{ change.requested_by.full_name }}</strong> <span class="muted">vil have slettet et medie fra</span> <strong>{{ change.media.album.name }}</strong> <span class="muted">i {{ change.media.album.folder }}</span></span>
+				<span class="approval-request-meta">“{{ change.reason|truncatechars:120 }}” · venter fra {{ change.created_at|date:"j. F" }} · udløber {{ change.expires_at|date:"j. F" }}</span>
+			</span>
+		</a></li>
+	{% empty %}
+		<li class="album-empty">Der er ingen anmodninger om sletning.</li>
+	{% endfor %}
+	</ul>
+	{% endif %}
+	{% if may_approve %}
+	{% if may_decide_deletions %}<h2 class="approval-section">Uploads og nye albummer</h2>{% endif %}
 	<ul class="approval-requests">
 	{% for pending in requests %}
 		<li><a class="approval-request" href="{% url 'photo_album:approval' pending.album.pk pending.uploader_pk %}">
@@ -23,5 +42,6 @@
 		<li class="album-empty">Der venter ikke noget på godkendelse.</li>
 	{% endfor %}
 	</ul>
+	{% endif %}
 </section>
 {% endblock %}

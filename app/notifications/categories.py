@@ -234,7 +234,7 @@ def _build() -> tuple[Category, ...]:
             PHOTO_ALBUM_APPROVALS,
             "Godkendelser",
             "photo_album",
-            "Uploads og nye albummer, der venter på godkendelse, og en daglig påmindelse om dem, der stadig venter. Til Fotogruppen.",
+            "Uploads og nye albummer, der venter på godkendelse, med en daglig påmindelse om dem, der stadig venter (til Fotogruppen), og anmodninger om at slette medier fra låste albummer (til dem, der afgør dem).",
             in_app_optional=False,
         ),
         Category(

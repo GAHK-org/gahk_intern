@@ -4,9 +4,9 @@ exception: the album never removes or renames one, so administrators do it here.
 
 from django.contrib import admin
 
-from core.admin import ReadOnlyAdmin
+from core.admin import ReadOnlyAdmin, ReadOnlyTabularInline
 
-from .models import Album, Media, MediaView, Tag
+from .models import Album, Media, MediaDeletionRequest, MediaDeletionVote, MediaView, Tag
 
 
 @admin.register(Album)
@@ -32,3 +32,17 @@ class TagAdmin(admin.ModelAdmin):
 @admin.register(MediaView)
 class MediaViewAdmin(ReadOnlyAdmin):
     list_display = ("media", "resident", "count", "last_viewed_at")
+
+
+class MediaDeletionVoteInline(ReadOnlyTabularInline):
+    model = MediaDeletionVote
+    fields = ("voter", "group", "approve", "comment", "created_at")
+
+
+@admin.register(MediaDeletionRequest)
+class MediaDeletionRequestAdmin(ReadOnlyAdmin):
+    """Requests to delete media of locked albums, and who decided them — for the record."""
+
+    list_display = ("media", "requested_by", "state", "created_at", "decided_at")
+    list_filter = ("state",)
+    inlines = (MediaDeletionVoteInline,)

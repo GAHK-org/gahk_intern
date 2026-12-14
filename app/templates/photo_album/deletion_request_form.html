@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Anmod om sletning | Fotoalbum{% endblock %}
+{% block content %}
+{% comment %}`Anmod om sletning` on an item of a locked album (photo_album.deletion_requests).{% endcomment %}
+<section class="album-detail deletion-request">
+	<header class="album-heading">
+		<div>
+			<nav class="album-breadcrumbs" aria-label="Albumsti"><a class="album-back" href="{% url 'photo_album:index' %}">Fotoalbum</a><a class="album-back" href="{% url 'photo_album:detail' media.album_id %}">{{ media.album.name }}</a></nav>
+			<h1>Anmod om sletning</h1>
+			<p class="album-subtitle">{{ media.album.display_path|join:" › " }} i {{ media.album.folder }} er låst, så mediet kan kun slettes, hvis {% for group in groups %}{% if not forloop.first %}{% if forloop.last %} og {% else %}, {% endif %}{% endif %}{{ group.label }}{% endfor %} godkender det. Godkendt ligger det 30 dage i papirkurven, hvor Fotogruppen kan gendanne det, før det slettes helt.</p>
+		</div>
+	</header>
+	<div class="card deletion-request-card">
+		{% if media.has_derivatives %}<img class="deletion-request-picture" src="{{ media.thumbnail.url }}" alt="{{ media.title }}">{% endif %}
+		<div>
+			<p><strong>{{ media.title }}</strong></p>
+			<p class="muted">Uploadet af {{ media.requested_by.full_name }}, {{ media.added_at|date:"j. F Y" }}</p>
+			<form method="post" class="deletion-request-form">
+				{% csrf_token %}
+				{% if form.non_field_errors %}<p class="approval-warning" role="alert">{{ form.non_field_errors|join:" " }}</p>{% endif %}
+				<label for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>
+				{{ form.reason }}
+				{% if form.reason.errors %}<p class="approval-warning" role="alert">{{ form.reason.errors|join:" " }}</p>{% endif %}
+				<div class="approval-buttons">
+					<button class="btn" type="submit">Send anmodningen</button>
+					<a class="btn-link" href="{% url 'photo_album:detail' media.album_id %}?media={{ media.pk }}">Annuller</a>
+				</div>
+			</form>
+		</div>
+	</div>
+</section>
+{% endblock %}
