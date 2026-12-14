@@ -23,6 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from core import drafts
 from core.clock import current_date, current_datetime
 from core.comment_threads import comments_with_reactions, reply_parent, threads
 from core.danish import MONTHS, WEEKDAYS_SHORT
@@ -426,15 +427,20 @@ def toggle_comment_reaction(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
+def _draft(event: Event | None) -> dict[str, str]:
+    """The form's draft scope, for its template (core/drafts.py, frontend/src/drafts.ts)."""
+    return {"draft_scope": drafts.scope("events", event)}
+
+
 @access.access_required
 def create(request: HttpRequest) -> HttpResponse:
     resident = current_resident(request)
     if request.method != "POST":
-        return render(request, "events/form.html", {"form": EventForm(organiser=resident)})
+        return render(request, "events/form.html", {"form": EventForm(organiser=resident), **_draft(None)})
 
     form = EventForm(request.POST, request.FILES, organiser=resident)
     if not form.is_valid():
-        return render(request, "events/form.html", {"form": form})
+        return render(request, "events/form.html", {"form": form, **_draft(None)})
 
     event = form.save(commit=False)
     event.organiser = resident
@@ -444,6 +450,7 @@ def create(request: HttpRequest) -> HttpResponse:
     services.sync_invites(event, list(form.cleaned_data["invitees"]), invited_by=resident)
     mentioned = services.notify_mentions_in_description(event, resident)
     services.notify_new_event(event, skip=mentioned)
+    drafts.submitted(request, drafts.scope("events"))
     messages.success(request, "Begivenheden er oprettet.")
     return redirect("events:detail", pk=event.pk)
 
@@ -458,7 +465,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
         return render(
             request,
             "events/form.html",
-            {"form": EventForm(instance=event, organiser=event.organiser), "event": event},
+            {"form": EventForm(instance=event, organiser=event.organiser), "event": event, **_draft(event)},
         )
 
     # Snapshot BEFORE binding: a ModelForm mutates its instance in place on validation, so "the
@@ -468,7 +475,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
     old_description = event.description
     form = EventForm(request.POST, request.FILES, instance=event, organiser=event.organiser)
     if not form.is_valid():
-        return render(request, "events/form.html", {"form": form, "event": event})
+        return render(request, "events/form.html", {"form": form, "event": event, **_draft(event)})
 
     updated = form.save(commit=False)
     updated.edited_at = current_datetime()
@@ -483,6 +490,7 @@ def edit(request: HttpRequest, pk: int) -> HttpResponse:
     services.sync_invites(updated, list(form.cleaned_data["invitees"]), invited_by=current_resident(request))
     services.notify_mentions_in_description(updated, current_resident(request), old_description)
     live.event_changed(updated.pk)
+    drafts.submitted(request, drafts.scope("events", event))
     messages.success(request, "Begivenheden er opdateret.")
     return redirect("events:detail", pk=event.pk)
 

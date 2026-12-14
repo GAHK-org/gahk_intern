@@ -18,7 +18,13 @@
     enctype is load-bearing: without it the browser posts the filename as text and the image is
     silently lost, which no server-side test would otherwise notice.
   {% endcomment %}
-  <form method="post" enctype="multipart/form-data" class="event-form card-flat card-pad">
+  {% comment %}
+    data-draft*: the draft this form keeps in the author's browser while it is written, so a reload
+    or a closed tab loses nothing (frontend/src/drafts.ts, core/drafts.py).
+  {% endcomment %}
+  <form method="post" enctype="multipart/form-data" class="event-form card-flat card-pad"
+        data-draft="{{ draft_scope }}" data-draft-user="{{ user.pk }}" data-draft-noun="begivenheden"
+        {% if form.is_bound %}data-draft-bound{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}
 
@@ -68,8 +74,9 @@
 
     <div class="event-form-actions">
       <button type="submit" class="btn">{% if event %}Gem{% else %}Opret{% endif %}</button>
-      <a class="btn btn-secondary"
+      <a class="btn btn-secondary" data-draft-discard
          href="{% if event %}{% url 'events:detail' event.pk %}{% else %}{% url 'events:index' %}{% endif %}">Annullér</a>
+      <span class="muted text-sm" data-draft-status aria-live="polite"></span>
     </div>
   </form>
 {% endblock %}

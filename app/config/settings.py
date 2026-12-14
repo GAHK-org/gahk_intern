@@ -148,6 +148,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.navigation",
                 "core.back_navigation.rendered",
+                "core.drafts.done",
                 "notifications.context_processors.notifications",
             ],
         },

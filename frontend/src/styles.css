@@ -244,6 +244,11 @@
   .card-head a { font-size:13px; font-weight:600; color:var(--green-700); text-decoration:none; }
   .card-head a:hover { text-decoration:underline; }
   .card-pad { padding:16px 18px; }
+  /* A recovered draft's note at the top of its form (drafts.ts). */
+  .draft-banner { margin:0 0 16px; padding:12px 14px; border:1px solid var(--warn-line); border-radius:10px;
+    background:var(--warn-bg); color:var(--brass-ink); box-shadow:none; }
+  .draft-banner p { margin:0 0 10px; }
+  .draft-banner-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .quick { display:flex; flex-direction:column; gap:8px; }
   .quick a { display:flex; align-items:center; gap:11px; border:1px solid var(--border); border-radius:9px; padding:11px 13px; font-weight:600; font-size:14px; background:var(--surface-2); text-decoration:none; color:var(--ink); }
   .quick a:hover { border-color:var(--green-100); background:var(--green-050); color:var(--green-700); }
