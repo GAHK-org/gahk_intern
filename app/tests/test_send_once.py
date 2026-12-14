@@ -170,6 +170,32 @@ def test_tokens_are_kept_a_day(client: Client, me: Resident) -> None:
     assert not SentForm.objects.filter(pk=old.pk).exists()
 
 
+def test_a_reply_from_the_composer_arriving_twice_is_saved_once_and_both_say_stored(
+    client: Client, me: Resident
+) -> None:
+    """The feed's composer answers a message by fetch (feed.ts sendReply) and clears its box on a 201.
+    A copy of the same send must say 201 too, or the composer would report a stored reply as lost."""
+    post = QuickPost.objects.create(author=me, content="Hvem har set min cykel?")
+    data = {"content": "Den står i kælderen", "send_token": token()}
+    composer = {"HX-Request": "true", "HX-Target": "js-composer"}
+
+    first = client.post(f"/den-hurtige/{post.pk}/kommentar", data, headers=composer)
+    second = client.post(f"/den-hurtige/{post.pk}/kommentar", data, headers=composer)
+
+    assert first.status_code == second.status_code == 201
+    assert QuickComment.objects.count() == 1
+
+
+def test_the_composer_carries_a_token_for_a_reply_too(client: Client, me: Resident) -> None:
+    """One form posts and answers (feed.ts): its token is what a reply from the feed sends."""
+    QuickPost.objects.create(author=me, content="Kaffe?")
+    page = client.get("/den-hurtige/").content.decode()
+    composer = page.split('id="js-composer"', 1)[1].split("</form>", 1)[0]
+
+    assert tokens_in(composer)
+    assert 'id="js-composer-reply"' in composer
+
+
 # --- opslagstavlen ----------------------------------------------------------------------------------
 
 
