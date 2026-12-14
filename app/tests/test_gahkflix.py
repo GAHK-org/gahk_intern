@@ -586,6 +586,56 @@ def test_up_to_ten_drafts_even_while_one_is_processing(
     assert "Kladder" in client.get(reverse("gahkflix:mine")).content.decode()
 
 
+def test_a_commit_sent_again_leaves_the_file_it_stored_alone(admin: Resident) -> None:
+    """A retry or a double submit of a commit that went through: the ticket is still good, but its
+    key is now the stored file's original, and must not be deleted as a duplicate (NET-35)."""
+    client = client_for(admin)
+    content = mp4_bytes()
+    begin = client.post(
+        reverse("gahkflix:upload_begin"),
+        {"name": "revy.mp4", "size": len(content), "type": "video/mp4",
+         "fingerprint": hashlib.sha256(content).hexdigest()},
+        content_type="application/json",
+    )  # fmt: skip
+    token = begin.json()["token"]
+    sent = client.post(
+        reverse("gahkflix:upload_direct"), {"token": token, "file": SimpleUploadedFile("revy.mp4", content)}
+    )
+    assert sent.status_code == 200
+
+    def commit() -> Any:  # noqa: ANN401
+        return client.post(
+            reverse("gahkflix:upload_commit"), {"token": token}, content_type="application/json"
+        )
+
+    first = commit()
+    assert first.status_code == 201
+    stored = VideoFile.objects.get()
+    again = commit()
+    assert again.status_code == 201 and again.json() == first.json()
+    assert VideoFile.objects.get() == stored and Video.objects.count() == 1
+    assert stored.original.name and get_video_storage().exists(stored.original.name)
+
+    # Nor a new version, which a second commit used to find "behandles allerede".
+    VideoFile.objects.filter(pk=stored.pk).update(state=FileState.READY)  # as if it was encoded
+    revision = client.post(
+        reverse("gahkflix:upload_begin"),
+        {"name": "ny.mp4", "size": len(other := other_clip()), "type": "video/mp4",
+         "fingerprint": hashlib.sha256(other).hexdigest(), "video": stored.video.pk},
+        content_type="application/json",
+    ).json()["token"]  # fmt: skip
+    client.post(
+        reverse("gahkflix:upload_direct"), {"token": revision, "file": SimpleUploadedFile("ny.mp4", other)}
+    )
+    for _ in range(2):
+        response = client.post(
+            reverse("gahkflix:upload_commit"), {"token": revision}, content_type="application/json"
+        )
+        assert response.status_code == 201
+    newest = VideoFile.objects.exclude(pk=stored.pk).get()
+    assert newest.original.name and get_video_storage().exists(newest.original.name)
+
+
 def test_the_lists_of_uploads_follow_the_processing(admin: Resident) -> None:
     """The upload page and Mine videoer fetch their lists again while anything in them is processed,
     and the upload page as each file arrives (gahkflix.ts, initLiveLists)."""
