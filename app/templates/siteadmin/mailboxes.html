@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Postkasser - GAHK Admin{% endblock %}
+{% block content %}
+  <h1>Postkasser</h1>
+  <p class="muted mb-4">
+    Gruppernes postkasser hos mailudbyderen, som beboerne åbner i webmail fra
+    <a href="{% url 'mailboxes:index' %}">Mail</a> uden at kende adgangskoden. Medlemmer af de
+    tilknyttede embedsgrupper på månedens liste har adgang, og du kan give enkelte personer adgang.
+  </p>
+  <p class="mb-4"><a href="{% url 'siteadmin:mailbox_create' %}" class="btn">Ny postkasse</a></p>
+
+  <div class="card mb-4">
+    <table class="w-full border-collapse">
+      <thead><tr class="border-b border-line text-left">
+        <th class="p-2">Adresse</th><th class="p-2">Embedsgrupper</th><th class="p-2">Personer</th><th class="p-2">Status</th><th class="p-2"></th>
+      </tr></thead>
+      <tbody>
+      {% for mailbox in mailboxes %}
+        <tr class="border-b border-line align-top">
+          <td class="p-2"><a href="{% url 'siteadmin:mailbox' mailbox.pk %}"><strong>{{ mailbox.address }}</strong></a><div class="muted text-sm">{{ mailbox.name }}</div></td>
+          <td class="p-2">{% for g in mailbox.workgroups.all %}{{ g.name }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="muted">—</span>{% endfor %}</td>
+          <td class="p-2">{% for a in mailbox.active_assignments %}{{ a.account.full_name }}{% if a.ends_on %} <span class="muted text-sm">(til {{ a.ends_on|date:"j/n" }})</span>{% endif %}{% if not forloop.last %}, {% endif %}{% empty %}<span class="muted">—</span>{% endfor %}</td>
+          <td class="p-2 text-sm">
+            {% if not mailbox.has_password %}<span class="text-neg">Ingen adgangskode</span>
+            {% elif mailbox.last_check_ok is None %}<span class="muted">Ikke tjekket</span>
+            {% elif mailbox.last_check_ok %}Login virker <span class="muted">{{ mailbox.last_check_at|date:"j/n H:i" }}</span>
+            {% else %}<span class="text-neg">Login fejler</span> <span class="muted">{{ mailbox.last_check_at|date:"j/n H:i" }}</span>{% endif %}
+            {% if mailbox.has_pending_password %}<div class="text-brass">Ny adgangskode venter</div>{% endif %}
+          </td>
+          <td class="p-2">
+            {% if mailbox.has_password %}
+              <form method="post" action="{% url 'siteadmin:mailbox_check' mailbox.pk %}">{% csrf_token %}
+                <input type="hidden" name="next" value="list">
+                <button type="submit" class="btn btn-secondary text-sm">Tjek forbindelse</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td class="p-2 muted" colspan="5">Ingen postkasser endnu.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% include "siteadmin/_webmail_key.html" %}
+{% endblock %}

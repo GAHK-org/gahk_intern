@@ -16,6 +16,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-change-me")
+# Old keys, newest first (comma-separated), after rotating DJANGO_SECRET_KEY. Django still accepts
+# what they signed (sessions, password-reset links), and mailboxes.secrets decrypts stored mailbox
+# passwords with them and re-encrypts them under the current key. Remove an old key once nothing
+# needs it: a month after the rotation is plenty for sessions, and the mailbox passwords are
+# re-encrypted the first time each is used.
+SECRET_KEY_FALLBACKS = [k for k in os.environ.get("DJANGO_SECRET_KEY_FALLBACKS", "").split(",") if k]
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
@@ -88,6 +94,7 @@ INSTALLED_APPS = [
     "gahkflix",
     "regnskab",
     "search",
+    "mailboxes",
 ]
 
 MIDDLEWARE = [
@@ -682,6 +689,23 @@ OELKAELDER_KIOSK_IPS = [ip for ip in os.environ.get("OELKAELDER_KIOSK_IPS", "").
 # URL, so the sidebar treats it as an external link: a new tab, and outside the installed app's scope.
 # Point WIKI_URL at a local wiki container (e.g. http://localhost:8899/) to try one.
 WIKI_URL = os.environ.get("WIKI_URL", "https://wiki.gahk.dk/")
+
+# Group-mailbox webmail (mailboxes, webmail/): Roundcube at WEBMAIL_URL, a Coolify app of its own.
+# intern fetches webmail's public key from WEBMAIL_URL/.well-known/gahk-webmail-key and seals each
+# login token to it; webmail never calls intern. DEPLOY.md §6a.
+WEBMAIL_URL = os.environ.get("WEBMAIL_URL", "https://webmail.gahk.dk").rstrip("/")
+# The mail provider (one.com today). Webmail reads the SAME four names, and the two must agree: the
+# token carries MAIL_IMAP_HOST and webmail refuses one naming another server. Changing provider is
+# these settings in both apps' environments. intern only logs in over IMAP (to check a password);
+# the SMTP pair is passed on and documented, never used here (outgoing mail is SMTP_* above).
+MAIL_IMAP_HOST = os.environ.get("MAIL_IMAP_HOST", "imap.one.com")
+MAIL_IMAP_PORT = int(os.environ.get("MAIL_IMAP_PORT", "993"))
+MAIL_SMTP_HOST = os.environ.get("MAIL_SMTP_HOST", "send.one.com")
+MAIL_SMTP_PORT = int(os.environ.get("MAIL_SMTP_PORT", "465"))
+# Addresses this feature must never hold a password for or offer on /mail (comma-separated).
+MAIL_EXCLUDED_ADDRESSES = frozenset(
+    a.strip().lower() for a in os.environ.get("MAIL_EXCLUDED_ADDRESSES", "it@gahk.dk").split(",") if a.strip()
+)
 
 # Where residents report bugs / request features. Defaults to the project's GitHub issue chooser;
 # override FEEDBACK_URL if the repo moves or a different tracker is used.

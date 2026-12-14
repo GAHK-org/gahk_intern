@@ -78,3 +78,15 @@ updates:
     ignore:
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
+
+  # Roundcube base image (webmail/Dockerfile). Patch releases only, like the wiki: a new Roundcube
+  # minor can change the plugin API and the database schema, so it is a manual upgrade.
+  - package-ecosystem: "docker"
+    directory: "/webmail"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies", "infra"]
+    ignore:
+      - dependency-name: "roundcube/roundcubemail"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

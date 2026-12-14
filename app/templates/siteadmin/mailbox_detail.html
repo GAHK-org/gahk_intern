@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ mailbox.address }} - GAHK Admin{% endblock %}
+{% block content %}
+  <p><a href="{% url 'siteadmin:mailboxes' %}">‹ Postkasser</a></p>
+  <h1>{{ mailbox.address }}</h1>
+
+  <div class="card mb-4">
+    <h2>Hvem kan åbne den</h2>
+    <h3 class="mt-2">Fra embedsgrupperne på månedens liste</h3>
+    {% for r in members %}
+      <div class="border-b border-line py-1">{{ r.resident.full_name }} <span class="muted text-sm">— {{ r.workgroup.name }}</span></div>
+    {% empty %}
+      <p class="muted">Ingen{% if not mailbox.workgroups.exists %}: postkassen er ikke knyttet til nogen embedsgruppe{% endif %}.</p>
+    {% endfor %}
+
+    <h3 class="mt-4">Givet enkeltvis</h3>
+    {% for a, active in assignments %}
+      <div class="border-b border-line py-1 flex items-center justify-between gap-2">
+        <div>
+          {{ a.account.full_name }}
+          <span class="muted text-sm">— {{ a.reason }}; fra {{ a.starts_on|date:"j. F Y" }}{% if a.ends_on %} til og med {{ a.ends_on|date:"j. F Y" }}{% endif %}{% if a.granted_by %}, givet af {{ a.granted_by.full_name }}{% endif %}{% if not active %} (afsluttet){% endif %}</span>
+        </div>
+        {% if active %}
+          <form method="post" action="{% url 'siteadmin:mailbox_assignment_end' mailbox.pk a.pk %}">{% csrf_token %}
+            <button type="submit" class="btn btn-secondary text-sm">Afslut</button>
+          </form>
+        {% endif %}
+      </div>
+    {% empty %}
+      <p class="muted">Ingen.</p>
+    {% endfor %}
+
+    <form method="post" action="{% url 'siteadmin:mailbox_assign' mailbox.pk %}" class="mt-3">{% csrf_token %}
+      {% with form=assignment_form %}{% include "siteadmin/_mailbox_fields.html" %}{% endwith %}
+      <button type="submit" class="btn">Giv adgang</button>
+    </form>
+  </div>
+
+  <div class="card mb-4">
+    <h2>Adgangskode</h2>
+    {% if mailbox.has_password %}
+      <p>Der er en adgangskode.
+        {% if mailbox.last_check_ok is None %}<span class="muted">Ikke tjekket.</span>
+        {% elif mailbox.last_check_ok %}Login virkede {{ mailbox.last_check_at|date:"j. F Y H:i" }}.
+        {% else %}<span class="text-neg">Login fejlede {{ mailbox.last_check_at|date:"j. F Y H:i" }}: {{ mailbox.last_check_error }}</span>{% endif %}
+      </p>
+      <form method="post" action="{% url 'siteadmin:mailbox_check' mailbox.pk %}" class="inline">{% csrf_token %}
+        <button type="submit" class="btn btn-secondary text-sm">Tjek forbindelse</button>
+      </form>
+    {% else %}
+      <p class="text-neg">Ingen adgangskode endnu: ingen kan åbne postkassen.</p>
+    {% endif %}
+
+    {% if mailbox.has_pending_password %}
+      <div class="mt-3 border-l-4 border-brass pl-3">
+        <p><strong>En ny adgangskode venter</strong> <span class="muted text-sm">— lavet {{ mailbox.pending_since|date:"j. F Y H:i" }}{% if mailbox.pending_by %} af {{ mailbox.pending_by.full_name }}{% endif %}</span></p>
+        <p class="muted text-sm">Når du har sat den hos mailudbyderen, så klik Bekræft. intern logger ind med den; virker det, afløser den den gamle.</p>
+        <div class="flex gap-1">
+          <form method="post" action="{% url 'siteadmin:mailbox_password_confirm' mailbox.pk %}">{% csrf_token %}
+            <button type="submit" class="btn">Bekræft</button>
+          </form>
+          <form method="post" action="{% url 'siteadmin:mailbox_password_discard' mailbox.pk %}">{% csrf_token %}
+            <button type="submit" class="btn btn-secondary">Kassér</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post" action="{% url 'siteadmin:mailbox_password_generate' mailbox.pk %}" class="mt-3">{% csrf_token %}
+      {% if mailbox.has_pending_password %}
+        <label class="text-sm"><input type="checkbox" name="replace" value="1"> Erstat den ventende adgangskode</label>
+      {% endif %}
+      <button type="submit" class="btn btn-secondary">Generér ny adgangskode</button>
+    </form>
+  </div>
+
+  <div class="card mb-4">
+    <h2>Indstillinger</h2>
+    <form method="post">{% csrf_token %}
+      {% include "siteadmin/_mailbox_fields.html" %}
+      <button type="submit" class="btn">Gem</button>
+    </form>
+  </div>
+
+  {% include "siteadmin/_webmail_key.html" %}
+{% endblock %}

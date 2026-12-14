@@ -60,6 +60,8 @@ from gahkflix.models import ChangeRequest as GahkflixRequest
 from gahkflix.models import Series as GahkflixSeries
 from gahkflix.models import Tag as GahkflixTag
 from gahkflix.models import Video as GahkflixVideo
+from mailboxes.demo import seed as seed_mailboxes
+from mailboxes.models import Mailbox, MailboxAssignment, WebmailKey
 from notifications.demo import seed as seed_notifications
 from notifications.models import Notification, NotificationPreference, NotificationSettings
 from oelkaelder.models import (
@@ -192,6 +194,10 @@ WIPE_ORDER: list[type[models.Model]] = [
     AlumneregningSend,
     # The demo outbox (core.demo). After AlumneregningSend, whose mail it would otherwise only null.
     OutgoingMail,
+    # Before Resident and Workgroup: mailboxes.demo's rows point at both.
+    MailboxAssignment,
+    Mailbox,
+    WebmailKey,
     Resident,
     Room,
     Workgroup,
@@ -261,6 +267,7 @@ class Command(BaseCommand):
         seed_opslagstavle(residents, self.now, self.rng)
         seed_events(residents, self.now, self.rng)
         seed_calendars(residents, self.now, self.rng)
+        seed_mailboxes(residents, self.now, self.rng)
         seed_photo_album(residents, self.now, self.rng)
         seed_gahkflix(residents, self.now, self.rng)
         # After both: these posts embed an album and a film seeded just above.

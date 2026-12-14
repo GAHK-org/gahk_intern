@@ -1,0 +1,22 @@
+{% load static %}<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Åbner webmail …</title>
+  <link rel="stylesheet" href="{% static 'dist/app.css' %}">
+  {# Submits the form below at once. The token is in the POST body only, never in a URL. #}
+  <script src="{% static 'mailboxes/handoff.js' %}" defer></script>
+</head>
+<body>
+  <main class="content max-w-5xl mx-auto">
+    <form id="webmail-handoff" method="post" action="{{ handoff.url }}" class="card">
+      <input type="hidden" name="_gahk_token" value="{{ handoff.token }}">
+      <p>Åbner {{ mailbox.address }} i webmail …</p>
+      <noscript><button type="submit" class="btn">Fortsæt til webmail</button></noscript>
+    </form>
+  </main>
+</body>
+</html>
