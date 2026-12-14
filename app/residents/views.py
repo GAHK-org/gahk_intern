@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import logging
 import os
@@ -16,6 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_encode
+from django.utils.text import Truncator
 
 from audit import trail
 from core.danish import MONTHS
@@ -64,8 +66,63 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "calendar_password": os.environ.get("GOOGLE_CALENDAR_PASSWORD", ""),
             # The kollegium's own calendar; empty for anyone the events rollout gate keeps out.
             "agenda": agenda(current_resident(request)) if events_access.request_allowed(request) else None,
+            "pinned_notices": _dashboard_pinned(request),
+            "quick_posts": _dashboard_quick_posts(request),
         },
     )
+
+
+# How many pinned posts and Den Hurtige messages the dashboard shows. Small on purpose: the blocks are
+# a glance and a link, and the full board and feed are one tap away (GitHub #155).
+DASHBOARD_PINNED = 3
+DASHBOARD_QUICK_POSTS = 3
+DASHBOARD_EXCERPT_CHARS = 140
+
+
+def _notice_excerpt(source: str) -> str:
+    """A notice's Markdown as plain text, cut short. `plain_text` returns escaped HTML; unescaped
+    here because the template escapes it again."""
+    from core.markdown import plain_text
+
+    return Truncator(html.unescape(plain_text(source))).chars(DASHBOARD_EXCERPT_CHARS)
+
+
+def _dashboard_pinned(request: HttpRequest) -> list | None:
+    """The board's pinned posts, newest pin first (NoticeQuerySet.pinned) — None if the board is not
+    open to this resident, so the block is not drawn at all. One query."""
+    from opslagstavle import access as board_access
+    from opslagstavle.models import Notice
+
+    if not board_access.request_allowed(request):
+        return None
+    notices = list(Notice.objects.pinned().select_related("author")[:DASHBOARD_PINNED])
+    for notice in notices:
+        notice.excerpt = _notice_excerpt(notice.body)  # type: ignore[attr-defined]
+    return notices
+
+
+def _dashboard_quick_posts(request: HttpRequest) -> list | None:
+    """The newest live messages in Den Hurtige's main channel, newest first — None if the feed or the
+    channel is closed to this resident. One query. Deleted messages are left out: on the feed a
+    tombstone holds a place in the conversation, and here there is no conversation to hold."""
+    from den_hurtige import access as feed_access
+    from den_hurtige import channels
+    from den_hurtige.models import QuickPost
+
+    if not feed_access.request_allowed(request) or not channels.allowed(
+        channels.DEFAULT, effective_roles(request)
+    ):
+        return None
+    posts = list(
+        QuickPost.objects.filter(channel=channels.DEFAULT.slug, deleted_at__isnull=True)
+        .active()
+        .select_related("author")
+        .order_by("-created_at")[:DASHBOARD_QUICK_POSTS]
+    )
+    for post in posts:
+        # Plain text already (rendered with |links on the feed), so no Markdown to strip.
+        post.excerpt = Truncator(post.content).chars(DASHBOARD_EXCERPT_CHARS)  # type: ignore[attr-defined]
+    return posts
 
 
 # ---- Alumneliste: the resident directory (F-010) ----

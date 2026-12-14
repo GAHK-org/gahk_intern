@@ -1595,6 +1595,23 @@
   .agenda-meta { font-size: 12.5px; color: var(--muted); }
   .agenda-meta::first-letter { text-transform: uppercase; }
   .agenda li.muted { padding: 6px 0; }
+  /* Your answer under an event row, with Ja/Nej while you still owe one (events/_agenda_rsvp.html).
+     Indented to the title so it reads as part of the row above it, not as a row of its own. */
+  .agenda-rsvp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 6px 10px 58px;
+    font-size: 12.5px; color: var(--muted); }
+  .agenda-rsvp-text strong { color: var(--ink); font-weight: 600; }
+  .agenda-rsvp-actions { display: flex; gap: 6px; margin: 0 0 0 auto; }
+  .agenda-rsvp-actions .btn { padding: 7px 14px; font-size: 13px; }
+  /* The dashboard's pinned-posts and Den Hurtige blocks: a short list, each row a link. */
+  .dash-grid { margin-top: 20px; }
+  .dash-list { list-style: none; margin: 0; padding: 0; }
+  .dash-row { display: flex; flex-direction: column; gap: 3px; padding: 9px 6px; border-top: 1px solid var(--border);
+    color: inherit; text-decoration: none; }
+  .dash-list li:first-child .dash-row { border-top: 0; }
+  a.dash-row:hover { background: var(--surface-2); }
+  .dash-text { font-size: 14px; overflow-wrap: anywhere; }
+  .dash-meta { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dash-list li.muted { padding: 6px 0; }
 
   /* PHONE. The month stops being a wall of text and becomes what a phone calendar actually is: a
      grid of dates you can read, dots saying which days have something on them, and a tap that opens
