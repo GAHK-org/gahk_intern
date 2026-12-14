@@ -229,11 +229,34 @@ def test_a_private_event_is_found_only_by_those_invited(
     assert hit_titles(host, "surprise", "events") == ["Surprise-fest"]
 
 
-def test_a_finished_event_is_not_found(beboer: Resident) -> None:
+def test_held_events_are_found_after_the_coming_ones_newest_first(beboer: Resident) -> None:
+    """Open events are kept after they are held, so the search reaches back to them."""
+    now = timezone.now()
+    for title, days in [
+        ("Fællesspisning i fjor", -400),
+        ("Fællesspisning i går", -1),
+        ("Fællesspisning om en måned", 30),
+        ("Fællesspisning i morgen", 1),
+    ]:
+        Event.objects.create(organiser=beboer, title=title, starts_at=now + datetime.timedelta(days=days))
+    assert hit_titles(beboer, "fællesspisning", "events") == [
+        "Fællesspisning i morgen",
+        "Fællesspisning om en måned",
+        "Fællesspisning i går",
+        "Fællesspisning i fjor",
+    ]
+
+
+def test_a_held_private_event_stays_hidden_from_others(beboer: Resident, make_resident: MakeResident) -> None:
+    host = make_resident(email="host@gahk.dk")
     Event.objects.create(
-        organiser=beboer, title="Fællesspisning", starts_at=timezone.now() - datetime.timedelta(days=2)
+        organiser=host,
+        title="Surprise-fest",
+        starts_at=timezone.now() - datetime.timedelta(days=2),
+        visibility=Visibility.KUN_INVITEREDE,
     )
-    assert hit_titles(beboer, "fællesspisning", "events") == []
+    assert hit_titles(beboer, "surprise", "events") == []
+    assert hit_titles(host, "surprise", "events") == ["Surprise-fest"]
 
 
 # --- Fotoalbum, GAHKFlix -----------------------------------------------------------------------------
