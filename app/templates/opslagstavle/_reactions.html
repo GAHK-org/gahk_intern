@@ -18,7 +18,7 @@
   den_hurtige/_reactions.html.
 {% endcomment %}
 {% with key=item.reaction_key toggle_url=item.reaction_url %}
-<div class="reactions{% if not reactions %} is-empty{% endif %}" id="reactions-{{ key }}">
+<div class="reactions{% if not reactions %} is-empty{% endif %}" data-board-reactions id="reactions-{{ key }}">
   {% for r in reactions %}
     {% comment %}
       Tap toggles the reaction; hold/hover/right-click opens who. Those must not be the same

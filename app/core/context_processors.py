@@ -139,6 +139,16 @@ def _active_nav_url(sections: list[NavSection], path: str) -> str:
                 continue
             if path.startswith(url) and len(url) > len(best):
                 best = url
+    # The resident pages under /beboer/ are not under any entry's URL, so the Dashboard used to light
+    # up on them. Your own profile's edit page belongs to "Min profil"; anyone else's profile is
+    # reached from the Alumneliste, so that entry is the one to show.
+    if best == reverse("dashboard") and path.startswith("/beboer/"):
+        urls = [url for _section, items in sections for url, _label, _icon in items]
+        own = [url for url in urls if url.startswith("/beboer/")]
+        if path.startswith(reverse("edit_profile")) and own:
+            return own[0]
+        if reverse("directory") in urls:
+            return reverse("directory")
     return best
 
 

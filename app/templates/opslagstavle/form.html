@@ -52,14 +52,15 @@
           Buttons are wired by frontend/src/opslagstavle.ts. type="button" on every one of them —
           without it they submit the form, which is a genuinely confusing way to lose a draft.
         {% endcomment %}
+        {# Each button's name is its title (aria-label): its own text is only a glyph, "B" or "❝". #}
         <div class="md-toolbar" role="group" aria-label="Formatering">
-          <button type="button" data-md="bold" title="Fed (Ctrl+B)"><strong>B</strong></button>
-          <button type="button" data-md="italic" title="Kursiv (Ctrl+I)"><em>I</em></button>
-          <button type="button" data-md="heading" title="Overskrift">H</button>
-          <button type="button" data-md="link" title="Link">🔗</button>
-          <button type="button" data-md="list" title="Punktliste">•</button>
-          <button type="button" data-md="quote" title="Citat">❝</button>
-          <button type="button" data-md="code" title="Kode">&lt;/&gt;</button>
+          <button type="button" data-md="bold" title="Fed (Ctrl+B)" aria-label="Fed (Ctrl+B)"><strong>B</strong></button>
+          <button type="button" data-md="italic" title="Kursiv (Ctrl+I)" aria-label="Kursiv (Ctrl+I)"><em>I</em></button>
+          <button type="button" data-md="heading" title="Overskrift" aria-label="Overskrift">H</button>
+          <button type="button" data-md="link" title="Link" aria-label="Link">🔗</button>
+          <button type="button" data-md="list" title="Punktliste" aria-label="Punktliste">•</button>
+          <button type="button" data-md="quote" title="Citat" aria-label="Citat">❝</button>
+          <button type="button" data-md="code" title="Kode" aria-label="Kode">&lt;/&gt;</button>
           <label class="md-upload" title="Indsæt billede">
             🖼
             <span class="sr-only">Indsæt billede</span>

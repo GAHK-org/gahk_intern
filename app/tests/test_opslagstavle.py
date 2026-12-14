@@ -2525,3 +2525,15 @@ def test_the_thread_costs_no_extra_query_per_comment_reply_or_reaction(
         client.get(f"{BOARD}{notice.pk}")
 
     assert len(after.captured_queries) == len(before.captured_queries)
+
+
+def test_the_profiles_latest_posts_are_plain_text_not_markdown(client: Client, beboer: Resident) -> None:
+    """The profile's "Seneste opslag" is an excerpt: the post's Markdown rendered and stripped, not
+    its source (`![Sommerfest](album:1)`, `**Vigtigt**`)."""
+    make_notice(beboer, body="**Vigtigt:** fællesspisning\n\n- kl. 18\n- 40 kr.")
+    client.force_login(beboer)
+
+    body = client.get(f"/beboer/{beboer.pk}/profil").content.decode()
+
+    assert "Vigtigt: fællesspisning kl. 18 40 kr." in body
+    assert "**Vigtigt" not in body
