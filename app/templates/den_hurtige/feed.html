@@ -76,6 +76,12 @@
         rooms are turned on and off now, next to every other notification choice. A plain link: it
         is pressed roughly twice a year.
       {% endcomment %}
+      {# Search this channel's messages, live and archived: the archive page's search box. #}
+      <a class="chat-search-link" href="{% url 'den_hurtige:archive' %}?kanal={{ channel.slug }}#soeg"
+         title="Søg i beskeder i {{ channel.name }}" aria-label="Søg i {{ channel.name }}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <span class="mute-label">Søg</span>
+      </a>
       <a class="chat-notif-link{% if muted %} is-off{% endif %}" href="{% url 'notifications:preferences' %}#rum-{{ channel.slug }}"
          title="{% if muted %}Notifikationer fra {{ channel.name }} er slået fra{% else %}Du får notifikationer fra {{ channel.name }}{% endif %} — skift under indstillinger">
         {% if muted %}🔕 <span class="mute-label">Lyd fra</span>{% else %}🔔 <span class="mute-label">Lyd til</span>{% endif %}
