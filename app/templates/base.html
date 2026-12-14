@@ -83,7 +83,7 @@
   {% if preview_active %}
     <div class="banner banner-preview">
       <span>Forhåndsvisning: du ser siden som
-        <strong>{% if effective_roles %}{{ effective_roles|join:", " }}{% else %}beboer (ingen rolle){% endif %}</strong>.</span>
+        <strong>{{ preview_label }}</strong>.</span>
       <form method="post" action="{% url 'siteadmin:preview_set' %}">
         {% csrf_token %}<input type="hidden" name="mode" value="clear">
         <button type="submit">Afslut visning</button>
@@ -102,7 +102,7 @@
   {% endif %}
 
   {% block install_banner %}
-    {% if user.is_authenticated and "koekken" not in effective_roles %}
+    {% if perms.access.dashboard_view %}
       {% comment %}
         Points phones and tablets at /install (the app has to be installed again from intern.gahk.dk).
         Hidden here and shown by frontend/src/install.ts only on a phone or tablet that is not already
@@ -173,11 +173,11 @@
               <span class="sr-only">Min konto</span>
             </button>
             <div id="user-menu-panel" class="user-menu-panel" role="menu" x-show="open" x-cloak>
-              {% if "koekken" not in effective_roles %}{# the kitchen account has no profile page #}
+              {% if perms.access.profiles_view %}
                 <a role="menuitem" href="{% url 'resident_profile' user.pk %}">Min profil</a>
               {% endif %}
               <a role="menuitem" href="{% url 'notifications:preferences' %}">Notifikationsindstillinger</a>
-              {% if "koekken" not in effective_roles %}{# nor a calendar of its own #}
+              {% if perms.access.events_view %}{# the subscription is begivenheder's: not the kitchen's #}
                 <a role="menuitem" href="{% url 'calendars:settings' %}">Kalenderabonnement</a>
               {% endif %}
               <a role="menuitem" href="{% url 'password_change' %}">Skift kodeord</a>

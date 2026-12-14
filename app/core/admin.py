@@ -9,8 +9,9 @@ INSTALLED_APPS, so theirs are registered by the time this runs):
   database every time Beat starts, so a schedule changed here is silently put back at the next
   deploy; /admin/worker-jobs shows them. Only `enabled` stays editable: pausing a job is the one
   thing worth doing without a deploy, and Beat leaves that column alone.
-- Groups are not used: Django-admin rights come from the `administrator` role (Account.has_perm).
-  A group made here would be a second way to hand them out.
+- Groups are the roles' (access.roles keeps one per role, holding what access.policy gives it, and
+  each account in its roles' groups). A group or a membership changed here would be undone at the
+  next sync, and would meanwhile be a second way to hand out rights.
 
 It also holds the rule every admin here follows — look, don't touch. Every feature has its own
 screens, and those are where its rows are written, with the checks, history, notifications and file

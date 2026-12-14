@@ -1,8 +1,10 @@
 """What the site-wide search looks in, one source per feature.
 
 EVERY SOURCE ASKS ITS FEATURE WHO MAY SEE WHAT, and none decides that itself: the pages come from the
-sidebar's own builder (core.context_processors.nav_sections), the opslag behind opslagstavlen's
-rollout gate, and so on. A search that knew its own rules would drift from the pages it links to,
+sidebar's own builder (core.context_processors.nav_sections), and every other source first asks the
+gate of its feature's own page (access.api.may_open, what access.middleware asks of a request) and
+then the feature's own rules: opslag behind opslagstavlen's rollout gate, and so on. search.views
+then asks the gate again of every hit's address. A search that knew its own rules would drift from the pages it links to,
 and the first sign would be a result that answers 403 — or worse, a name or a title someone was not
 meant to see, which no click is needed to leak.
 
@@ -22,10 +24,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
+from access.api import may_open, request_roles
 from core.context_processors import nav_sections
 from core.markdown import plain_text
 from residents.models import Residency, active_period
-from residents.permissions import CMS_EDITOR_ROLES, current_resident, effective_roles, request_has_role
+from residents.permissions import current_resident
 
 from .text import excerpt, fold
 
@@ -119,18 +122,21 @@ class _Page:
 
 def _pages(request: HttpRequest) -> list[_Page]:
     """Every page this reader's sidebar shows, then the ones only reached from their account menu."""
-    roles = effective_roles(request)
     pages = [
         _Page(label, url, section, icon)
-        for section, items in nav_sections(roles, request.user.pk or 0)
+        for section, items in nav_sections(request, request_roles(request), request.user.pk or 0)
         for url, label, icon in items
     ]
     account = "Min konto"
     pages += [
-        _Page("Rediger profil", reverse("edit_profile"), account, "edit"),
-        _Page("Notifikationsindstillinger", reverse("notifications:preferences"), account, "inbox"),
-        _Page("Skift kodeord", reverse("password_change"), account, "lock"),
-        _Page("Installér appen", reverse("install"), account, "share"),
+        page
+        for page in (
+            _Page("Rediger profil", reverse("edit_profile"), account, "edit"),
+            _Page("Notifikationsindstillinger", reverse("notifications:preferences"), account, "inbox"),
+            _Page("Skift kodeord", reverse("password_change"), account, "lock"),
+            _Page("Installér appen", reverse("install"), account, "share"),
+        )
+        if may_open(request.user, page.url)  # the kitchen account has no profile, for one
     ]
     return pages
 
@@ -180,6 +186,8 @@ def pages(request: HttpRequest, query: Query, limit: int) -> Section | None:
 def residents(request: HttpRequest, query: Query, limit: int) -> Section | None:
     from residents import search as resident_search
 
+    if not may_open(request.user, reverse("directory")):
+        return None
     year, month = active_period()
     rows = list(
         resident_search.matching(
@@ -230,12 +238,12 @@ def residents(request: HttpRequest, query: Query, limit: int) -> Section | None:
 def notices(request: HttpRequest, query: Query, limit: int) -> Section | None:
     from opslagstavle import access
     from opslagstavle import search as notice_search
-    from opslagstavle.models import Notice
+    from opslagstavle.views import visible_notices
 
-    if not access.request_allowed(request):
+    if not (may_open(request.user, reverse("opslagstavle:board")) and access.request_allowed(request)):
         return None
     found = list(
-        notice_search.search(Notice.objects.select_related("author"), query.text).order_by(
+        notice_search.search(visible_notices(request).select_related("author"), query.text).order_by(
             "-created_at", "-pk"
         )[: limit + 1]
     )
@@ -270,7 +278,7 @@ def events(request: HttpRequest, query: Query, limit: int) -> Section | None:
     itself the secret, so this never starts from Event.objects."""
     from events import access
 
-    if not access.request_allowed(request):
+    if not (may_open(request.user, reverse("events:index")) and access.request_allowed(request)):
         return None
     found = access.visible_to(current_resident(request)).upcoming()
     for word in query.words:
@@ -309,7 +317,7 @@ def albums(request: HttpRequest, query: Query, limit: int) -> Section | None:
     from photo_album import access as photo_album_access
     from photo_album.models import Album
 
-    if not albums_allowed(request):
+    if not (may_open(request.user, reverse("photo_album:index")) and albums_allowed(request)):
         return None
     found = photo_album_access.visible_albums(request, Album.objects.select_related("parent"))
     for word in query.words:
@@ -342,7 +350,7 @@ def films(request: HttpRequest, query: Query, limit: int) -> Section | None:
     from gahkflix import services
     from opslagstavle.embeds import videos_allowed
 
-    if not videos_allowed(request):
+    if not (may_open(request.user, reverse("gahkflix:home")) and videos_allowed(request)):
         return None
     found = services.search(query.text).order_by("-published_at", "-pk")
     hits = []
@@ -375,12 +383,14 @@ def films(request: HttpRequest, query: Query, limit: int) -> Section | None:
 
 def repairs(request: HttpRequest, query: Query, limit: int) -> Section | None:
     """Open tickets first, then archived ones: the archive is kept precisely so it can be searched.
-    Open to every resident, like the board."""
+    Behind the board's own gate (the kitchen staff report repairs too)."""
     from django.db.models import F
 
     from reparationer.models import RepairTask
     from reparationer.views import search_tasks
 
+    if not may_open(request.user, reverse("reparationer:board")):
+        return None
     found = search_tasks(RepairTask.objects.select_related("reported_by"), query.text).order_by(
         F("archived_at").desc(nulls_first=True), "-created_at", "-pk"
     )
@@ -420,7 +430,7 @@ def website_pages(request: HttpRequest, query: Query, limit: int) -> Section | N
     else reads gahk.dk itself, and the editor would answer 403."""
     from cms.models import Page
 
-    if not request_has_role(request, *CMS_EDITOR_ROLES):
+    if not may_open(request.user, reverse("cms:overview")):
         return None
     found = Page.objects.all()
     for word in query.words:

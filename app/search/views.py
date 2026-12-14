@@ -10,9 +10,8 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 
-from core.middleware import kitchen_may_open
+from access.api import may_open
 from opslagstavle.search import highlight_terms
-from residents.permissions import is_kitchen
 
 from .sources import SOURCES, Query, Section
 
@@ -31,23 +30,23 @@ def _query(request: HttpRequest) -> Query | None:
     return Query(text=text, marks=highlight_terms(text))
 
 
-def _for_kitchen(section: Section) -> Section:
-    """`section` with only what the kitchen account may open (core.middleware.KitchenAccountGate):
-    the sources answer for its roles, but the gate is what really keeps it to its few pages, so a
-    hit past it (an alumne, an event, an album) would be a title it was never meant to see."""
+def _openable(request: HttpRequest, section: Section) -> Section:
+    """`section` with only what this reader may open: every hit asks the gate of the page it links to
+    (access.api.may_open), as the sources' own checks should already have. A hit past the gate would
+    be a title the reader was never meant to see, which no click is needed to leak. A link off the
+    intranet (the wiki) comes from the sidebar, which asked for it already."""
 
-    def may_open(url: str) -> bool:
-        return kitchen_may_open(urlsplit(url).path)
+    def opens(url: str) -> bool:
+        return may_open(request.user, urlsplit(url).path)
 
-    hits = [hit for hit in section.hits if not hit.external and may_open(hit.url)]
-    more_url = section.more_url if may_open(section.more_url) else ""
+    hits = [hit for hit in section.hits if hit.external or opens(hit.url)]
+    more_url = section.more_url if section.more_url and opens(section.more_url) else ""
     return replace(section, hits=hits, more_url=more_url)
 
 
 def _sections(request: HttpRequest, query: Query, limit: int) -> list[Section]:
     found = [section for section in (source(request, query, limit) for source in SOURCES) if section]
-    if is_kitchen(request):
-        found = [_for_kitchen(section) for section in found]
+    found = [_openable(request, section) for section in found]
     return [section for section in found if section.hits]
 
 

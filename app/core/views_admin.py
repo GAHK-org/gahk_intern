@@ -19,9 +19,8 @@ from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, Query
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
+from access.api import fragment
 from audit import trail
-from residents.models import Role
-from residents.permissions import effective_roles, role_required
 
 from . import mail as outbox
 from .models import OutgoingMail
@@ -125,7 +124,6 @@ def _live_context(now: datetime.datetime) -> dict[str, Any]:
     }
 
 
-@role_required("administrator")
 def mails(request: HttpRequest) -> HttpResponse:
     now = timezone.now()
     filters = MailFilters.from_query(request.GET)
@@ -159,15 +157,12 @@ def mails(request: HttpRequest) -> HttpResponse:
     )
 
 
+@fragment
 def mails_live(request: HttpRequest) -> HttpResponse:
-    """The top of the mail page, for its own poll. Not decorated, for worker_jobs_live's reason: a 204
-    leaves the page as it is, where role_required would swap a login page or a 403 into it."""
-    if not request.user.is_authenticated or Role.ADMINISTRATOR not in effective_roles(request):
-        return HttpResponse(status=204)
+    """The top of the mail page, for its own poll: refused, it answers 204, so the page stays as it is."""
     return render(request, "siteadmin/_mails_live.html", _live_context(timezone.now()))
 
 
-@role_required("administrator")
 def mail_detail(request: HttpRequest, pk: int) -> HttpResponse:
     mail = get_object_or_404(OutgoingMail, pk=pk)
     now = timezone.now()
@@ -184,7 +179,6 @@ def mail_detail(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
-@role_required("administrator")
 def mail_send_again(request: HttpRequest, pk: int) -> HttpResponse:
     """Send a failed or cut-off mail again, as it was (core.mail.send_again), once its cause is fixed."""
     if request.method != "POST":

@@ -8,12 +8,17 @@ account's allowlist) can name them by prefix."""
 
 from django.urls import path
 
+from access.api import Feature, in_feature
+
 from . import views
 
 app_name = "calendars"
 
 urlpatterns = [
-    path("settings", views.settings_page, name="settings"),
-    path("settings/new-link", views.rotate_token, name="rotate_token"),
-    path("feed/<str:token>.ics", views.calendar_feed, name="feed"),
+    # The subscription carries the calendar's events (and its birthdays): its page is begivenheder's.
+    path("settings", in_feature(Feature.EVENTS, views.settings_page), name="settings"),
+    path("settings/new-link", in_feature(Feature.EVENTS, views.rotate_token), name="rotate_token"),
+    # No session: the token is the credential. What goes in follows the subscriber's own access
+    # (calendars.feed.render), so a feed whose owner lost begivenheder empties rather than leaks.
+    path("feed/<str:token>.ics", in_feature(Feature.PUBLIC, views.calendar_feed), name="feed"),
 ]

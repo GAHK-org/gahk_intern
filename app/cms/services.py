@@ -15,8 +15,8 @@ must not look like an edit. The audit trail does record a shell or Django-admin 
 no named action ("Uden handling"); the first edit afterwards still snapshots the database state
 before it changes anything, so what an editor overwrites can always be got back.
 
-Permissions are the caller's business (the views check CMS_EDITOR_ROLES, and administrator for
-deleting a page); these functions trust `by`.
+Permissions are the caller's business (the views check website.manage, and website.administer
+for deleting a page); these functions trust `by`.
 """
 
 import datetime
