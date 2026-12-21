@@ -132,6 +132,7 @@ def _rows(start: datetime.date, end: datetime.date, columns: list[dict], residen
     by_day: dict[datetime.date, list[KitchenShift]] = {}
     for shift in shifts:
         shift.slots = _slots(shift, resident_id)  # type: ignore[attr-defined]
+        shift.mine = any(slot and slot["mine"] for slot in shift.slots)  # type: ignore[attr-defined]
         shift.urgency = _urgency(shift, now)  # type: ignore[attr-defined]
         by_day.setdefault(shift.date, []).append(shift)
     today = current_datetime().date()

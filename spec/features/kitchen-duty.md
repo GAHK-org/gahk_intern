@@ -86,6 +86,8 @@ Each resident links to a page with their forecast, upcoming shifts and statement
 
 ## Assignment of shifts
 A resident may self enroll in any unoccupied future shift.
+
+In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot that starts within 72 hours carries a red exclamation mark, filled within 24 hours. A cancelled shift is grey and hatched.
 If the shift is more than 30 days into the future, the resident may unenroll without any consequences.
 
 ### Shifts with multiple spots

@@ -335,6 +335,20 @@ def test_sheet_folds_a_special_shift_to_its_name_time_points_and_spots_taken(mak
     assert "Tove" not in folded  # the takers only show when it is opened
     body = page[page.index("</summary>") : page.index("</details>")]
     assert "Tove" in body and "+ Tag" in body
+    assert 'class="duty-special is-free"' in page  # green while a spot is free for you
+
+    client.force_login(taker)  # blue when one of its spots is yours
+    assert 'class="duty-special is-mine"' in client.get(reverse("kitchen:market")).content.decode()
+
+    # A free spot within 24 hours gets the filled red !, in the sheet and on the folded box.
+    _shift(datetime.timedelta(hours=10), description="Oprydning")
+    client.force_login(viewer)
+    page = client.get(reverse("kitchen:market")).content.decode()
+    assert 'class="duty-special is-free is-critical"' in page
+    assert (
+        page.count('<span class="duty-alert is-critical" aria-hidden="true">!</span>') >= 2
+    )  # box + its spot
+    assert "– starter inden for 24 timer" in page
 
 
 def test_extra_spots_of_a_multi_spot_holder_render_as_overridable(make_resident: Callable) -> None:

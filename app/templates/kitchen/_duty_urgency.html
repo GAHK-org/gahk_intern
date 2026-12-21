@@ -1,0 +1,4 @@
+{% comment %}
+  How soon a free spot starts, for a shift with `urgency` set (views._urgency): the red ! of the sheet,
+  or with `text` the words for a title or a screen reader.
+{% endcomment %}{% if text %}{% if shift.urgency == "critical" %} – starter inden for 24 timer{% elif shift.urgency == "soon" %} – starter inden for 72 timer{% endif %}{% elif shift.urgency %}<span class="duty-alert{% if shift.urgency == 'critical' %} is-critical{% endif %}" aria-hidden="true">!</span>{% endif %}

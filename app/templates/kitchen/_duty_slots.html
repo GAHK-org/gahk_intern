@@ -31,8 +31,9 @@
           {% csrf_token %}
           <input type="hidden" name="spots" value="1">
           <input type="hidden" name="next" value="market">
-          <button type="submit" class="duty-slot is-free{% if shift.urgency %} is-{{ shift.urgency }}{% endif %}" title="Tag vagten">
-            <span class="duty-name">+ Tag</span>
+          <button type="submit" class="duty-slot is-free{% if shift.urgency %} is-{{ shift.urgency }}{% endif %}" title="Tag vagten{% include 'kitchen/_duty_urgency.html' with text=True %}">
+            {% include "kitchen/_duty_urgency.html" %}
+            <span class="duty-name">+ Tag<span class="sr-only">{% include "kitchen/_duty_urgency.html" with text=True %}</span></span>
             <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
           </button>
         </form>
