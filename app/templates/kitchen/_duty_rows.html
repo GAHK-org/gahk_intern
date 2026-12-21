@@ -22,11 +22,21 @@
       {% endif %}
     {% endfor %}
     <td class="duty-extra">
+      {% comment %} Folded to one slot's height (name; time and free spots; points in the slot's points box), so the day keeps an ordinary row; the takers show when it is opened. {% endcomment %}
       {% for shift in row.extra %}
-        <div class="duty-special">
-          <a href="{% url 'kitchen:shift' shift.pk %}" class="duty-special-title">{{ shift.title }} <span class="muted">{{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }}</span></a>
-          {% include "kitchen/_duty_slots.html" %}
-        </div>
+        <details class="duty-special{% if shift.is_disabled %} is-disabled{% elif shift.free_spots and shift.urgency %} is-{{ shift.urgency }}{% endif %}">
+          <summary title="{{ shift.title }}, {{ shift.starts_at|time:'G:i' }}–{{ shift.ends_at|time:'G:i' }} · {{ shift.points_per_spot_total }} point pr. plads">
+            <span class="duty-special-text">
+              <span class="duty-special-title">{{ shift.title }}</span>
+              <span class="duty-special-meta">{{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }} · {% if shift.is_disabled %}Aflyst{% else %}{{ shift.free_spots }}/{{ shift.spots }} ledige{% endif %}</span>
+            </span>
+            <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
+          </summary>
+          <div class="duty-special-body">
+            {% include "kitchen/_duty_slots.html" %}
+            <a class="duty-special-link" href="{% url 'kitchen:shift' shift.pk %}">Se vagten</a>
+          </div>
+        </details>
       {% endfor %}
     </td>
   </tr>

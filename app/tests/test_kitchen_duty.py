@@ -320,6 +320,23 @@ def test_sheet_shows_slots_and_take_button_returns_to_it(make_resident: Callable
     assert "duty-slot is-mine" in page and "Vilma" in page
 
 
+def test_sheet_folds_a_special_shift_to_its_name_time_points_and_free_spots(make_resident: Callable) -> None:
+    taker = make_resident(email="t@gahk.dk", first_name="Tove")
+    viewer = make_resident(email="v@gahk.dk")
+    shift = _shift(datetime.timedelta(days=5), spots=3, points=2, description="Julefrokost – opvask")
+    services.enroll(shift, taker)
+    client = Client()
+    client.force_login(viewer)
+    page = client.get(reverse("kitchen:market")).content.decode()
+
+    folded = page[page.index('<details class="duty-special') : page.index("</summary>")]
+    assert "Julefrokost – opvask" in folded and "2/3 ledige" in folded
+    assert '<span class="duty-pts">2</span>' in folded and "2 point pr. plads" in folded
+    assert "Tove" not in folded  # the takers only show when it is opened
+    body = page[page.index("</summary>") : page.index("</details>")]
+    assert "Tove" in body and "+ Tag" in body
+
+
 def test_extra_spots_of_a_multi_spot_holder_render_as_overridable(make_resident: Callable) -> None:
     holder = make_resident(email="h@gahk.dk", first_name="Holger")
     other = make_resident(email="o@gahk.dk")

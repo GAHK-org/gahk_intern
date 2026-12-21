@@ -2907,10 +2907,13 @@
   .duty-grid thead th { position:sticky; top:60px; z-index:2; background:var(--green); color:#fff;
     font-size:12.5px; font-weight:600; letter-spacing:.02em; padding:9px 8px; text-align:center;
     white-space:nowrap; }
+  /* Each column is one kind of shift at one time of day: a firm line and room either side of it keep
+     neighbouring times apart, while the spots of one shift stay close together inside a cell. */
+  .duty-grid thead th + th { border-left:1px solid rgb(255 255 255 / .28); }
   .duty-grid thead th:first-child { border-top-left-radius:calc(var(--radius) - 1px); }
   .duty-grid thead th:last-child { border-top-right-radius:calc(var(--radius) - 1px); }
-  .duty-grid td, .duty-grid tbody th { padding:4px 5px; border-bottom:1px solid var(--border);
-    border-left:1px solid var(--border); vertical-align:middle; }
+  .duty-grid td, .duty-grid tbody th { padding:5px 8px; border-bottom:1px solid var(--border);
+    border-left:1px solid var(--border-strong); vertical-align:middle; }
   .duty-grid tbody tr:last-child > * { border-bottom:0; }
 
   .duty-date { width:5.5rem; text-align:left !important; white-space:nowrap; font-weight:600;
@@ -2978,10 +2981,34 @@
 
   .duty-cancelled { display:block; padding:5px 7px; border-radius:6px; text-align:center;
     background:var(--neg-bg); color:var(--neg); font-size:12px; font-weight:600; text-decoration:none; }
-  .duty-extra { min-width:11rem; }
+  /* Særlige: each special shift folded to the height of one slot (name; time and free spots; its
+     points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
+     spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
+     the table's narrowest width, so a long name is cut off instead of widening the sheet. */
+  .duty-extra { width:13rem; }
+  .duty-special { width:0; min-width:100%; border:1px solid var(--border-strong); border-radius:6px;
+    background:var(--surface); overflow:hidden; }
   .duty-special + .duty-special { margin-top:4px; }
-  .duty-special-title { display:block; margin-bottom:2px; font-size:12px; font-weight:600;
-    color:var(--ink); text-decoration:none; }
+  .duty-special > summary { display:flex; align-items:stretch; min-height:26px; cursor:pointer; list-style:none; }
+  .duty-special > summary::-webkit-details-marker { display:none; }
+  .duty-special-text { flex:1; min-width:0; position:relative; padding:1px 6px 1px 17px; line-height:12.5px;
+    display:flex; flex-direction:column; justify-content:center; }
+  .duty-special-text::before { content:"▸"; position:absolute; left:6px; top:50%; translate:0 -50%;
+    font-size:11px; color:var(--muted); transition:rotate .15s; }
+  .duty-special[open] .duty-special-text::before { rotate:90deg; }
+  .duty-special > summary:hover { background:var(--green-050); }
+  .duty-special-title, .duty-special-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-special-title { font-size:12px; font-weight:600; color:var(--ink); }
+  .duty-special-meta { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .duty-special.is-soon { border-color:#E3A9A3; background:var(--neg-bg); }
+  .duty-special.is-critical { border-color:var(--neg); background:var(--neg-bg); }
+  .duty-special.is-soon .duty-special-meta, .duty-special.is-critical .duty-special-meta { color:var(--neg); }
+  .duty-special.is-critical .duty-special-meta { font-weight:600; }
+  .duty-special.is-disabled .duty-special-meta { color:var(--neg); }
+  .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }
+  .duty-special-body .duty-slots { flex-wrap:wrap; }
+  .duty-special-body .duty-slot { flex:1 1 6rem; }
+  .duty-special-link { display:inline-block; margin-top:4px; font-size:12px; }
 
   .duty-dialog { width:min(440px, calc(100vw - 32px)); margin:auto; padding:22px 24px; border:0;
     border-radius:var(--radius); background:var(--surface); color:var(--ink); box-shadow:0 20px 50px rgb(0 0 0 / .3); }
