@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load kitchen_names %}
 {% load ui_extras %}
 {% block title %}Køkkenvagter - GAHK Intern{% endblock %}
 {% block body_class %}duty-page{% endblock %}
@@ -31,11 +32,12 @@
         {% for o in offers %}
           {% with shift=o.shift %}
             <li class="duty-offer {% if o.kind == 'sale' %}is-sale{% else %}is-free{% if o.urgency %} is-{{ o.urgency }}{% endif %}{% endif %}">
-              <a class="duty-offer-main" href="{% url 'kitchen:shift' shift.pk %}"
-                 title="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }}{% if o.kind == 'sale' %}, sælges af {{ o.assignment.resident.full_name }}{% endif %}{% include 'kitchen/_duty_urgency.html' %}">
+              {% comment %} The shift's name links to the shift, a seller's name to the seller (resident_link). {% endcomment %}
+              <span class="duty-offer-main"
+                    title="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }}{% if o.kind == 'sale' %}, sælges af {{ o.assignment.resident.full_name }}{% endif %}{% include 'kitchen/_duty_urgency.html' %}">
                 <span class="duty-offer-when"><span class="duty-wd">{{ shift.starts_at|date:"D" }}</span> {{ shift.starts_at|date:"j/n" }} · {{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }}</span>
-                <span class="duty-offer-what">{{ shift.title }}{% if o.kind == "sale" %} · {% if o.mine %}dig{% else %}{{ o.assignment.resident.first_name }}{% endif %}{% endif %}</span>
-              </a>
+                <span class="duty-offer-what"><a href="{% url 'kitchen:shift' shift.pk %}">{{ shift.title }}</a>{% if o.kind == "sale" %} · {% if o.mine %}{% resident_link o.assignment.resident "dig" %}{% else %}{% resident_link o.assignment.resident o.assignment.resident.first_name %}{% endif %}{% endif %}</span>
+              </span>
               <span class="duty-seats" role="img" aria-label="{% if o.kind == 'sale' %}{{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} til salg{% else %}{{ o.free }} af {{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} ledig{{ o.free|pluralize:'e' }}{% endif %}">
                 {% for taken in o.seats %}<span class="duty-seat{% if taken %} is-taken{% endif %}"></span>{% endfor %}
               </span>

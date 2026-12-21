@@ -546,6 +546,46 @@ def mark_absent(assignment: KitchenAssignment, fine: int | None, admin: Resident
     assignment.save(update_fields=["is_absent", "updated_at"])
 
 
+def can_withdraw_absence(assignment: KitchenAssignment) -> bool:
+    """An absence may be withdrawn (say, registered by mistake) within the same window it was
+    registered in."""
+    return assignment.is_absent and admin_can_change(assignment.shift)
+
+
+@transaction.atomic
+def withdraw_absence(assignment: KitchenAssignment, admin: Resident) -> None:
+    """Undo mark_absent: book back what the absence took (the points and the fine) and let the
+    assignment count as done again."""
+    assignment = KitchenAssignment.objects.select_for_update().select_related("shift").get(pk=assignment.pk)
+    if not can_withdraw_absence(assignment):
+        raise ShiftError(
+            f"En udeblivelse kan kun trækkes tilbage op til {ABSENCE_WINDOW_DAYS} dage efter vagten."
+        )
+    shift = assignment.shift
+    taken = KitchenPointEntry.objects.filter(
+        resident_id=assignment.resident_id, shift=shift, kind=KitchenPointEntry.Kind.ABSENCE
+    ).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+    if taken:
+        post_entry(
+            assignment.resident_id,
+            -taken,
+            f"Udeblivelse fra {_label(shift)} trukket tilbage",
+            KitchenPointEntry.Kind.ABSENCE,
+            shift=shift,
+            created_by=admin,
+        )
+    assignment.is_absent = False
+    assignment.save(update_fields=["is_absent", "updated_at"])
+    notifications.notify(
+        [assignment.resident_id],
+        category=categories.KITCHEN,
+        title="Din udeblivelse er trukket tilbage",
+        body=f"{_shift_line(shift)} (Køkkengruppen)",
+        url=reverse("kitchen:account"),
+        exclude=admin.pk,
+    )
+
+
 # --- administration -------------------------------------------------------------------------------
 
 

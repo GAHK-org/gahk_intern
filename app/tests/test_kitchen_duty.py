@@ -338,6 +338,53 @@ def test_kitchen_group_corrects_a_shift_within_7_days_points_and_fines_follow(
     assert "Fjern fra vagten" not in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
 
 
+def test_absence_registered_by_mistake_is_withdrawn_with_its_points_and_fine(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    r = make_resident(email="r@gahk.dk")
+    shift = _shift(datetime.timedelta(days=1), points=3)
+    services.enroll(shift, r)
+    _end(shift)
+    services.complete_shift(shift)
+    services.mark_absent(KitchenAssignment.objects.get(shift=shift), 2, officer)
+    assert _balance(r) == -2  # 3 back + 2 in fine
+
+    client = Client()
+    client.force_login(officer)
+    assert (
+        "Træk udeblivelsen tilbage" in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    )
+    assignment = KitchenAssignment.objects.get(shift=shift)
+    client.post(reverse("kitchen:withdraw_absence", args=[assignment.pk]))
+    assignment.refresh_from_db()
+    assert _balance(r) == 3 and not assignment.is_absent
+    assert Notification.objects.filter(recipient=r, title="Din udeblivelse er trukket tilbage").exists()
+    with pytest.raises(services.ShiftError):  # nothing left to withdraw
+        services.withdraw_absence(assignment, officer)
+    services.mark_absent(assignment, None, officer)  # and it can be registered again
+    assert _balance(r) == -3
+
+
+def test_names_link_to_the_residents_kitchen_page_for_those_who_may_open_it(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    holder = make_resident(email="h@gahk.dk", first_name="Hanne")
+    other = make_resident(email="o@gahk.dk")
+    shift = _shift(datetime.timedelta(days=3))
+    services.enroll(shift, holder)
+    url = reverse("kitchen:shift", args=[shift.pk])
+    client = Client()
+
+    client.force_login(officer)
+    assert (
+        f'href="{reverse("kitchen:resident", args=[holder.pk])}">{holder.full_name}</a>'
+        in client.get(url).content.decode()
+    )
+    client.force_login(holder)  # one's own name leads to Min konto
+    assert f'href="{reverse("kitchen:account")}">{holder.full_name}</a>' in client.get(url).content.decode()
+    client.force_login(other)  # anyone else's is plain text
+    page = client.get(url).content.decode()
+    assert holder.full_name in page and reverse("kitchen:resident", args=[holder.pk]) not in page
+
+
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:
     client = Client()
     client.force_login(make_resident())

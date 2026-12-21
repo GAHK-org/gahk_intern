@@ -424,6 +424,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             else None
         )
         a.can_mark_absent = is_admin and services.can_mark_absent(a)  # type: ignore[attr-defined]
+        a.can_withdraw_absence = is_admin and services.can_withdraw_absence(a)  # type: ignore[attr-defined]
     free = shift.free_spots()
     overridable = sum(a.spots - 1 for a in assignments if a.resident_id != resident.pk)
     open_for_enrolment = not shift.is_disabled and not shift.has_started
@@ -513,6 +514,18 @@ def buy(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 
 
 # --- administration -------------------------------------------------------------------------------
+
+
+@require_POST
+@role_required(*ADMIN_ROLES)
+def withdraw_absence(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    assignment = get_object_or_404(KitchenAssignment.objects.select_related("resident"), pk=pk)
+    _attempt(
+        request,
+        lambda: services.withdraw_absence(assignment, current_resident(request)),
+        f"Udeblivelsen for {assignment.resident.full_name} er trukket tilbage.",
+    )
+    return redirect("kitchen:shift", pk=assignment.shift_id)
 
 
 @require_POST

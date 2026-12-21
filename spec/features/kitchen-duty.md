@@ -66,9 +66,11 @@ Administrators may put any current resident on a shift's free spots, and take an
 Administrators may make manual transactions of points for any user (include description/reason).
 
 If it has been deemed that a resident has not taken their shift, an administrator may mark the shift as "not done/absent". This option is available for shifts occuring in the past 7 days.
-A transcation will revert the obtained points plus a fine. By default the fine is equivalent to the amount of points the shift is worth, however, administrators may adjust the fine.
+A transcation will revert the obtained points plus a fine. By default the fine is equivalent to the amount of points the shift is worth, however, administrators may adjust the fine. An absence registered by mistake may be withdrawn within the same 7 days: what it took (the points and the fine) is booked back, and the resident is notified.
 
 Administrators may add bonus points to specific shifts, that are awarded on top.
+
+In the kitchen pages a resident's name links to their overview page for those who may open it (administrators and Inspektionen); for anyone else only their own name links, to their account page. Names inside the calendar's slots stay part of the slot, which leads to the shift's page.
 
 Members of Inspektionen may see the overview and every resident's forecast and statement, but nothing else administrative: no special shifts, cancelling, bonus, absence or manual transactions.
 

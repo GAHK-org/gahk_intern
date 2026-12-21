@@ -1,4 +1,4 @@
-{% load ui_extras %}
+{% load kitchen_names %}{% load ui_extras %}
 <table cellpadding="6" style="width:100%; border-collapse:collapse">
   <thead><tr style="text-align:left; border-bottom:1px solid #e6e8ec">
     <th>Dato</th><th>Saldo før</th><th>Beløb</th><th>Saldo efter</th><th>Type</th><th>Tekst</th>
@@ -11,7 +11,7 @@
       <td class="{{ e.amount|sign_class }}">{{ e.amount }}</td>
       <td>{{ e.balance_after }}</td>
       <td>{{ e.get_kind_display }}</td>
-      <td>{{ e.message }}{% if e.created_by %} <span class="muted">({{ e.created_by.full_name }})</span>{% endif %}</td>
+      <td>{{ e.message }}{% if e.created_by %} <span class="muted">({% resident_link e.created_by %})</span>{% endif %}</td>
     </tr>
   {% empty %}<tr><td colspan="6" class="muted">Ingen posteringer endnu.</td></tr>{% endfor %}
   </tbody>

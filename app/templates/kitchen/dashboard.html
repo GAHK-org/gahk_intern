@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load kitchen_names %}
 {% load ui_extras %}
 {% block title %}Køkkenvagter - oversigt{% endblock %}
 {% block content_width %}max-w-6xl{% endblock %}
@@ -90,7 +91,7 @@
           <tbody>
             {% for row in low %}
               <tr>
-                <td><a href="{% url 'kitchen:resident' row.resident.pk %}">{{ row.resident.full_name }}</a></td>
+                <td>{% resident_link row.resident %}</td>
                 <td class="num"><strong class="zone-{{ row.zone }}">{{ row.balance }}</strong></td>
                 <td class="num"><span class="zone-{{ row.soon_zone }}">{{ row.soon }}</span></td>
                 <td class="num"><span class="zone-{{ row.end_zone }} is-tentative">{{ row.end_balance }}</span></td>
@@ -124,7 +125,7 @@
           <tbody>
             {% for row in rows %}
               <tr>
-                <td><a href="{% url 'kitchen:resident' row.resident.pk %}">{{ row.resident.full_name }}</a></td>
+                <td>{% resident_link row.resident %}</td>
                 <td class="num"><strong class="zone-{{ row.zone }}">{{ row.balance }}</strong></td>
                 <td class="col-spark">{% include "kitchen/_sparkline.html" with spark=row.spark %}</td>
                 <td class="num"><span class="zone-{{ row.soon_zone }}">{{ row.soon }}</span></td>

@@ -21,6 +21,7 @@ urlpatterns = [
     path("tildeling/<int:pk>/annuller-salg", views.cancel_sale, name="cancel_sale"),
     path("tildeling/<int:pk>/koeb", views.buy, name="buy"),
     path("tildeling/<int:pk>/udeblevet", views.mark_absent, name="mark_absent"),
+    path("tildeling/<int:pk>/withdraw-absence", views.withdraw_absence, name="withdraw_absence"),
     path("tildeling/<int:pk>/remove", views.admin_remove, name="admin_remove"),
     path("admin", views.admin_overview, name="admin"),
     path("oversigt", views.dashboard, name="dashboard"),
