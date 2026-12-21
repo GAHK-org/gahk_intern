@@ -25,7 +25,7 @@ A resident's account page shows a diagram predicting their balance up to the end
 
 It shows the balance now, the lowest point, the balance in 30 days and at the end of the calendar. 30 days is the window in which a shift can no longer be unenrolled from, only sold, so that part of the forecast is binding; beyond it shifts can still be unenrolled freely, so the rest is tentative. The diagram marks where the binding part ends and draws the tentative part dashed.
 
-The diagram has three zones: green (3 points or more), yellow (0 to 2, both included) and red (below 0). Under -6 the red zone turns deeper and hatched, the line turns red, and a banner above the diagram asks the resident to take a shift.
+The diagram has three zones: green (3 points or more), yellow (0 to 2, both included) and red (below 0). Under -6 the red zone turns deeper and hatched, the line turns red, and a banner above the diagram asks the resident to take a shift. On the overview's page for a resident, the banner warns of a dip under -6 only within the binding 30 days; one further out is still the resident's to fix, so only their own page warns of it.
 The same steps are available as a table under the diagram.
 
 ## Shifts and shift calendar

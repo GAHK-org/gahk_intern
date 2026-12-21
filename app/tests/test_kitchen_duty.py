@@ -507,6 +507,34 @@ def test_account_page_draws_the_forecast_and_raises_the_alarm_under_minus_six(
     assert "forecast-alarm" in page and "Du rammer -10 point" in page
 
 
+def test_resident_page_warns_only_of_a_dip_under_minus_six_within_the_binding_30_days(
+    make_resident: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    r = make_resident(email="b@gahk.dk", first_name="Bente")
+    _live_here(r)
+    services.post_entry(r.pk, 20, "start", KitchenPointEntry.Kind.MANUAL)
+    officer_client, own_client = Client(), Client()
+    officer_client.force_login(officer)
+    own_client.force_login(r)
+
+    def dip_in(days: int) -> None:
+        at = timezone.now() + datetime.timedelta(days=days)
+        step = services.ForecastStep(at=at, amount=-28, label="Månedlig afregning", balance=-8)
+        monkeypatch.setattr(services, "forecast", lambda resident: [step])
+
+    # Under -6 only after the binding 30 days: tentative, so the overview's page leaves it to the
+    # resident, whose own page still warns them.
+    dip_in(services.OUTLOOK_DAYS + 10)
+    page = officer_client.get(reverse("kitchen:resident", args=[r.pk])).content.decode()
+    assert "forecast-alarm" not in page
+    assert "Du rammer -8 point" in own_client.get(reverse("kitchen:account")).content.decode()
+
+    dip_in(services.OUTLOOK_DAYS - 10)
+    page = officer_client.get(reverse("kitchen:resident", args=[r.pk])).content.decode()
+    assert "forecast-alarm" in page and "Bente rammer -8 point" in page
+
+
 def test_overview_judges_low_balances_at_30_days_and_at_the_end_of_the_calendar(
     make_resident: Callable,
 ) -> None:

@@ -259,9 +259,13 @@ def _horizon_end() -> datetime.datetime:
     return timezone.make_aware(datetime.datetime.combine(services.calendar_horizon(), datetime.time()))
 
 
-def _forecast_context(resident: Resident, balance: int) -> dict:
+def _forecast_context(resident: Resident, balance: int, *, alarm_only_when_binding: bool = False) -> dict:
     """The balance forecast as a step chart (json_script for frontend/src/kitchen-forecast.ts) and
-    the same steps as a table, with the numbers the summary above the chart quotes."""
+    the same steps as a table, with the numbers the summary above the chart quotes.
+
+    `alarm` is the first step under ALARM_BELOW, which the banner above the chart warns about. With
+    alarm_only_when_binding, only one within the binding OUTLOOK_DAYS counts: on the overview's
+    resident page a dip further out is the resident's to fix in time, not yet Køkkengruppen's."""
     now = current_datetime()
     steps = services.forecast(resident)
     end = _horizon_end()
@@ -295,7 +299,9 @@ def _forecast_context(resident: Resident, balance: int) -> dict:
         "soon": soon,
         "soon_zone": services.zone(soon),
         "outlook_days": services.OUTLOOK_DAYS,
-        "alarm": next((s for s in steps if s.zone == "alarm"), None),
+        "alarm": next(
+            (s for s in steps if s.zone == "alarm" and (not alarm_only_when_binding or s.at <= outlook)), None
+        ),
         "chart": {
             "points": points,
             "yellowMax": services.YELLOW_MAX,
@@ -686,7 +692,7 @@ def resident_overview(request: HttpRequest, pk: int) -> HttpResponse:
             "resident": resident,
             "balance": balance,
             "balance_zone": services.zone(balance),
-            "forecast": _forecast_context(resident, balance),
+            "forecast": _forecast_context(resident, balance, alarm_only_when_binding=True),
             "monthly_charge": services.MONTHLY_CHARGE,
             "is_admin": is_admin,
             "entries": resident.kitchen_entries.select_related("created_by")[:200],
