@@ -33,7 +33,7 @@ FREE_UNENROLL_DAYS = 30
 # A fresh self-enrolment may be undone shortly after, unless the shift is about to start.
 REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
-ABSENCE_WINDOW_DAYS = 7
+ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on

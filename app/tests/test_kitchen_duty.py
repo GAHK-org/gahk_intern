@@ -261,7 +261,7 @@ def test_absence_reverts_points_and_fines(make_resident: Callable) -> None:
         services.mark_absent(KitchenAssignment.objects.get(resident=r), None, admin)
 
 
-def test_absence_fine_can_be_adjusted_and_window_is_seven_days(make_resident: Callable) -> None:
+def test_absence_fine_can_be_adjusted_and_window_is_45_days(make_resident: Callable) -> None:
     admin, r = make_resident(email="adm@gahk.dk"), make_resident()
     shift = _shift(datetime.timedelta(days=1), points=3)
     services.enroll(shift, r)
@@ -269,7 +269,11 @@ def test_absence_fine_can_be_adjusted_and_window_is_seven_days(make_resident: Ca
     services.mark_absent(KitchenAssignment.objects.get(resident=r), 1, admin)  # completes first
     assert _balance(r) == -1
 
-    old = _shift(-datetime.timedelta(days=8))
+    assert services.ABSENCE_WINDOW_DAYS == 45
+    inside = _shift(-datetime.timedelta(days=44))
+    KitchenAssignment.objects.create(shift=inside, resident=r)
+    services.mark_absent(KitchenAssignment.objects.get(shift=inside), None, admin)
+    old = _shift(-datetime.timedelta(days=46))
     KitchenAssignment.objects.create(shift=old, resident=r)
     with pytest.raises(services.ShiftError):
         services.mark_absent(KitchenAssignment.objects.get(shift=old), None, admin)
@@ -311,7 +315,7 @@ def test_kitchen_group_puts_residents_on_and_takes_them_off_a_shift(make_residen
     assert Notification.objects.filter(recipient=resident, title="Du er fjernet fra en køkkenvagt").exists()
 
 
-def test_kitchen_group_corrects_a_shift_within_7_days_points_and_fines_follow(
+def test_kitchen_group_corrects_a_shift_within_45_days_points_and_fines_follow(
     make_resident: Callable,
 ) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
@@ -346,8 +350,8 @@ def test_kitchen_group_corrects_a_shift_within_7_days_points_and_fines_follow(
     assert "Skriv en beboer på" in page and "og vagtens point med det samme" in page
     assert "Fjern fra vagten" in page
 
-    # Older than the 7 days: no more changes.
-    shift.starts_at = timezone.now() - datetime.timedelta(days=8)
+    # Older than the 45 days: no more changes.
+    shift.starts_at = timezone.now() - datetime.timedelta(days=46)
     shift.ends_at = shift.starts_at + datetime.timedelta(hours=1)
     shift.save()
     with pytest.raises(services.ShiftError):
@@ -433,14 +437,15 @@ def test_kitchen_group_puts_someone_else_on_from_the_calendar(make_resident: Cal
     assert KitchenAssignment.objects.get(shift=shift).resident == resident
 
 
-def test_kitchen_group_puts_someone_on_an_ended_shift_from_the_calendar_within_7_days(
+def test_kitchen_group_puts_someone_on_an_ended_shift_from_the_calendar_within_45_days(
     make_resident: Callable,
 ) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
     resident = make_resident(email="r@gahk.dk")
     _live_here(resident)
     recent = _shift(-datetime.timedelta(days=1))
-    old = _shift(-datetime.timedelta(days=8))
+    edge = _shift(-datetime.timedelta(days=44))
+    old = _shift(-datetime.timedelta(days=46))
     add = reverse("kitchen:admin_add", args=[recent.pk])
     client = Client()
 
@@ -451,7 +456,12 @@ def test_kitchen_group_puts_someone_on_an_ended_shift_from_the_calendar_within_7
     client.force_login(officer)
     page = client.get(reverse("kitchen:history")).content.decode()
     assert f'action="{add}" class="duty-take"' in page and "data-duty-assign-only" in page
-    assert reverse("kitchen:admin_add", args=[old.pk]) not in page  # past the 7 days
+    older = client.get(
+        reverse("kitchen:history"), {"til": f"{edge.date + datetime.timedelta(days=1):%Y-%m-%d}"}
+    ).content.decode()
+    assert f'id="dag-{old.date:%Y-%m-%d}"' in older  # both on that page
+    assert reverse("kitchen:admin_add", args=[edge.pk]) in older
+    assert reverse("kitchen:admin_add", args=[old.pk]) not in older  # past the 45 days
     assert "data-duty-dialog" in page and f'<option value="{resident.pk}">' in page
     response = client.post(add, {"resident": resident.pk, "spots": "1", "next": "market"})
     assert response["Location"].startswith(reverse("kitchen:history"))

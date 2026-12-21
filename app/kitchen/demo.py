@@ -357,7 +357,7 @@ def _plan_absences(
     now: datetime.datetime,
 ) -> dict[tuple[int, int], int | None]:
     """Two recent one-spot shifts that their holder did not turn up for: one fined the default (the
-    shift's points again), one with the fine reduced to 1. Inside the 7 days mark_absent allows, and
+    shift's points again), one with the fine reduced to 1. Inside the window mark_absent allows, and
     given to the slack, as it would be."""
     slack = [r for r in residents if profile[r.pk] in ("sloeset", "alarm")]
     # Over a day ago, so the fine is booked the morning after, well after the shift's own points.
