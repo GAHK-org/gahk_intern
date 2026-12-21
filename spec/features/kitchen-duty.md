@@ -59,7 +59,7 @@ Users with administrative access (administrators or members of the Køkkengruppe
 
 Administrators may manually disable specific kitchen shifts in the calendar (only shifts in the future). Include description/reason for why shift is disabled.
 
-Administrators may create special non-reccuring shifts that also appear in the shift calendar (include description of shift, points per spot, amount of spots). In the calendar a special shift is folded to its name, time, points per spot and free spots out of all, the height of one ordinary slot, so a day with one keeps an ordinary row; opening it shows who has the spots and lets one take a free one.
+Administrators may create special non-reccuring shifts that also appear in the shift calendar (include description of shift, points per spot, amount of spots). In the calendar a special shift is folded to its name, time, points per spot and spots taken out of all, the height of one ordinary slot, so a day with one keeps an ordinary row; opening it shows who has the spots and lets one take a free one.
 
 Administrators may make manual transactions of points for any user (include description/reason).
 

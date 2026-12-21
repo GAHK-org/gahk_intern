@@ -2912,7 +2912,7 @@
   .duty-grid thead th + th { border-left:1px solid rgb(255 255 255 / .28); }
   .duty-grid thead th:first-child { border-top-left-radius:calc(var(--radius) - 1px); }
   .duty-grid thead th:last-child { border-top-right-radius:calc(var(--radius) - 1px); }
-  .duty-grid td, .duty-grid tbody th { padding:5px 8px; border-bottom:1px solid var(--border);
+  .duty-grid td, .duty-grid tbody th { padding:5px 14px; border-bottom:1px solid var(--border);
     border-left:1px solid var(--border-strong); vertical-align:middle; }
   .duty-grid tbody tr:last-child > * { border-bottom:0; }
 
@@ -2981,7 +2981,7 @@
 
   .duty-cancelled { display:block; padding:5px 7px; border-radius:6px; text-align:center;
     background:var(--neg-bg); color:var(--neg); font-size:12px; font-weight:600; text-decoration:none; }
-  /* Særlige: each special shift folded to the height of one slot (name; time and free spots; its
+  /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
      points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
      spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
      the table's narrowest width, so a long name is cut off instead of widening the sheet. */
