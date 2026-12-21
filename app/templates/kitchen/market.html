@@ -43,7 +43,7 @@
               {% if o.kind == "sale" %}
                 {% if not o.mine %}
                   <form method="post" action="{% url 'kitchen:buy' o.assignment.pk %}" class="duty-offer-form">
-                    {% csrf_token %}<button type="submit" class="duty-offer-act">Køb</button>
+                    {% csrf_token %}<button type="submit" class="duty-offer-act">Overtag</button>
                   </form>
                 {% endif %}
               {% else %}

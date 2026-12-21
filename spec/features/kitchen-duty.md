@@ -103,7 +103,7 @@ The price is the initial amount of awarded points for the shift. Optionally, the
 
 ### Market page
 The market page should consist of two parts.
-At the top, one list in start order holds every shift put for sale and every free spot within the next 72 hours, in the calendar's colours (yellow for sale, green free, outlined red by how soon), each with its seats as dots, its points in the points box (and a seller's bonus beside it) and a button to buy or take it.
+At the top, one list in start order holds every shift put for sale and every free spot within the next 72 hours, in the calendar's colours (yellow for sale, green free, outlined red by how soon), each with its seats as dots, its points in the points box (and a seller's bonus beside it) and a button to take it over from its seller ("Overtag") or to take it ("Tag").
 Last, the calendar view, allowing signing up for shifts in the greater future.
 
 
