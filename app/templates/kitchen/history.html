@@ -26,4 +26,5 @@
   </div>
 
   {% include "kitchen/_duty_table.html" %}
+  {% if assignable %}{% include "kitchen/_confirm_dialog.html" %}{% endif %}
 {% endblock %}

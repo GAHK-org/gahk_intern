@@ -23,12 +23,12 @@
           <span class="duty-name">{{ slot.a.resident.first_name }}</span>
           <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
         </a>
-      {% elif shift.has_started %}
-        <span class="duty-slot is-empty"><span class="duty-name"></span><span class="duty-pts">{{ shift.points_per_spot_total }}</span></span>
-      {% else %}
+      {% elif not shift.has_ended %}
+        {% comment %} A free spot may be taken until the shift ends. {% endcomment %}
         <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-take"
               data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point"
-              {% if can_assign_others %}data-duty-assign="{% url 'kitchen:admin_add' shift.pk %}"{% endif %}>
+              {% if not shift.regret %}data-duty-no-regret{% endif %}
+              {% if shift.can_assign %}data-duty-assign="{% url 'kitchen:admin_add' shift.pk %}"{% endif %}>
           {% csrf_token %}
           <input type="hidden" name="spots" value="1">
           <input type="hidden" name="next" value="market">
@@ -37,6 +37,20 @@
             <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
           </button>
         </form>
+      {% elif shift.can_assign %}
+        {% comment %} Køkkengruppen, after the shift: the dialog only offers to put someone on. Without the dialog the post lands on the shift page, which has the same form. {% endcomment %}
+        <form method="post" action="{% url 'kitchen:admin_add' shift.pk %}" class="duty-take"
+              data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point"
+              data-duty-assign="{% url 'kitchen:admin_add' shift.pk %}" data-duty-assign-only>
+          {% csrf_token %}
+          <input type="hidden" name="spots" value="1">
+          <button type="submit" class="duty-slot is-empty is-assignable" title="Ingen tog pladsen — skriv en på">
+            <span class="duty-name">Skriv på</span>
+            <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
+          </button>
+        </form>
+      {% else %}
+        <span class="duty-slot is-empty"><span class="duty-name"></span><span class="duty-pts">{{ shift.points_per_spot_total }}</span></span>
       {% endif %}
     {% endfor %}
   </div>

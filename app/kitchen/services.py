@@ -132,9 +132,10 @@ def ensure_calendar() -> int:
 
 
 def open_shifts() -> QuerySet[KitchenShift]:
-    """Future, enabled shifts that still have a free spot."""
+    """Enabled shifts not yet over that still have a free spot: a free spot may be taken until the
+    shift ends."""
     return (
-        KitchenShift.objects.filter(is_disabled=False, starts_at__gt=current_datetime())
+        KitchenShift.objects.filter(is_disabled=False, ends_at__gt=current_datetime())
         .annotate(taken=Coalesce(Sum("assignments__spots"), 0))
         .filter(taken__lt=F("spots"))
     )
@@ -357,16 +358,20 @@ def _locked_shift(shift_id: int) -> KitchenShift:
 
 @transaction.atomic
 def enroll(shift: KitchenShift, resident: Resident, spots: int = 1) -> None:
+    """Take `spots` on `shift`. A free spot may be taken until the shift ends; a spot someone holds
+    beyond their first may be taken over only until it starts."""
     shift = _locked_shift(shift.pk)
     if shift.is_disabled:
         raise ShiftError("Vagten er aflyst.")
-    if shift.has_started:
-        raise ShiftError("Vagten er allerede startet.")
+    if shift.has_ended:
+        raise ShiftError("Vagten er slut.")
     if spots < 1:
         raise ShiftError("Vælg mindst én plads.")
     assignments = list(shift.assignments.select_for_update())
     free = shift.spots - sum(a.spots for a in assignments)
     missing = spots - free
+    if missing > 0 and shift.has_started:
+        raise ShiftError("Vagten er startet: du kan kun tage en ledig plads.")
     if missing > 0:
         # Override: take spots from others holding more than one spot on this shift.
         for other in assignments:

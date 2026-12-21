@@ -67,7 +67,8 @@ def test_free_spots_are_coloured_by_how_soon_the_shift_starts() -> None:
     assert _urgency(_shift(datetime.timedelta(hours=5)), now) == "critical"
     assert _urgency(_shift(datetime.timedelta(hours=48)), now) == "soon"
     assert _urgency(_shift(datetime.timedelta(days=5)), now) == ""
-    assert _urgency(_shift(-datetime.timedelta(hours=1)), now) == ""
+    assert _urgency(_shift(-datetime.timedelta(minutes=10)), now) == "critical"  # running: still takeable
+    assert _urgency(_shift(-datetime.timedelta(hours=2)), now) == ""  # over
 
 
 def test_standard_calendar_is_generated_three_months_ahead_and_idempotent() -> None:
@@ -152,15 +153,33 @@ def test_full_shift_refuses_but_multi_spot_holder_can_be_overridden(make_residen
         services.enroll(shift, c)
 
 
-def test_disabled_or_started_shift_cannot_be_taken(make_resident: Callable) -> None:
+def test_disabled_or_ended_shift_cannot_be_taken(make_resident: Callable) -> None:
     r = make_resident()
     shift = _shift(datetime.timedelta(days=1))
     services.disable_shift(shift, "Køkkenet er lukket")
     with pytest.raises(services.ShiftError):
         services.enroll(shift, r)
-    started = _shift(-datetime.timedelta(minutes=10))
-    with pytest.raises(services.ShiftError):
-        services.enroll(started, r)
+    ended = _shift(-datetime.timedelta(hours=2))
+    with pytest.raises(services.ShiftError, match="slut"):
+        services.enroll(ended, r)
+
+
+def test_a_free_spot_can_be_taken_until_the_shift_ends_but_not_taken_over(make_resident: Callable) -> None:
+    a, b, c = (make_resident(email=f"{x}@gahk.dk") for x in "abc")
+    running = _shift(-datetime.timedelta(minutes=10), spots=3)
+    KitchenAssignment.objects.create(shift=running, resident=a, spots=2)
+    client = Client()
+    client.force_login(b)
+    page = client.get(reverse("kitchen:shift", args=[running.pk])).content.decode()
+    assert "Skriv mig på" in page and 'name="spots" min="1"' not in page  # just the one free spot
+    assert "data-duty-no-regret" in page  # taken while it runs: no regret window
+    assert services.open_shifts().filter(pk=running.pk).exists()  # so "Ledige og til salg" lists it
+    client.post(reverse("kitchen:enroll", args=[running.pk]), {"spots": "1"})
+    assert KitchenAssignment.objects.get(shift=running, resident=b).spots == 1
+    # Full now: a's second spot could have been taken over before the start, not after.
+    with pytest.raises(services.ShiftError, match="startet"):
+        services.enroll(running, c)
+    assert KitchenAssignment.objects.get(shift=running, resident=a).spots == 2
 
 
 def test_unenroll_only_more_than_30_days_ahead(make_resident: Callable) -> None:
@@ -412,6 +431,32 @@ def test_kitchen_group_puts_someone_else_on_from_the_calendar(make_resident: Cal
     )
     assert response["Location"].endswith(f"#dag-{shift.date:%Y-%m-%d}")
     assert KitchenAssignment.objects.get(shift=shift).resident == resident
+
+
+def test_kitchen_group_puts_someone_on_an_ended_shift_from_the_calendar_within_7_days(
+    make_resident: Callable,
+) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    resident = make_resident(email="r@gahk.dk")
+    _live_here(resident)
+    recent = _shift(-datetime.timedelta(days=1))
+    old = _shift(-datetime.timedelta(days=8))
+    add = reverse("kitchen:admin_add", args=[recent.pk])
+    client = Client()
+
+    client.force_login(resident)  # nobody can take an ended shift themselves
+    page = client.get(reverse("kitchen:history")).content.decode()
+    assert "data-duty-assign" not in page and "data-duty-dialog" not in page
+
+    client.force_login(officer)
+    page = client.get(reverse("kitchen:history")).content.decode()
+    assert f'action="{add}" class="duty-take"' in page and "data-duty-assign-only" in page
+    assert reverse("kitchen:admin_add", args=[old.pk]) not in page  # past the 7 days
+    assert "data-duty-dialog" in page and f'<option value="{resident.pk}">' in page
+    response = client.post(add, {"resident": resident.pk, "spots": "1", "next": "market"})
+    assert response["Location"].startswith(reverse("kitchen:history"))
+    assert response["Location"].endswith(f"#dag-{recent.date:%Y-%m-%d}")
+    assert _balance(resident) == 3  # the shift was over: its points at once
 
 
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:

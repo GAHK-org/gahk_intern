@@ -23,7 +23,8 @@
 
     {% if can_enroll %}
       <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="mt-3"
-            data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point pr. plads">
+            data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point pr. plads"
+            {% if not regret %}data-duty-no-regret{% endif %}>
         {% csrf_token %}
         {% if max_spots > 1 %}
           <label>Antal pladser</label>

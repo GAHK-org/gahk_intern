@@ -25,8 +25,22 @@ document.addEventListener("submit", (event) => {
   if (assignSection) assignSection.hidden = !assignUrl;
   if (assignSelect) assignSelect.value = "";
 
+  // After a shift nobody can take it themselves; Køkkengruppen may still put someone on
+  // (data-duty-assign-only), so the dialog keeps only that. A shift taken within the hour before it
+  // starts, or while it runs, has no regret window (data-duty-no-regret).
+  const assignOnly = assignUrl !== undefined && form.dataset.dutyAssignOnly !== undefined;
+  const noRegret = form.dataset.dutyNoRegret !== undefined;
+  for (const el of dialog.querySelectorAll<HTMLElement>("[data-duty-take]")) el.hidden = assignOnly;
+  const regret = dialog.querySelector<HTMLElement>("[data-duty-regret]");
+  const noRegretText = dialog.querySelector<HTMLElement>("[data-duty-no-regret-text]");
+  if (regret && !assignOnly) regret.hidden = noRegret;
+  if (noRegretText) noRegretText.hidden = assignOnly || !noRegret;
+  swapText(dialog.querySelector<HTMLElement>("[data-duty-dialog-title]"), "assignTitle", assignOnly);
+  swapText(dialog.querySelector<HTMLElement>("[data-duty-assign-label]"), "assignOnlyLabel", assignOnly);
+
   dialog.returnValue = "";
   dialog.showModal();
+  if (assignOnly) assignSelect?.focus();
   dialog.addEventListener(
     "close",
     () => {
@@ -50,6 +64,13 @@ document.addEventListener("submit", (event) => {
     select.focus();
   }
 });
+
+// Shows the element's data-<key> text when `on`, its own first text otherwise (kept in data-default).
+function swapText(el: HTMLElement | null, key: string, on: boolean): void {
+  if (!el) return;
+  el.dataset.default ??= el.textContent ?? "";
+  el.textContent = on ? (el.dataset[key] ?? el.dataset.default) : el.dataset.default;
+}
 
 function submitAssign(source: HTMLFormElement, action: string, residentId: string): void {
   const post = document.createElement("form");

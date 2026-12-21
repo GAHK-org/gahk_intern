@@ -61,7 +61,7 @@ Administrators may manually disable specific kitchen shifts in the calendar (onl
 
 Administrators may create special non-reccuring shifts that also appear in the shift calendar (include description of shift, points per spot, amount of spots). Beside the form, the administration page lists the special shifts still to come: the next 90 days in full (time, name, seats taken, points, cancelled ones greyed), the rest after them as a quieter list. In the calendar a special shift is folded to its name, time, points per spot and spots taken out of all, the height of one ordinary slot, so a day with one keeps an ordinary row; opening it shows who has the spots and lets one take a free one.
 
-Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page: before it, and up to 7 days after it started (the absence window). Once the shift's points are handed out, a resident put on gets the points at once, and one taken off has everything the shift gave them cancelled by one entry: its points and, if they were marked absent, the absence with its fine. They only fill free spots, never taking spots over from a holder of several; the resident is notified of either. In the calendar, an administrator who clicks a free spot gets the usual take dialog with "…eller skriv en anden på" below it: a resident picker that puts that resident on the spot instead.
+Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page: before it, and up to 7 days after it started (the absence window). Once the shift's points are handed out, a resident put on gets the points at once, and one taken off has everything the shift gave them cancelled by one entry: its points and, if they were marked absent, the absence with its fine. They only fill free spots, never taking spots over from a holder of several; the resident is notified of either. In the calendar, an administrator who clicks a free spot gets the usual take dialog with "…eller skriv en anden på" below it: a resident picker that puts that resident on the spot instead. Once the shift has ended, no one can take a spot themselves; for the 7 days after, an administrator's empty spot (in today's row and in Tidligere vagter) still opens the dialog with only the picker.
 
 Administrators may make manual transactions of points for any user (include description/reason).
 
@@ -89,9 +89,9 @@ Each resident links to a page with their forecast, upcoming shifts and statement
 
 
 ## Assignment of shifts
-A resident may self enroll in any unoccupied future shift.
+A resident may self enroll on any free spot of a shift until the shift ends, so a spot nobody took can still be filled while the shift runs. Taken within the hour before it starts, or while it runs, there is no regret window.
 
-In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a heavy red outline, within 24 hours a dark red one with a red halo. A cancelled shift is grey and hatched.
+In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a heavy red outline, within 24 hours (or running now) a dark red one with a red halo. A cancelled shift is grey and hatched.
 If the shift is more than 30 days into the future, the resident may unenroll without any consequences.
 
 ### Shifts with multiple spots

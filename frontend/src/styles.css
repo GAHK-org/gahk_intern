@@ -2972,6 +2972,10 @@
   .duty-slot.is-free.is-critical, .duty-offer.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
     box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
   .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
+  /* Køkkengruppen, after the shift: an empty spot someone can still be put on, offered on hover. */
+  .duty-slot.is-empty.is-assignable { cursor:pointer; }
+  .duty-slot.is-assignable .duty-name { color:var(--muted); font-weight:500; visibility:hidden; }
+  .duty-slot.is-assignable:hover .duty-name, .duty-slot.is-assignable:focus-visible .duty-name { visibility:visible; }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
     background:repeating-linear-gradient(135deg, var(--warn-bg) 0 6px, var(--green-100) 6px 12px); }

@@ -115,10 +115,11 @@ def _slots(shift: KitchenShift, resident_id: int) -> list[dict | None]:
 
 
 def _urgency(shift: KitchenShift, now: datetime.datetime) -> str:
-    """How badly a free spot on this shift needs taking: 'critical' within 24h, 'soon' within 72h."""
-    until_start = shift.starts_at - now
-    if until_start <= datetime.timedelta(0):
+    """How badly a free spot on this shift needs taking: 'critical' within 24h (and while it runs, as
+    a free spot may be taken until the end), 'soon' within 72h."""
+    if shift.ends_at <= now:
         return ""
+    until_start = shift.starts_at - now
     if until_start <= datetime.timedelta(hours=24):
         return "critical"
     if until_start <= datetime.timedelta(hours=72):
@@ -126,8 +127,17 @@ def _urgency(shift: KitchenShift, now: datetime.datetime) -> str:
     return ""
 
 
-def _rows(start: datetime.date, end: datetime.date, columns: list[dict], resident_id: int) -> list[dict]:
-    """Sheet rows for the days start..end (exclusive); a month heading opens each new month."""
+def _rows(
+    start: datetime.date,
+    end: datetime.date,
+    columns: list[dict],
+    resident_id: int,
+    *,
+    can_assign_others: bool = False,
+) -> list[dict]:
+    """Sheet rows for the days start..end (exclusive); a month heading opens each new month. With
+    can_assign_others (Køkkengruppen) each shift says whether someone may still be put on it
+    (`can_assign`: before it and up to the absence window after)."""
     shifts = KitchenShift.objects.filter(date__gte=start, date__lt=end).prefetch_related(_with_assignees())
     now = current_datetime()
     by_day: dict[datetime.date, list[KitchenShift]] = {}
@@ -135,6 +145,11 @@ def _rows(start: datetime.date, end: datetime.date, columns: list[dict], residen
         shift.slots = _slots(shift, resident_id)  # type: ignore[attr-defined]
         shift.mine = any(slot and slot["mine"] for slot in shift.slots)  # type: ignore[attr-defined]
         shift.urgency = _urgency(shift, now)  # type: ignore[attr-defined]
+        # Taken this late, there is no regret window (services.can_unenroll).
+        shift.regret = shift.starts_at - now > services.REGRET_MIN_BEFORE_START  # type: ignore[attr-defined]
+        shift.can_assign = (  # type: ignore[attr-defined]
+            can_assign_others and not shift.is_disabled and services.admin_can_change(shift)
+        )
         by_day.setdefault(shift.date, []).append(shift)
     today = current_datetime().date()
     cutoff = timezone.localtime(current_datetime() + datetime.timedelta(days=services.FREE_UNENROLL_DAYS))
@@ -182,7 +197,7 @@ def _sheet_context(
     return {
         "columns": columns,
         "colspan": len(columns) + 2,
-        "rows": _rows(start, end, columns, resident_id),
+        "rows": _rows(start, end, columns, resident_id, can_assign_others=can_assign_others),
         "more_from": end if end < horizon_end else None,
         "can_assign_others": can_assign_others,
     }
@@ -210,7 +225,8 @@ def history(request: HttpRequest) -> HttpResponse:
     start = end - datetime.timedelta(days=SHEET_DAYS)
     first = KitchenShift.objects.order_by("date").values_list("date", flat=True).first()
     columns = _grid_columns()
-    rows = _rows(start, end, columns, current_resident(request).pk)
+    is_admin = _is_admin(request)
+    rows = _rows(start, end, columns, current_resident(request).pk, can_assign_others=is_admin)
     rows.reverse()
     for row in rows:
         row["month_label"] = ""
@@ -225,6 +241,8 @@ def history(request: HttpRequest) -> HttpResponse:
             "last": end - datetime.timedelta(days=1),
             "older": start if first and first < start else None,
             "newer": end + datetime.timedelta(days=SHEET_DAYS) if end < today else None,
+            "can_assign_others": is_admin,
+            "assignable": _assignable_residents() if is_admin else [],
         },
     )
 
@@ -438,8 +456,11 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
         a.can_mark_absent = is_admin and services.can_mark_absent(a)  # type: ignore[attr-defined]
         a.can_withdraw_absence = is_admin and services.can_withdraw_absence(a)  # type: ignore[attr-defined]
     free = shift.free_spots()
-    overridable = sum(a.spots - 1 for a in assignments if a.resident_id != resident.pk)
-    open_for_enrolment = not shift.is_disabled and not shift.has_started
+    # A free spot may be taken until the shift ends, someone's extra spot only until it starts.
+    overridable = (
+        0 if shift.has_started else sum(a.spots - 1 for a in assignments if a.resident_id != resident.pk)
+    )
+    open_for_enrolment = not shift.is_disabled and not shift.has_ended
     # Køkkengruppen may put anyone on or take anyone off, up to the absence window after the shift.
     can_change = is_admin and services.admin_can_change(shift)
     can_assign = can_change and not shift.is_disabled
@@ -453,6 +474,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "mine": next((a for a in assignments if a.resident_id == resident.pk), None),
             "free": free,
             "can_enroll": open_for_enrolment and free + overridable > 0,
+            "regret": shift.starts_at - current_datetime() > services.REGRET_MIN_BEFORE_START,
             "max_spots": free + overridable,
             "is_admin": is_admin,
             "can_assign": can_assign,
