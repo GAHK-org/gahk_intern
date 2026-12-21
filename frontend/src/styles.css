@@ -3106,6 +3106,9 @@
     border-radius:var(--radius); background:var(--surface); color:var(--ink); box-shadow:0 20px 50px rgb(0 0 0 / .3); }
   .duty-dialog::backdrop { background:rgba(15, 30, 22, .45); }
   .duty-dialog h2 { margin:0 0 10px; font-size:20px; }
+  .duty-dialog-assign { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
+  .duty-dialog-assign-row { display:flex; gap:8px; align-items:center; margin-top:4px; }
+  .duty-dialog-assign-row select { flex:1; min-width:0; width:auto; }
   .duty-dialog [data-duty-dialog-text] { font-weight:600; }
   .duty-dialog [data-duty-dialog-spots]:empty { display:none; }
   .duty-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }

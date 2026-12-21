@@ -8,5 +8,19 @@
       <button type="submit" value="cancel" class="btn btn-secondary">Annuller</button>
       <button type="submit" value="confirm" class="btn" autofocus>Tag vagt</button>
     </div>
+    {% if assignable %}
+      {% comment %} Køkkengruppen: shown by kitchen.ts for a free spot whose form carries data-duty-assign. {% endcomment %}
+      <div class="duty-dialog-assign" data-duty-assign-section hidden>
+        <label for="duty-assign-resident">…eller skriv en anden på</label>
+        <div class="duty-dialog-assign-row">
+          <select id="duty-assign-resident" data-duty-assign-resident>
+            <option value="">Vælg beboer</option>
+            {% for r in assignable %}<option value="{{ r.pk }}">{{ r.full_name }}</option>{% endfor %}
+          </select>
+          <button type="submit" value="assign" class="btn">Skriv på</button>
+        </div>
+        <p class="muted text-sm">Beboeren får besked.</p>
+      </div>
+    {% endif %}
   </form>
 </dialog>

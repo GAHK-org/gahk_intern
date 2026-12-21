@@ -17,13 +17,57 @@ document.addEventListener("submit", (event) => {
     count.textContent = n > 1 ? `Du tager ${n} pladser.` : "";
   }
 
+  // Køkkengruppen may put someone else on a free spot instead (views.admin_add): the dialog shows its
+  // resident picker only for a form that says where to send that (data-duty-assign).
+  const assignSection = dialog.querySelector<HTMLElement>("[data-duty-assign-section]");
+  const assignSelect = dialog.querySelector<HTMLSelectElement>("[data-duty-assign-resident]");
+  const assignUrl = form.dataset.dutyAssign;
+  if (assignSection) assignSection.hidden = !assignUrl;
+  if (assignSelect) assignSelect.value = "";
+
   dialog.returnValue = "";
   dialog.showModal();
   dialog.addEventListener(
     "close",
     () => {
       if (dialog.returnValue === "confirm") form.submit();
+      else if (dialog.returnValue === "assign" && assignUrl && assignSelect?.value) {
+        submitAssign(form, assignUrl, assignSelect.value);
+      }
     },
     { once: true },
   );
 });
+
+// "Skriv på" without a resident chosen keeps the dialog open on the picker.
+document.addEventListener("submit", (event) => {
+  const dialogForm = event.target;
+  if (!(dialogForm instanceof HTMLFormElement) || dialogForm.method !== "dialog") return;
+  const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+  const select = dialogForm.querySelector<HTMLSelectElement>("[data-duty-assign-resident]");
+  if (submitter?.value === "assign" && select && !select.value) {
+    event.preventDefault();
+    select.focus();
+  }
+});
+
+function submitAssign(source: HTMLFormElement, action: string, residentId: string): void {
+  const post = document.createElement("form");
+  post.method = "post";
+  post.action = action;
+  const fields: Record<string, string> = {
+    csrfmiddlewaretoken: source.querySelector<HTMLInputElement>("input[name=csrfmiddlewaretoken]")?.value ?? "",
+    resident: residentId,
+    spots: "1",
+    next: "market",
+  };
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    post.append(input);
+  }
+  document.body.append(post);
+  post.submit();
+}

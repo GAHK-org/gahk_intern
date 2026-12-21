@@ -385,6 +385,35 @@ def test_names_link_to_the_residents_kitchen_page_for_those_who_may_open_it(make
     assert holder.full_name in page and reverse("kitchen:resident", args=[holder.pk]) not in page
 
 
+def test_kitchen_group_puts_someone_else_on_from_the_calendar(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    resident = make_resident(email="r@gahk.dk", first_name="Rasmus")
+    _live_here(resident)
+    shift = _shift(datetime.timedelta(days=20))  # on the first screen of the sheet
+    client = Client()
+
+    client.force_login(resident)  # a resident's take dialog is the plain one
+    page = client.get(reverse("kitchen:market")).content.decode()
+    assert "data-duty-assign=" not in page and "data-duty-assign-section" not in page
+
+    client.force_login(officer)
+    page = client.get(reverse("kitchen:market")).content.decode()
+    assert f'data-duty-assign="{reverse("kitchen:admin_add", args=[shift.pk])}"' in page
+    assert "…eller skriv en anden på" in page and f'<option value="{resident.pk}">' in page
+    rows = client.get(
+        reverse("kitchen:sheet_rows") + f"?fra={timezone.localdate():%Y-%m-%d}"
+    ).content.decode()
+    assert "data-duty-assign=" in rows  # the rows loaded as the sheet scrolls too
+
+    # What the dialog posts: back to the sheet, at the shift's day.
+    response = client.post(
+        reverse("kitchen:admin_add", args=[shift.pk]),
+        {"resident": resident.pk, "spots": "1", "next": "market"},
+    )
+    assert response["Location"].endswith(f"#dag-{shift.date:%Y-%m-%d}")
+    assert KitchenAssignment.objects.get(shift=shift).resident == resident
+
+
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:
     client = Client()
     client.force_login(make_resident())

@@ -10,7 +10,7 @@ from functools import cached_property
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Prefetch, Sum
+from django.db.models import Prefetch, QuerySet, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
@@ -170,8 +170,12 @@ def _rows(start: datetime.date, end: datetime.date, columns: list[dict], residen
     return rows
 
 
-def _sheet_context(start: datetime.date, end: datetime.date, resident_id: int) -> dict:
-    """Rows for start..end plus where the lazy-loading sentinel should continue from, if anywhere."""
+def _sheet_context(
+    start: datetime.date, end: datetime.date, resident_id: int, *, can_assign_others: bool = False
+) -> dict:
+    """Rows for start..end plus where the lazy-loading sentinel should continue from, if anywhere.
+    With can_assign_others (Køkkengruppen) a free spot's form also says where to put someone else on
+    it, for the take dialog's "skriv en anden på"."""
     columns = _grid_columns()
     horizon_end = services.calendar_horizon() + datetime.timedelta(days=1)
     end = min(end, horizon_end)
@@ -180,6 +184,7 @@ def _sheet_context(start: datetime.date, end: datetime.date, resident_id: int) -
         "colspan": len(columns) + 2,
         "rows": _rows(start, end, columns, resident_id),
         "more_from": end if end < horizon_end else None,
+        "can_assign_others": can_assign_others,
     }
 
 
@@ -188,7 +193,12 @@ def sheet_rows(request: HttpRequest) -> HttpResponse:
     """The next chunk of future rows, fetched by htmx as the sheet is scrolled."""
     today = current_datetime().date()
     start = max(_date_param(request, "fra", today), today)
-    context = _sheet_context(start, start + datetime.timedelta(days=SHEET_DAYS), current_resident(request).pk)
+    context = _sheet_context(
+        start,
+        start + datetime.timedelta(days=SHEET_DAYS),
+        current_resident(request).pk,
+        can_assign_others=_is_admin(request),
+    )
     return render(request, "kitchen/_duty_rows.html", context)
 
 
@@ -223,6 +233,7 @@ def history(request: HttpRequest) -> HttpResponse:
 def market(request: HttpRequest) -> HttpResponse:
     _backstops()
     resident = current_resident(request)
+    is_admin = _is_admin(request)
     now = current_datetime()
     today = now.date()
     # ?til= extends the first render so a #dag- anchor beyond the first 30 days exists.
@@ -233,12 +244,13 @@ def market(request: HttpRequest) -> HttpResponse:
         "kitchen/market.html",
         {
             "offers": _offers(resident.pk, now),
-            **_sheet_context(today, end, resident.pk),
+            **_sheet_context(today, end, resident.pk, can_assign_others=is_admin),
+            "assignable": _assignable_residents() if is_admin else [],
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
             "regret_minutes": services.REGRET_WINDOW.seconds // 60,
             "now": now,
             "balance": KitchenPointEntry.balance_for(resident.pk),
-            "is_admin": _is_admin(request),
+            "is_admin": is_admin,
             "can_view_overview": _can_view_overview(request),
         },
     )
@@ -431,7 +443,6 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
     # Køkkengruppen may put anyone on or take anyone off, up to the absence window after the shift.
     can_change = is_admin and services.admin_can_change(shift)
     can_assign = can_change and not shift.is_disabled
-    year, month = active_period()
     return render(
         request,
         "kitchen/shift.html",
@@ -447,13 +458,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "can_assign": can_assign,
             "can_remove": can_change,
             "absence_days": services.ABSENCE_WINDOW_DAYS,
-            "assignable": (
-                Resident.objects.filter(residencies__year=year, residencies__month=month).order_by(
-                    "first_name", "last_name"
-                )
-                if can_assign and free
-                else []
-            ),
+            "assignable": _assignable_residents() if can_assign and free else [],
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
@@ -542,7 +547,17 @@ def admin_add(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         lambda: services.admin_enroll(shift, resident, spots, current_resident(request)),
         f"{resident.full_name} er skrevet på vagten.",
     )
+    if request.POST.get("next") == "market":
+        return redirect(_sheet_url(shift))
     return redirect("kitchen:shift", pk=pk)
+
+
+def _assignable_residents() -> QuerySet[Resident]:
+    """Who Køkkengruppen may put on a shift: this month's alumneliste."""
+    year, month = active_period()
+    return Resident.objects.filter(residencies__year=year, residencies__month=month).order_by(
+        "first_name", "last_name"
+    )
 
 
 @require_POST
