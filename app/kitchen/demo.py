@@ -585,7 +585,7 @@ def _plan_ahead(
     )
     for chosen, extra in ((mine, 0), (week[0] if week else None, 2), (later[0] if later else None, 1)):
         if chosen:
-            _for_sale(chosen, extra, now)
+            _for_sale(chosen, extra if services.SALE_BONUS_ENABLED else 0, now)
 
 
 def _for_sale(assignment: KitchenAssignment, extra: int, now: datetime.datetime) -> None:

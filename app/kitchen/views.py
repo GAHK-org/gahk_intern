@@ -391,6 +391,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "max_spots": free + overridable,
             "is_admin": is_admin,
             "max_sale_bonus": services.MAX_SALE_BONUS,
+            "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
             "regret_minutes": services.REGRET_WINDOW.seconds // 60,
         },

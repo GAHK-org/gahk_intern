@@ -35,6 +35,12 @@ def _shift(
     )
 
 
+@pytest.fixture
+def sale_bonus_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Extra points with a sale are switched off (services.SALE_BONUS_ENABLED); these tests switch them on."""
+    monkeypatch.setattr(services, "SALE_BONUS_ENABLED", True)
+
+
 def _end(shift: KitchenShift) -> None:
     """Move a shift into the recent past so it can be completed."""
     shift.starts_at = timezone.now() - datetime.timedelta(hours=2)
@@ -180,6 +186,7 @@ def test_fresh_signup_can_be_regretted_unless_shift_is_within_an_hour(make_resid
         services.unenroll(KitchenAssignment.objects.get(shift=imminent))
 
 
+@pytest.mark.usefixtures("sale_bonus_on")
 def test_bought_shift_is_not_in_the_regret_window(make_resident: Callable) -> None:
     seller, buyer = make_resident(email="s@gahk.dk"), make_resident(email="k@gahk.dk")
     shift = _shift(datetime.timedelta(days=2))
@@ -191,6 +198,22 @@ def test_bought_shift_is_not_in_the_regret_window(make_resident: Callable) -> No
         services.unenroll(KitchenAssignment.objects.get(resident=buyer))
 
 
+def test_extra_points_with_a_sale_are_switched_off(make_resident: Callable) -> None:
+    seller = make_resident(email="s@gahk.dk")
+    shift = _shift(datetime.timedelta(days=2))
+    services.enroll(shift, seller)
+    assignment = KitchenAssignment.objects.get(resident=seller)
+    client = Client()
+    client.force_login(seller)
+    page = client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    assert "Sæt til salg" in page and 'name="bonus"' not in page
+    with pytest.raises(services.ShiftError):
+        services.put_for_sale(assignment, 1)
+    services.put_for_sale(assignment, 0)
+    assert KitchenAssignment.objects.get(pk=assignment.pk).for_sale
+
+
+@pytest.mark.usefixtures("sale_bonus_on")
 def test_trading_moves_shift_and_extra_points(make_resident: Callable) -> None:
     seller, buyer = make_resident(email="s@gahk.dk"), make_resident(email="k@gahk.dk")
     shift = _shift(datetime.timedelta(days=2), points=3)
@@ -423,6 +446,7 @@ def test_assigned_shift_appears_in_personal_calendar_feed(make_resident: Callabl
     assert f"/koekkenvagter/vagt/{shift.pk}" in body and "/intern/" not in body
 
 
+@pytest.mark.usefixtures("sale_bonus_on")
 def test_market_lists_free_spots_within_72_hours_and_everything_for_sale_in_one_list(
     make_resident: Callable,
 ) -> None:
@@ -452,6 +476,7 @@ def test_market_lists_free_spots_within_72_hours_and_everything_for_sale_in_one_
     assert 'aria-label="2 af 2 pladser ledige"' in listing
 
 
+@pytest.mark.usefixtures("sale_bonus_on")
 def test_shift_for_sale_notifies_this_months_residents_but_not_the_seller(make_resident: Callable) -> None:
     seller, buyer, outsider = (make_resident(email=f"{n}@gahk.dk") for n in ("s", "b", "o"))
     _live_here(seller)

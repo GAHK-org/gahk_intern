@@ -741,7 +741,7 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
     assert KitchenShift.objects.filter(starts_at__gt=now, kind="special").exists()
     ahead = KitchenAssignment.objects.filter(shift__starts_at__gt=now)
     assert ahead.filter(spots=2).exists(), "nobody holds both spots of an evening"
-    assert ahead.filter(for_sale=True, sale_bonus__gt=0).exists()
+    assert ahead.filter(for_sale=True, sale_bonus__gt=0).exists() == services.SALE_BONUS_ENABLED
     beboer = Resident.objects.get(email="beboer@gahk.dk")
     assert ahead.filter(resident=beboer, for_sale=True).exists()
     assert any(services.can_unenroll(a) for a in ahead.filter(resident=beboer).select_related("shift")), (

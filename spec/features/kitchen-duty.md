@@ -98,7 +98,7 @@ If a resident has self-enrolled multiple spots on the same shift, another reside
 ### Trading shifts
 If a resident has signed up for a shift, but they for some reason wish not to take the shift, they may put up their shift "for sale".
 
-The price is the initial amount of awarded points for the shift. Optionally, the seller may offer up to 3 of their own points in addition if they deem it necessary. These points are subtracted from their account if the shift is traded.
+The price is the initial amount of awarded points for the shift. Optionally, the seller may offer up to 3 of their own points in addition if they deem it necessary. These points are subtracted from their account if the shift is traded. This option is switched off for now (services.SALE_BONUS_ENABLED); everything behind it is kept, so it can be switched back on.
 
 
 ### Market page

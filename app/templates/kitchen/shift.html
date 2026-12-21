@@ -61,8 +61,10 @@
             {% else %}
               <form method="post" action="{% url 'kitchen:sell' a.pk %}">
                 {% csrf_token %}
-                <label>Ekstra point du betaler køberen (0–{{ max_sale_bonus }})</label>
-                <input type="number" name="bonus" min="0" max="{{ max_sale_bonus }}" value="0">
+                {% if sale_bonus_enabled %}
+                  <label>Ekstra point du betaler køberen (0–{{ max_sale_bonus }})</label>
+                  <input type="number" name="bonus" min="0" max="{{ max_sale_bonus }}" value="0">
+                {% endif %}
                 <button type="submit">Sæt til salg</button>
               </form>
               {% if not a.can_unenroll %}<p class="muted text-sm">Mindre end {{ free_unenroll_days }} dage til vagten: du kan ikke melde fra, men du kan sætte den til salg.</p>{% endif %}
