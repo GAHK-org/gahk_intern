@@ -2921,8 +2921,12 @@
   .duty-wd { display:inline-block; width:2.2em; color:var(--muted); font-weight:500; text-transform:capitalize; }
 
   .duty-grid tr.is-weekend > * { background:var(--sunken); }
-  .duty-grid tr.is-today > th { box-shadow:inset 4px 0 0 var(--brass); }
-  .duty-grid tr.is-today > * { background:var(--warn-bg); }
+  /* Today: a frame around the whole row. The cells' top and bottom borders meet across the rulers, so
+     they draw one unbroken line; the end cells close it. */
+  .duty-grid tr.is-today > * { border-top:2px solid var(--brass); border-bottom:2px solid var(--brass);
+    padding-top:3px; padding-bottom:4px; }  /* the frame's 3px extra height, given back */
+  .duty-grid tr.is-today > :first-child { border-left:2px solid var(--brass) !important; }
+  .duty-grid tr.is-today > :last-child { border-right:2px solid var(--brass); }
   .duty-grid tr:target > * { background:var(--green-050); }
   .duty-grid tr.duty-month > th { padding:10px 12px 6px; text-align:left; font-size:14px; font-weight:700;
     color:var(--green-700); background:var(--green-050); border-left:0; }
