@@ -93,6 +93,7 @@
     background:var(--green); color:#fff; }
   .btn:hover { background:var(--green-700); color:#fff; }
   .btn svg { width:16px; height:16px; }
+  .btn .ni { flex:none; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; }
   .btn-secondary { background:var(--surface); border-color:var(--border-strong); color:var(--ink); }
   .btn-secondary:hover { background:var(--surface-2); border-color:var(--faint); color:var(--ink); }
   .btn-danger { background:var(--neg-bg); border-color:var(--neg-line); color:var(--neg); }
