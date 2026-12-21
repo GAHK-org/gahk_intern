@@ -256,6 +256,25 @@ def test_absence_fine_can_be_adjusted_and_window_is_seven_days(make_resident: Ca
         services.mark_absent(KitchenAssignment.objects.get(shift=old), None, admin)
 
 
+def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:
+    client = Client()
+    client.force_login(make_resident())
+    response = client.get(reverse("kitchen:rules"))
+    page = response.content.decode()
+    assert response.status_code == 200
+    assert f"<strong>{services.MONTHLY_CHARGE} point</strong>" in page
+    assert f"<strong>{services.FREE_UNENROLL_DAYS} dage</strong>" in page
+    week = {row["label"]: [s["points"] for s in row["shifts"]] for row in response.context["week"]}
+    assert week == {
+        "Mandag–torsdag": [1, 1, 3],
+        "Fredag": [1, 1, 4],
+        "Lørdag": [1, 1, 1],
+        "Søndag": [1, 1, 2],
+    }
+    assert "egne point oveni" not in page  # extra points with a sale are switched off
+    assert reverse("kitchen:rules") in client.get(reverse("kitchen:market")).content.decode()
+
+
 def test_admin_page_lists_future_special_shifts_the_next_90_days_first(make_resident: Callable) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
     taker = make_resident(email="t@gahk.dk")

@@ -338,6 +338,54 @@ def _forecast_context(resident: Resident, balance: int, *, alarm_only_when_bindi
     }
 
 
+WEEKDAY_NAMES = ("Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag")
+
+
+def _standard_week() -> list[dict]:
+    """services.STANDARD_WEEK for the rules page, neighbouring days with the same shifts joined into one
+    row ("Mandag–torsdag")."""
+    rows: list[dict] = []
+    for weekday, shifts in sorted(services.STANDARD_WEEK.items()):
+        if rows and rows[-1]["shifts_key"] == shifts:
+            rows[-1]["last"] = weekday
+            continue
+        rows.append({"first": weekday, "last": weekday, "shifts_key": shifts})
+    return [
+        {
+            "label": WEEKDAY_NAMES[r["first"]]
+            + ("" if r["last"] == r["first"] else f"–{WEEKDAY_NAMES[r['last']].lower()}"),
+            "shifts": [
+                {"kind": kind.label, "start": start, "end": end, "seats": range(spots), "points": points}
+                for kind, start, end, spots, points in r["shifts_key"]
+            ],
+        }
+        for r in rows
+    ]
+
+
+@login_required
+def rules(request: HttpRequest) -> HttpResponse:
+    """The rules of the kitchen duty, explained for residents. Every number comes from services, so the
+    page says what the code does."""
+    return render(
+        request,
+        "kitchen/rules.html",
+        {
+            "monthly_charge": services.MONTHLY_CHARGE,
+            "calendar_months": services.CALENDAR_MONTHS_AHEAD,
+            "free_unenroll_days": services.FREE_UNENROLL_DAYS,
+            "regret_minutes": services.REGRET_WINDOW.seconds // 60,
+            "regret_min_hours": services.REGRET_MIN_BEFORE_START.seconds // 3600,
+            "absence_days": services.ABSENCE_WINDOW_DAYS,
+            "yellow_max": services.YELLOW_MAX,
+            "alarm_below": services.ALARM_BELOW,
+            "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
+            "max_sale_bonus": services.MAX_SALE_BONUS,
+            "week": _standard_week(),
+        },
+    )
+
+
 @login_required
 def account(request: HttpRequest) -> HttpResponse:
     _backstops()

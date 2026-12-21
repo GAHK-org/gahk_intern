@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Køkkenvagter - regler{% endblock %}
+
+{% block content %}
+  {% comment %}
+    The rules of the kitchen duty for residents. Numbers come from views.rules (kitchen.services), so
+    they follow the code; the notification thresholds are kitchen.services' notify_* rules in words.
+  {% endcomment %}
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">Køkkenvagter</p>
+      <h1>Sådan virker køkkenvagterne</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-secondary" href="{% url 'kitchen:market' %}">‹ Til vagterne</a>
+      <a class="btn btn-secondary" href="{% url 'kitchen:account' %}">Min konto</a>
+    </div>
+  </div>
+
+  <div class="rules">
+    <section class="card rules-lead" aria-labelledby="rules-short">
+      <h2 id="rules-short">Kort fortalt</h2>
+      <ul>
+        <li>Den 1. i hver måned trækkes <strong>{{ monthly_charge }} point</strong> fra din køkkenkonto.</li>
+        <li>Du tjener point ved at tage køkkenvagter. Pointene lander, når vagten er slut.</li>
+        <li>Hold din saldo på <strong>0 eller derover</strong>.</li>
+        <li>De næste {{ free_unenroll_days }} dage er bundet: en vagt, du har taget, kan du ikke melde fra – kun sætte til salg.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="rules-balance">
+      <h2 id="rules-balance">Din saldo</h2>
+      <p>Køkkenkontoen er som en bankkonto: hver vagt, hver månedlig afregning og hver rettelse står som en postering med saldo før og efter. Du kan se den under <a href="{% url 'kitchen:account' %}">Min konto</a>, sammen med en prognose for, hvor saldoen er på vej hen.</p>
+      <ul class="forecast-legend rules-zones" aria-label="Zoner">
+        <li><span class="forecast-swatch is-good"></span><strong>{{ yellow_max|add:1 }} point eller flere</strong> – godt</li>
+        <li><span class="forecast-swatch is-warn"></span><strong>0 til {{ yellow_max }}</strong> – tæt på 0</li>
+        <li><span class="forecast-swatch is-neg"></span><strong>-1 til {{ alarm_below }}</strong> – i minus</li>
+        <li><span class="forecast-swatch is-alarm"></span><strong>Under {{ alarm_below }}</strong> – langt i minus: tag en vagt</li>
+      </ul>
+      <p class="muted">Den månedlige afregning gælder, når du står på månedens alumneliste – eller, før listen er lagt op, når du bor her og ikke er flyttet ud inden måneden.</p>
+    </section>
+
+    <section class="card" aria-labelledby="rules-week">
+      <h2 id="rules-week">Ugens faste vagter</h2>
+      <p>Vagtplanen ligger {{ calendar_months }} måneder frem. Tallet i boksen er point pr. plads; prikkerne er pladserne.</p>
+      <table class="rules-week">
+        <tbody>
+          {% for day in week %}
+            <tr>
+              <th scope="row">{{ day.label }}</th>
+              {% for s in day.shifts %}
+                <td>
+                  <span class="rules-shift">
+                    <span class="rules-shift-text"><strong>{{ s.kind }}</strong> {{ s.start|time:"G:i" }}–{{ s.end|time:"G:i" }}</span>
+                    <span class="duty-seats" aria-label="{{ s.seats|length }} plads{{ s.seats|length|pluralize:'er' }}">{% for _ in s.seats %}<span class="duty-seat"></span>{% endfor %}</span>
+                    <span class="duty-pts" title="{{ s.points }} point pr. plads">{{ s.points }}</span>
+                  </span>
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="muted">Køkkengruppen kan derudover lave særlige vagter (fx til en fest), give ekstra point på en vagt og aflyse vagter. En aflyst vagt giver ingen point.</p>
+    </section>
+
+    <section class="card" aria-labelledby="rules-take">
+      <h2 id="rules-take">At tage en vagt</h2>
+      <ul>
+        <li>Du kan tage enhver ledig plads i fremtiden – også flere pladser på samme vagt; så får du point for hver.</li>
+        <li>Har du taget en vagt ved en fejl, kan du fortryde inden for <strong>{{ regret_minutes }} minutter</strong>, medmindre vagten starter om under {{ regret_min_hours }} time.</li>
+        <li>Mere end <strong>{{ free_unenroll_days }} dage</strong> før vagten kan du melde fra uden videre.</li>
+        <li>Inden for de {{ free_unenroll_days }} dage kan du ikke melde fra, men du kan sætte vagten til salg.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="rules-spots">
+      <h2 id="rules-spots">Vagter med flere pladser</h2>
+      <ul>
+        <li>Står du alene på en vagt med flere pladser, når den slutter, får du alle pladserne – og pointene for dem.</li>
+        <li>Har én beboer taget flere pladser på samme vagt, kan andre overtage de ekstra pladser, indtil vagten starter. De står stribede i vagtplanen.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="rules-sale">
+      <h2 id="rules-sale">At sælge en vagt</h2>
+      <ul>
+        <li>Kan du ikke tage din vagt, så sæt den til salg på vagtens side. Indtil nogen overtager den, er den stadig din.</li>
+        <li>Den, der overtager vagten, får dens point, når den er slut.</li>
+        {% if sale_bonus_enabled %}<li>Du kan lægge op til {{ max_sale_bonus }} af dine egne point oveni; de trækkes fra din konto, når vagten bliver overtaget.</li>{% endif %}
+        <li>Vagter til salg står øverst på siden med vagter, sammen med ledige vagter de næste 72 timer.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="rules-absent">
+      <h2 id="rules-absent">Udeblivelse</h2>
+      <p>Tager du ikke en vagt, du står på, kan Køkkengruppen markere dig som udeblevet op til {{ absence_days }} dage efter. Så trækkes vagtens point fra igen, plus en bøde – som udgangspunkt lige så mange point, som vagten var værd.</p>
+    </section>
+
+    <section class="card" aria-labelledby="rules-notify">
+      <h2 id="rules-notify">Beskeder</h2>
+      <p>Du får besked under kategorien Køkkenvagter, og vælger selv i dine indstillinger, hvordan. En besked forsvinder, når vagten er startet.</p>
+      <ul>
+        <li>Alle: når en vagt de næste 7 dage sættes til salg, og når ingen har taget en vagt de næste 24 timer.</li>
+        <li>I minus: når ingen har taget en vagt de næste 72 timer.</li>
+        <li>Under -10: hver uge, om vagter de næste 7 dage, som ingen har taget.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="rules-colours">
+      <h2 id="rules-colours">Farverne i vagtplanen</h2>
+      <p class="duty-legend rules-legend">
+        <span class="duty-slot is-mine">Din vagt</span>
+        <span class="duty-slot is-free">Ledig</span>
+        <span class="duty-slot is-free is-soon">Ledig &lt; 72 t</span>
+        <span class="duty-slot is-free is-critical">Ledig &lt; 24 t</span>
+        <span class="duty-slot is-sale">Til salg</span>
+        <span class="duty-slot is-override">Kan overtages</span>
+        <span class="duty-cancelled">Aflyst</span>
+      </p>
+    </section>
+  </div>
+{% endblock %}

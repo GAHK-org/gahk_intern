@@ -2982,6 +2982,30 @@
     display:block; font-weight:500; }
   .duty-take { display:contents; }
 
+  /* Regler: the rules page. Cards in one column; the week drawn with the sheet's points box and seats. */
+  .rules { display:grid; gap:14px; max-width:52rem; }
+  .rules > .card { margin:0; }
+  .rules h2 { margin:0 0 8px; }
+  .rules ul:not(.forecast-legend) { margin:0; padding-left:1.2em; }
+  .rules li + li { margin-top:4px; }
+  .rules p + ul, .rules ul + p { margin-top:8px; }
+  .rules-lead { border-color:var(--green); background:var(--green-050); }
+  .rules-zones { flex-direction:column; gap:6px; margin:12px 0; font-size:14px; color:var(--ink); }
+  .rules-zones .forecast-swatch { width:18px; height:13px; }
+  .rules-week { border-collapse:separate; border-spacing:0 6px; margin:4px 0 8px; font-size:13px; }
+  .rules-week th { padding:0 14px 0 0; text-align:left; white-space:nowrap; font-weight:600; }
+  .rules-week td { padding:0 6px 0 0; }
+  .rules-shift { display:flex; align-items:stretch; min-height:30px; border:1px solid var(--border-strong);
+    border-radius:6px; overflow:hidden; background:var(--surface); white-space:nowrap; }
+  .rules-shift-text { display:flex; align-items:center; gap:5px; padding:0 8px; font-variant-numeric:tabular-nums; }
+  .rules-shift .duty-seats { color:var(--green); padding:0 6px 0 0; }
+  @media (max-width: 640px) {
+    .rules-week, .rules-week tbody, .rules-week tr, .rules-week th, .rules-week td { display:block; }
+    .rules-week tr { margin-bottom:10px; } .rules-week td { margin-top:4px; }
+  }
+  .rules-legend { margin:0; }
+  .rules-legend .duty-cancelled { display:inline-block; padding:3px 12px; }
+
   /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
      The next 90 days as slot-like rows, the rest as a quiet list. */
   .duty-admin { display:grid; gap:16px; align-items:start; margin-bottom:16px; }
@@ -3088,7 +3112,7 @@
   /* ---- Køkkenvagter: the balance forecast on Min køkkenkonto ----
      Zone colours are read by frontend/src/kitchen-forecast.ts from these properties, so the chart's
      bands and this legend cannot drift apart. Under -6 is the alarm zone: deeper red and hatched. */
-  .forecast, .duty-dash { --zone-good:#0CA30C; --zone-warn:#E3A008; --zone-neg:#D03B3B; --zone-alarm:#8E1B1B;
+  .forecast, .duty-dash, .rules { --zone-good:#0CA30C; --zone-warn:#E3A008; --zone-neg:#D03B3B; --zone-alarm:#8E1B1B;
     --zone-good-fill:rgba(12,163,12,.10); --zone-warn-fill:rgba(250,178,25,.24);
     --zone-neg-fill:rgba(208,59,59,.12); --zone-alarm-fill:rgba(208,59,59,.30);
     --zone-alarm-hatch:rgba(142,27,27,.45); }
