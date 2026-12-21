@@ -2896,8 +2896,7 @@
   .duty-legend { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 0 auto; }
   .duty-legend .duty-slot { flex:none; min-height:0; padding:3px 9px; font-size:12px; font-weight:600;
     pointer-events:none; }
-  /* An empty points box, where the 24-hour spot's red one shows. */
-  .duty-legend .duty-pts { min-width:14px; margin:-3px -9px -3px 8px; }
+
 
   /* Scrolls with the page. .main is overflow:auto, which would capture the sticky header, so the
      duty pages release it; only narrow screens get a sideways scroller (and lose the sticky head). */
@@ -2955,8 +2954,8 @@
     color:var(--muted); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
   /* The sheet's colours: blue is yours, green you can take, yellow is for sale, green and yellow
      stripes you can take over from someone holding more than one spot. A free spot that starts within
-     72 hours gets a red frame, within 24 hours its points box turns red too. */
-  :root { --mine:#4A78B0; --mine-bg:#E6EEF8; --mine-pts:#D5E2F3; --mine-ink:#24508A; }
+     72 hours gets a red outline, within 24 hours a darker, heavier one; the rest of it stays green. */
+  :root { --mine:#4A78B0; --mine-bg:#E6EEF8; --mine-pts:#D5E2F3; --mine-ink:#24508A; --duty-critical:#8E1B1B; }
   .duty-slot.is-mine { background:var(--mine-bg); border-color:var(--mine); color:var(--mine-ink); }
   .duty-slot.is-mine .duty-pts { background:var(--mine); border-color:var(--mine); color:#fff; }
   .duty-slot.is-mine:hover { border-color:var(--mine-ink); }
@@ -2966,9 +2965,8 @@
   .duty-slot.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free:hover { background:var(--green-100); }
-  .duty-slot.is-free.is-soon, .duty-slot.is-free.is-critical { border-color:var(--neg); }
-  .duty-slot.is-free.is-soon .duty-pts { border-color:var(--neg); }
-  .duty-slot.is-free.is-critical .duty-pts { background:var(--neg); border-color:var(--neg); color:#fff; }
+  .duty-slot.is-free.is-soon { border-color:var(--neg); }
+  .duty-slot.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px; }  /* the extra 1px kept outside the slot's size */
   .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
@@ -3013,9 +3011,8 @@
   .duty-special.is-free { border-color:var(--green); background:var(--green-050); }
   .duty-special.is-free .duty-special-title { color:var(--green-700); }
   .duty-special.is-free > summary > .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
-  .duty-special.is-free.is-soon, .duty-special.is-free.is-critical { border-color:var(--neg); }
-  .duty-special.is-free.is-soon > summary > .duty-pts { border-color:var(--neg); }
-  .duty-special.is-free.is-critical > summary > .duty-pts { background:var(--neg); border-color:var(--neg); color:#fff; }
+  .duty-special.is-free.is-soon { border-color:var(--neg); }
+  .duty-special.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px; }
   .duty-special.is-disabled { background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
   .duty-special.is-disabled .duty-special-title { color:var(--muted); }
   .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }
