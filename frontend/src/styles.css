@@ -3011,6 +3011,60 @@
   .rules-legend { margin:0; }
   .rules-legend .duty-cancelled { display:inline-block; padding:3px 12px; }
 
+  /* The shift page: when and what it is worth on top, then the people on it, then Køkkengruppen's
+     forms. A label sits over its field and button, which share a line (.duty-inline). */
+  .duty-shift-head { padding:18px 20px; }
+  .duty-shift-when { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px 16px; }
+  .duty-shift-date { margin:0; font-size:18px; font-weight:700; }
+  .duty-shift-time { margin:2px 0 0; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .duty-shift-status { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
+  .duty-shift-facts { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:16px 0 0; }
+  .duty-shift-facts > div { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-2); padding:8px 12px; }
+  .duty-shift-facts dt { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); }
+  .duty-shift-facts dd { margin:2px 0 0; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .duty-shift-facts dd small { font-size:12px; font-weight:600; color:var(--muted); }
+  .duty-shift-facts .is-free { border-color:var(--green); background:var(--green-050); color:var(--green-700); }
+  .duty-shift-take { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
+
+  .duty-inline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .duty-inline > label { flex-basis:100%; margin:0; }
+  .duty-inline > input[type=number] { width:6.5rem; }
+  .duty-inline > select { flex:1 1 14rem; width:auto; max-width:24rem; }
+  .duty-inline.is-wide > input { flex:1 1 14rem; width:auto; }
+  .duty-inline + p { margin:6px 0 0; }
+
+  /* Removing someone is a correction, an absence a punishment: the two side by side, the absence in red. */
+  .duty-explain { display:grid; gap:8px; margin:0 0 10px; }
+  @media (min-width: 560px) { .duty-explain { grid-template-columns:1fr 1fr; } }
+  .duty-explain > div { border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--surface); padding:9px 12px; font-size:13px; }
+  .duty-explain > div p { margin:0; color:var(--muted); }
+  .duty-explain .duty-explain-title { color:var(--ink); font-weight:700; margin-bottom:2px; }
+  .duty-explain .is-absence { border-color:var(--neg-line); background:var(--neg-bg); }
+  .duty-explain .is-absence .duty-explain-title { color:var(--neg); }
+
+  .duty-people { list-style:none; margin-top:0; padding:0; }
+  .duty-person { padding:14px 18px; }
+  .duty-person + .duty-person { border-top:1px solid var(--border); }
+  .duty-person-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; }
+  .duty-person-who { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0; }
+  .duty-person-meta { color:var(--muted); font-size:14px; font-variant-numeric:tabular-nums; }
+  .duty-person.is-absent .duty-person-meta { text-decoration:line-through; }
+  .duty-person-actions, .duty-person-own { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .duty-person-own { margin-top:12px; }
+  .duty-person-own > p { flex-basis:100%; margin:0; }
+  .duty-person-actions form, .duty-person-own form { margin:0; }
+  /* "Udeblevet…" opens the fine form under the row, in red. */
+  .duty-absence { margin-top:10px; }
+  .duty-absence > summary { list-style:none; }
+  .duty-absence > summary::-webkit-details-marker { display:none; }
+  .duty-absence[open] > summary { border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .duty-absence-form { border:1px solid var(--neg-line); border-radius:0 var(--radius-sm) var(--radius-sm) var(--radius-sm);
+    background:var(--neg-bg); padding:12px 14px; margin-top:-1px; }
+  .duty-absence-form > p:first-of-type { margin:0 0 10px; }
+
+  .duty-shift-admin > form, .duty-shift-admin > p { margin:0; padding:14px 18px; }
+  .duty-shift-admin > * + * { border-top:1px solid var(--border); }
+
   /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
      The next 90 days as slot-like rows, the rest as a quiet list. */
   .duty-admin { display:grid; gap:16px; align-items:start; margin-bottom:16px; }

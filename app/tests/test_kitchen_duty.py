@@ -361,6 +361,26 @@ def test_kitchen_group_corrects_a_shift_within_45_days_points_and_fines_follow(
     assert "Fjern fra vagten" not in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
 
 
+def test_shift_page_tells_removing_apart_from_an_absence(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    resident = make_resident(email="r@gahk.dk", first_name="Rasmus")
+    past, future = _shift(-datetime.timedelta(days=1)), _shift(datetime.timedelta(days=5))
+    for shift in (past, future):
+        KitchenAssignment.objects.create(shift=shift, resident=resident)
+    client = Client()
+    client.force_login(officer)
+
+    page = client.get(reverse("kitchen:shift", args=[past.pk])).content.decode()
+    assert "En rettelse, ikke en straf" in page and "En straf:" in page
+    assert "Fjern fra vagten" in page and "Udeblevet…" in page
+    assert "Det er ikke en udeblivelse: Rasmus får ingen bøde." in page  # the removal's confirm
+    assert 'name="fine" min="0" value="3"' in page  # the default fine: the shift's points
+
+    page = client.get(reverse("kitchen:shift", args=[future.pk])).content.decode()
+    assert "Fjern fra vagten" in page  # nothing to punish before the shift: no absence, no explainer
+    assert "Udeblevet…" not in page and "En rettelse, ikke en straf" not in page
+
+
 def test_absence_registered_by_mistake_is_withdrawn_with_its_points_and_fine(make_resident: Callable) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
     r = make_resident(email="r@gahk.dk")

@@ -453,6 +453,10 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             and shift.starts_at - current_datetime() <= datetime.timedelta(days=services.FREE_UNENROLL_DAYS)
             else None
         )
+        # What the shift gives (or gave) them: also the default fine for an absence (services.mark_absent).
+        a.shift_points = (  # type: ignore[attr-defined]
+            a.awarded_points if shift.completed_at else a.spots * shift.points_per_spot_total
+        )
         a.can_mark_absent = is_admin and services.can_mark_absent(a)  # type: ignore[attr-defined]
         a.can_withdraw_absence = is_admin and services.can_withdraw_absence(a)  # type: ignore[attr-defined]
     free = shift.free_spots()
@@ -479,6 +483,11 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "is_admin": is_admin,
             "can_assign": can_assign,
             "can_remove": can_change,
+            # Whether "Fjern" and "Udeblevet" are both offered, so the page explains the difference.
+            "absence_possible": any(
+                a.can_mark_absent or a.can_withdraw_absence  # type: ignore[attr-defined]
+                for a in assignments
+            ),
             "absence_days": services.ABSENCE_WINDOW_DAYS,
             "assignable": _assignable_residents() if can_assign and free else [],
             "max_sale_bonus": services.MAX_SALE_BONUS,
