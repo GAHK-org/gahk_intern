@@ -76,11 +76,10 @@ def nav_sections(roles: Collection[str], user_pk: int) -> list[NavSection]:
     if "ak" in roles:
         grupper.append((reverse("ak:overview"), "AK-oversigt", "check"))
     # Inspektionen sees the overview and the forecasts, nothing else of the kitchen administration
-    # (kitchen.views.VIEW_ROLES).
+    # (kitchen.views.VIEW_ROLES). Køkkengruppen reaches the administration from the overview's
+    # "Administration" button, so it has no item of its own.
     if "kokkengruppe" in roles or "inspektion" in roles:
         grupper.append((reverse("kitchen:dashboard"), "Køkkenoversigt", "chart"))
-    if "kokkengruppe" in roles:
-        grupper.append((reverse("kitchen:admin"), "Køkken-admin", "clock"))
     if "oelkaelder" in roles:
         # Salgsoverblik / Personoversigt are sub-pages reached from Ølkælder-admin, not separate nav items.
         grupper.append((reverse("oelkaelder:admin"), "Ølkælder-admin", "beer"))
