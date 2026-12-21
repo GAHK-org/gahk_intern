@@ -2982,6 +2982,28 @@
     display:block; font-weight:500; }
   .duty-take { display:contents; }
 
+  /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
+     The next 90 days as slot-like rows, the rest as a quiet list. */
+  .duty-admin { display:grid; gap:16px; align-items:start; margin-bottom:16px; }
+  @media (min-width: 900px) { .duty-admin { grid-template-columns:minmax(0, 26rem) minmax(0, 1fr); } }
+  .duty-admin > .card { margin:0; }
+  .duty-specials { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+  .duty-specials-row { display:flex; align-items:stretch; min-height:44px; border:1px solid var(--border-strong);
+    border-radius:8px; overflow:hidden; background:var(--surface); color:var(--ink); text-decoration:none; }
+  .duty-specials-row:hover { border-color:var(--green); }
+  .duty-specials-row:hover .duty-offer-what { text-decoration:underline; }
+  .duty-specials-row .duty-offer-when { color:var(--muted); opacity:1; }
+  .duty-specials-row .duty-seats { color:var(--green); }
+  .duty-specials-row .duty-pts { min-width:32px; font-size:13.5px; }
+  .duty-specials-row.is-disabled { color:var(--muted);
+    background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-specials-cancelled { align-self:center; padding:0 10px; font-size:12px; font-weight:600; }
+  .duty-specials-later-title { margin:18px 0 4px; font-size:12px; font-weight:600; letter-spacing:.06em;
+    text-transform:uppercase; color:var(--muted); }
+  .duty-specials-later { margin:0; padding:0; list-style:none; font-size:13px; color:var(--ink-2, var(--muted)); }
+  .duty-specials-later li { padding:4px 0; border-top:1px solid var(--border); }
+  .duty-specials-later a { display:inline-block; min-width:5.5rem; font-variant-numeric:tabular-nums; }
+
   /* Ledige og til salg: what can be taken now, as wide slots in the sheet's colours. */
   .duty-offers-wrap { margin:0 0 22px; }
   .duty-offers-wrap h2 { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; }

@@ -10,7 +10,8 @@ from functools import cached_property
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Sum
+from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -500,7 +501,30 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
         shift = form.save(created_by=current_resident(request))
         messages.success(request, "Den særlige vagt er oprettet.")
         return redirect("kitchen:shift", pk=shift.pk)
-    return render(request, "kitchen/admin.html", {"form": form})
+    now = current_datetime()
+    soon_until = now + datetime.timedelta(days=SPECIALS_SOON_DAYS)
+    specials = list(
+        KitchenShift.objects.filter(kind=KitchenShift.Kind.SPECIAL, ends_at__gt=now)
+        .annotate(taken=Coalesce(Sum("assignments__spots"), 0))
+        .order_by("starts_at")
+    )
+    for shift in specials:
+        taken = min(shift.taken, shift.spots)
+        shift.seats = [True] * taken + [False] * (shift.spots - taken)  # type: ignore[attr-defined]
+    return render(
+        request,
+        "kitchen/admin.html",
+        {
+            "form": form,
+            "specials_soon": [s for s in specials if s.starts_at <= soon_until],
+            "specials_later": [s for s in specials if s.starts_at > soon_until],
+            "specials_soon_days": SPECIALS_SOON_DAYS,
+        },
+    )
+
+
+# The special shifts already made, beside the form: the next 90 days in full, the rest quietly.
+SPECIALS_SOON_DAYS = 90
 
 
 # --- overview: Køkkengruppen, administrators and Inspektionen ---------------------------------------

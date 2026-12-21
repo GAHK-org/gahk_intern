@@ -256,6 +256,27 @@ def test_absence_fine_can_be_adjusted_and_window_is_seven_days(make_resident: Ca
         services.mark_absent(KitchenAssignment.objects.get(shift=old), None, admin)
 
 
+def test_admin_page_lists_future_special_shifts_the_next_90_days_first(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    taker = make_resident(email="t@gahk.dk")
+    soon = _shift(datetime.timedelta(days=10), spots=3, description="Julefrokost")
+    services.enroll(soon, taker)
+    cancelled = _shift(datetime.timedelta(days=20), description="Maling af køkkenet", is_disabled=True)
+    later = _shift(datetime.timedelta(days=120), description="Sommerfest")
+    _shift(-datetime.timedelta(days=3), description="Forbi")  # over: not listed
+    client = Client()
+    client.force_login(officer)
+
+    response = client.get(reverse("kitchen:admin"))
+    assert response.context["specials_soon"] == [soon, cancelled]
+    assert response.context["specials_later"] == [later]
+    assert response.context["specials_soon"][0].seats == [True, False, False]
+    page = response.content.decode()
+    assert 'aria-label="1 af 3 pladser taget"' in page and "Aflyst" in page
+    quiet = page[page.index('class="duty-specials-later"') :]
+    assert "Sommerfest" in quiet and "0/1 taget" in quiet and "Forbi" not in page
+
+
 def test_admin_pages_require_kitchen_role(make_resident: Callable) -> None:
     resident = make_resident(email="r@gahk.dk")
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))

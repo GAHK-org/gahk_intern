@@ -14,17 +14,59 @@
     </div>
   </div>
 
-  <form method="post" class="card max-w-md">
-    {% csrf_token %}
-    <h2>Opret særlig vagt</h2>
-    {{ form.non_field_errors }}
-    {% for field in form %}
-      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-      {{ field }}
-      {{ field.errors }}
-    {% endfor %}
-    <p class="mt-3"><button type="submit">Opret vagt</button></p>
-  </form>
+  <div class="duty-admin">
+    <form method="post" class="card">
+      {% csrf_token %}
+      <h2>Opret særlig vagt</h2>
+      {{ form.non_field_errors }}
+      {% for field in form %}
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {{ field.errors }}
+      {% endfor %}
+      <p class="mt-3"><button type="submit">Opret vagt</button></p>
+    </form>
+
+    {% comment %} The special shifts already made, so a new one is not made twice: the next {{ specials_soon_days }} days in full, the rest quietly. {% endcomment %}
+    <section class="card duty-specials-card" aria-labelledby="specials-title">
+      <h2 id="specials-title">Særlige vagter de næste {{ specials_soon_days }} dage</h2>
+      {% if specials_soon %}
+        <ul class="duty-specials">
+          {% for shift in specials_soon %}
+            <li>
+              <a class="duty-specials-row{% if shift.is_disabled %} is-disabled{% endif %}" href="{% url 'kitchen:shift' shift.pk %}">
+                <span class="duty-offer-main">
+                  <span class="duty-offer-when"><span class="duty-wd">{{ shift.starts_at|date:"D" }}</span> {{ shift.starts_at|date:"j/n" }} · {{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }}</span>
+                  <span class="duty-offer-what">{{ shift.title }}</span>
+                </span>
+                {% if shift.is_disabled %}
+                  <span class="duty-specials-cancelled">Aflyst</span>
+                {% else %}
+                  <span class="duty-seats" role="img" aria-label="{{ shift.taken }} af {{ shift.spots }} plads{{ shift.spots|pluralize:'er' }} taget">{% for taken in shift.seats %}<span class="duty-seat{% if taken %} is-taken{% endif %}"></span>{% endfor %}</span>
+                {% endif %}
+                <span class="duty-pts" title="{{ shift.points_per_spot_total }} point pr. plads">{{ shift.points_per_spot_total }}</span>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">Ingen særlige vagter de næste {{ specials_soon_days }} dage.</p>
+      {% endif %}
+
+      {% if specials_later %}
+        <h3 class="duty-specials-later-title">Senere</h3>
+        <ul class="duty-specials-later">
+          {% for shift in specials_later %}
+            <li>
+              <a href="{% url 'kitchen:shift' shift.pk %}">{{ shift.starts_at|date:"j/n Y" }}</a>
+              {{ shift.title }}
+              <span class="muted">· {{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }} · {% if shift.is_disabled %}aflyst{% else %}{{ shift.taken }}/{{ shift.spots }} taget{% endif %} · {{ shift.points_per_spot_total }} p</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+  </div>
 
   <p class="muted">Saldi, prognoser og manuelle posteringer finder du på <a href="{% url 'kitchen:dashboard' %}">oversigten</a>. Aflysning, bonus og udeblivelse håndteres på den enkelte vagt.</p>
 {% endblock %}
