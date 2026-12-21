@@ -25,12 +25,11 @@
       {% comment %} Folded to one slot's height (name; time and spots taken; points in the slot's points box), so the day keeps an ordinary row; the takers show when it is opened. {% endcomment %}
       {% for shift in row.extra %}
         <details class="duty-special{% if shift.is_disabled %} is-disabled{% elif shift.mine %} is-mine{% elif shift.free_spots and not shift.has_started %} is-free{% if shift.urgency %} is-{{ shift.urgency }}{% endif %}{% endif %}">
-          <summary title="{{ shift.title }}, {{ shift.starts_at|time:'G:i' }}–{{ shift.ends_at|time:'G:i' }} · {{ shift.points_per_spot_total }} point pr. plads{% if shift.free_spots and not shift.mine %}{% include 'kitchen/_duty_urgency.html' with text=True %}{% endif %}">
+          <summary title="{{ shift.title }}, {{ shift.starts_at|time:'G:i' }}–{{ shift.ends_at|time:'G:i' }} · {{ shift.points_per_spot_total }} point pr. plads{% if shift.free_spots and not shift.mine %}{% include 'kitchen/_duty_urgency.html' %}{% endif %}">
             <span class="duty-special-text">
               <span class="duty-special-title">{{ shift.title }}</span>
               <span class="duty-special-meta">{{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }} · {% if shift.is_disabled %}Aflyst{% else %}{{ shift.taken_spots }}/{{ shift.spots }} taget{% endif %}</span>
             </span>
-            {% if not shift.is_disabled and not shift.mine and shift.free_spots %}{% include "kitchen/_duty_urgency.html" %}{% endif %}
             <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
           </summary>
           <div class="duty-special-body">

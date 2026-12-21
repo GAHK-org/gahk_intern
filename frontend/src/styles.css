@@ -2952,8 +2952,10 @@
     padding:0 5px; border-left:1px solid var(--border-strong); background:var(--surface-2);
     color:var(--muted); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
   /* The sheet's colours: blue is yours, green you can take, yellow is for sale, green and yellow
-     stripes you can take over from someone holding more than one spot. A red ! marks a free spot that
-     starts within 72 hours, a filled one within 24. */
+     stripes you can take over from someone holding more than one spot. A free spot that starts within
+     72 hours gets pale red stripes through its green, within 24 hours strong red ones. */
+  :root { --duty-soon:repeating-linear-gradient(135deg, var(--green-050) 0 6px, #F6DEDA 6px 12px);
+    --duty-critical:repeating-linear-gradient(135deg, var(--green-100) 0 6px, #EBB3AC 6px 12px); }
   :root { --mine:#4A78B0; --mine-bg:#E6EEF8; --mine-pts:#D5E2F3; --mine-ink:#24508A; }
   .duty-slot.is-mine { background:var(--mine-bg); border-color:var(--mine); color:var(--mine-ink); }
   .duty-slot.is-mine .duty-pts { background:var(--mine); border-color:var(--mine); color:#fff; }
@@ -2964,12 +2966,10 @@
   .duty-slot.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free:hover { background:var(--green-100); }
-  .duty-alert { flex:none; align-self:center; display:inline-grid; place-items:center; width:16px; height:16px;
-    margin-left:6px; border:1.5px solid var(--neg); border-radius:50%; color:var(--neg); font-size:11px;
-    font-weight:800; line-height:1; }
-  .duty-alert.is-critical { background:var(--neg); color:#fff; }
-  .duty-slot .duty-alert + .duty-name { padding-left:5px; }
-  .duty-legend .duty-alert { margin:0 5px 0 0; vertical-align:-3px; }
+  .duty-slot.is-free.is-soon { background:var(--duty-soon); }
+  .duty-slot.is-free.is-critical { background:var(--duty-critical); border-color:var(--neg); color:var(--neg); }
+  .duty-slot.is-free.is-critical .duty-pts { background:#F6DEDA; border-color:var(--neg); color:var(--neg); }
+  .duty-slot.is-free.is-soon:hover, .duty-slot.is-free.is-critical:hover { background:var(--green-100); }
   .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
@@ -3014,7 +3014,10 @@
   .duty-special.is-free { border-color:var(--green); background:var(--green-050); }
   .duty-special.is-free .duty-special-title { color:var(--green-700); }
   .duty-special.is-free > summary > .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
-  .duty-special > summary > .duty-alert { margin:0 4px 0 0; }
+  .duty-special.is-free.is-soon { background:var(--duty-soon); }
+  .duty-special.is-free.is-critical { background:var(--duty-critical); border-color:var(--neg); }
+  .duty-special.is-free.is-critical .duty-special-title { color:var(--neg); }
+  .duty-special.is-free.is-critical > summary > .duty-pts { background:#F6DEDA; border-color:var(--neg); color:var(--neg); }
   .duty-special.is-disabled { background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
   .duty-special.is-disabled .duty-special-title { color:var(--muted); }
   .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }

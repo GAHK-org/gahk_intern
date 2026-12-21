@@ -311,7 +311,7 @@ def test_sheet_shows_slots_and_take_button_returns_to_it(make_resident: Callable
     client = Client()
     client.force_login(r)
     page = client.get(reverse("kitchen:market")).content.decode()
-    assert "17:30–21:00" in page and "+ Tag" in page
+    assert "17:30–21:00" in page and ">Ledig<" in page
     assert "data-duty-confirm=" in page and "data-duty-dialog" in page
 
     response = client.post(reverse("kitchen:enroll", args=[shift.pk]), {"spots": "1", "next": "market"})
@@ -334,20 +334,18 @@ def test_sheet_folds_a_special_shift_to_its_name_time_points_and_spots_taken(mak
     assert '<span class="duty-pts">2</span>' in folded and "2 point pr. plads" in folded
     assert "Tove" not in folded  # the takers only show when it is opened
     body = page[page.index("</summary>") : page.index("</details>")]
-    assert "Tove" in body and "+ Tag" in body
+    assert "Tove" in body and ">Ledig<" in body
     assert 'class="duty-special is-free"' in page  # green while a spot is free for you
 
     client.force_login(taker)  # blue when one of its spots is yours
     assert 'class="duty-special is-mine"' in client.get(reverse("kitchen:market")).content.decode()
 
-    # A free spot within 24 hours gets the filled red !, in the sheet and on the folded box.
+    # A free spot within 24 hours gets the strong red stripes, in the sheet and on the folded box.
     _shift(datetime.timedelta(hours=10), description="Oprydning")
     client.force_login(viewer)
     page = client.get(reverse("kitchen:market")).content.decode()
     assert 'class="duty-special is-free is-critical"' in page
-    assert (
-        page.count('<span class="duty-alert is-critical" aria-hidden="true">!</span>') >= 2
-    )  # box + its spot
+    assert 'class="duty-slot is-free is-critical"' in page
     assert "– starter inden for 24 timer" in page
 
 
