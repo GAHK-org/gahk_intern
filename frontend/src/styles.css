@@ -2909,11 +2909,11 @@
     white-space:nowrap; }
   /* Each column is one kind of shift at one time of day: a firm line and room either side of it keep
      neighbouring times apart, while the spots of one shift stay close together inside a cell. */
-  .duty-grid thead th + th { border-left:1px solid rgb(255 255 255 / .28); }
+  .duty-grid thead th + th { border-left:2px solid rgb(255 255 255 / .32); }
   .duty-grid thead th:first-child { border-top-left-radius:calc(var(--radius) - 1px); }
   .duty-grid thead th:last-child { border-top-right-radius:calc(var(--radius) - 1px); }
   .duty-grid td, .duty-grid tbody th { padding:5px 14px; border-bottom:1px solid var(--border);
-    border-left:1px solid var(--border-strong); vertical-align:middle; }
+    border-left:2px solid var(--border-strong); vertical-align:middle; }
   .duty-grid tbody tr:last-child > * { border-bottom:0; }
 
   .duty-date { width:5.5rem; text-align:left !important; white-space:nowrap; font-weight:600;
