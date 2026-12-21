@@ -72,7 +72,7 @@
           </div>
         {% elif a.for_sale and not shift.has_started %}
           <form method="post" action="{% url 'kitchen:buy' a.pk %}" class="mt-3">
-            {% csrf_token %}<button type="submit">Køb vagten</button>
+            {% csrf_token %}<button type="submit">Overtag vagten</button>
           </form>
         {% endif %}
 
