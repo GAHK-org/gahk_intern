@@ -246,6 +246,25 @@ def test_albums_by_name_and_year(beboer: Resident) -> None:
     assert hit_titles(beboer, "2026", "albums") == ["Sommerfest"]
 
 
+def test_a_pending_album_is_found_only_by_who_may_see_it_in_the_album(
+    beboer: Resident, make_resident: MakeResident
+) -> None:
+    """A resident's album awaiting approval, and the sub-album in it, show in the album list only to
+    its maker and Fotogruppen (photo_album.access.visible_albums); search shows them to no one else."""
+    maker = make_resident(email="maker@gahk.dk", first_name="Maja")
+    photo_group = make_resident(email="foto@gahk.dk", first_name="Foto", roles=(Role.FOTO,))
+    pending = Album.objects.create(folder="2026", name="Kælderfesten", created_by=maker, pending=True)
+    Album.objects.create(
+        folder="2026", name="Kælderfesten natten", parent=pending, created_by=maker, pending=True
+    )
+    Album.objects.create(folder="2026", name="Kælderfesten igen")
+
+    assert hit_titles(beboer, "kælderfesten", "albums") == ["Kælderfesten igen"]
+    expected = ["Kælderfesten", "Kælderfesten igen", "Kælderfesten natten"]
+    assert sorted(hit_titles(maker, "kælderfesten", "albums")) == expected
+    assert sorted(hit_titles(photo_group, "kælderfesten", "albums")) == expected
+
+
 def test_films_behind_gahkflix_gate_and_never_a_draft(
     beboer: Resident, make_resident: MakeResident, monkeypatch: pytest.MonkeyPatch
 ) -> None:

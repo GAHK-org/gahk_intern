@@ -3,7 +3,7 @@
 # Run by .github/workflows/branch-policy.yml, which explains what the two statuses are for.
 #
 # It only reads the pull requests' commits with git plumbing; it never checks them out or runs them.
-# That is what makes it safe to run under pull_request_target.
+# That is what makes it safe to run with a token that can post statuses on any pull request.
 set -euo pipefail
 
 # Which branches may open a pull request into main and into dev (bash regexes on the head branch).
@@ -17,10 +17,40 @@ export GIT_COMMITTER_NAME=branch-policy GIT_COMMITTER_EMAIL=branch-policy@localh
 
 run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
+# GitHub keeps at most 1000 statuses per commit and context, and refuses more. A pull request whose
+# head does not move is re-judged on every run, so post() only posts what has changed.
+declare -A current  # "sha context" -> "state<TAB>description" of the latest status
+declare -A loaded   # sha -> 1 once its statuses are in `current`
+failed=0
+
+load() {  # sha: reads its latest statuses into `current`, once
+  local sha=$1 context state description
+  [ -z "${loaded[$sha]:-}" ] || return 0
+  while IFS=$'\t' read -r context state description; do
+    if [ -n "$context" ]; then
+      current["$sha $context"]=$state$'\t'$description
+    fi
+  done < <(gh api "repos/${GITHUB_REPOSITORY}/commits/$sha/status" \
+    --jq '.statuses[] | [.context, .state, .description] | @tsv')
+  loaded[$sha]=1
+}
+
 post() {  # sha context state description
-  echo "  $2: $3 - $4"
-  gh api --silent "repos/${GITHUB_REPOSITORY}/statuses/$1" \
-    -f context="$2" -f state="$3" -f description="$4" -f target_url="$run_url"
+  local sha=$1 context=$2 state=$3 description=$4
+  load "$sha"
+  if [ "${current["$sha $context"]:-}" = "$state"$'\t'"$description" ]; then
+    echo "  $context: $state - $description (unchanged)"
+    return
+  fi
+  echo "  $context: $state - $description"
+  # One refused status must not stop the run before it has judged the other pull requests.
+  if gh api --silent "repos/${GITHUB_REPOSITORY}/statuses/$sha" \
+    -f context="$context" -f state="$state" -f description="$description" -f target_url="$run_url"; then
+    current["$sha $context"]=$state$'\t'$description
+  else
+    echo "::error::Could not post $context on $sha"
+    failed=1
+  fi
 }
 
 # True when merging `from` into `into` would change no file, i.e. `into` already has all of `from`.
@@ -84,10 +114,16 @@ prs=$(for base in main dev; do
     --jq ".[] | [.number, \"$base\", .headRefName, .headRefOid, .isCrossRepository] | @tsv"
 done)
 
-# After a push to main or dev, block merging until the pull requests are judged against it.
+# After a push to main or dev, block merging until the pull requests are judged against it. Only those
+# that could merge need it: one without a passing in-sync is blocked already. A push to dev cannot
+# change in-sync of a pull request into main, which compares it with main alone.
 if [ "$GITHUB_EVENT_NAME" = push ]; then
   while IFS=$'\t' read -r number base head sha cross; do
     [ -n "$number" ] || continue
+    [ "$GITHUB_REF_NAME" = dev ] && [ "$base" = main ] && continue
+    load "$sha"
+    in_sync=${current["$sha in-sync"]:-}
+    [ "${in_sync%%$'\t'*}" = success ] || continue
     post "$sha" in-sync pending "Re-checking after a push to $GITHUB_REF_NAME"
   done <<<"$prs"
 fi
@@ -107,3 +143,5 @@ while IFS=$'\t' read -r number base head sha cross; do
   judge_flow "$base" "$head" "$sha" "$cross"
   judge_sync "$base" "$head" "$sha"
 done <<<"$prs"
+
+exit "$failed"

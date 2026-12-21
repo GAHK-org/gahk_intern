@@ -275,6 +275,49 @@
           {% endif %}
         </section>
 
+        {# --- Subtitles ------------------------------------------------------------------------- #}
+        {% if video.file %}
+          <section class="flix-panel" id="undertekster">
+            <h2>Undertekster</h2>
+            {% if subtitle_tracks %}
+              <ul class="flix-subtitle-list">
+                {% for entry in subtitle_tracks %}
+                  <li>
+                    <span>{{ entry.label }} <span class="muted">· {% if entry.track.is_uploaded %}uploadet{% else %}fra videofilen{% endif %}</span></span>
+                    {% if entry.track.is_uploaded %}
+                      <form method="post" action="{% url 'gahkflix:subtitle_delete' video.pk entry.track.pk %}" data-flix-confirm="Slet underteksterne »{{ entry.label }}«?">{% csrf_token %}
+                        <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Slet</button>
+                      </form>
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="muted">Videoen har ingen undertekster endnu.</p>
+            {% endif %}
+            {% if subtitle_pending %}
+              <form method="post" action="{% url 'gahkflix:subtitle_language' video.pk %}" class="flix-form flix-subtitle-ask">{% csrf_token %}
+                <p>Sproget står hverken i »{{ subtitle_pending.name }}« eller i filnavnet. Hvilket sprog er underteksterne på?</p>
+                <label for="{{ subtitle_language_form.language.id_for_label }}">{{ subtitle_language_form.language.label }}</label>
+                {{ subtitle_language_form.language }}
+                <div class="flix-form-row">
+                  <button class="flix-btn flix-btn-small" type="submit">Tilføj undertekster</button>
+                  <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit" name="cancel" value="1" formnovalidate>Annullér</button>
+                </div>
+              </form>
+            {% else %}
+              <form method="post" action="{% url 'gahkflix:subtitle_upload' video.pk %}" enctype="multipart/form-data" class="flix-form">{% csrf_token %}
+                <label for="{{ subtitle_form.file.id_for_label }}">{{ subtitle_form.file.label }}</label>
+                {{ subtitle_form.file }}
+                <label for="{{ subtitle_form.title.id_for_label }}">{{ subtitle_form.title.label }}</label>
+                {{ subtitle_form.title }}
+                <span class="flix-help">SRT-, WebVTT- eller TTML-fil (.srt, .vtt, .ttml eller .dfxp), højst {{ subtitle_max_mb }} MB. Tidskoderne skal passe til videoen, som den er nu. Sproget læses i filen (TTML og WebVTT kan angive det) eller i filnavnet (»film.da.srt«); står det ingen af stederne, bliver du spurgt om det bagefter. Underteksterne kommer i afspillerens menu under sproget, og en beskrivelse som »Kommentarer« skrives efter sproget. Følger med, hvis der uploades en ny version af filen.</span>
+                <button class="flix-btn flix-btn-small" type="submit">Tilføj undertekster</button>
+              </form>
+            {% endif %}
+          </section>
+        {% endif %}
+
         {# --- A new version --------------------------------------------------------------------- #}
         {% if can_upload_revision and not processing %}
           <section id="ny-version">

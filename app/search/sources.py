@@ -293,14 +293,16 @@ def events(request: HttpRequest, query: Query, limit: int) -> Section | None:
 
 
 def albums(request: HttpRequest, query: Query, limit: int) -> Section | None:
-    """Albums by name, tag or year folder. Every album is open to every resident who may use the
-    photo album (there are no private ones); the same gate as an album embedded in an opslag."""
+    """Albums by name, tag or year folder, behind the same gate as an album embedded in an opslag.
+    Only those the album list would show the reader: a resident's pending album (and its
+    sub-albums) is theirs and Fotogruppen's until it is approved (photo_album.access)."""
     from opslagstavle.embeds import albums_allowed
+    from photo_album import access as photo_album_access
     from photo_album.models import Album
 
     if not albums_allowed(request):
         return None
-    found = Album.objects.select_related("parent")
+    found = photo_album_access.visible_albums(request, Album.objects.select_related("parent"))
     for word in query.words:
         found = found.filter(Q(name__icontains=word) | Q(tags__name__icontains=word) | Q(folder=word))
     found = found.distinct().order_by("-folder", "name", "pk")

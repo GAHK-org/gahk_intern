@@ -599,12 +599,18 @@ class VideoFile(models.Model):
         return f"{self.original_name} ({filesizeformat(self.size)})"
 
 
+# The stored name of a track an editor uploaded (services.add_subtitle), as opposed to one read from
+# the video file: processing the file again leaves those, and a new version of the file takes them on.
+UPLOADED_SUBTITLE_PREFIX = "uploaded-"
+
+
 class VideoSubtitle(models.Model):
     """One text subtitle track of an upload, kept as WebVTT, the format a browser's player reads.
 
     Read from the file when it is processed, in the file's own order, and offered by the player's
     subtitles menu (views.subtitles serves them). Picture subtitles (DVD, Blu-ray) cannot become
-    text, so only the original keeps those.
+    text, so only the original keeps those. An editor may add more from SRT or WebVTT files
+    (services.add_subtitle), after the file's own; `is_uploaded` tells those apart.
     """
 
     file = models.ForeignKey(VideoFile, on_delete=models.CASCADE, related_name="subtitles")
@@ -622,6 +628,10 @@ class VideoSubtitle(models.Model):
 
     def __str__(self) -> str:
         return self.title or self.language or f"Spor {self.position + 1}"
+
+    @property
+    def is_uploaded(self) -> bool:
+        return Path(self.track.name or "").name.startswith(UPLOADED_SUBTITLE_PREFIX)
 
 
 class VideoFrame(models.Model):

@@ -32,6 +32,7 @@ with the same words.
 - A result only shows what the reader could open on the feature itself:
   - The pages follow the sidebar's roles.
   - Private events are found only by their organisers and guests.
+  - An album awaiting approval, and its sub-albums, are found only by its maker and Fotogruppen.
   - GAHKFlix follows its rollout gate.
   - Hjemmeside results are only for its editors (administrator, indstilling, inspektion, pr).
   - A feature closed to the reader leaves out its whole section.
