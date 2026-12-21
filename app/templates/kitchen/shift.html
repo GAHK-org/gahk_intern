@@ -80,18 +80,22 @@
             {% if a.is_absent %}<span class="chip chip-neg">Udeblevet</span>{% endif %}
           </div>
 
-          {% if can_remove or a.can_withdraw_absence %}
+          {% comment %} In the explainer's order: the correction first, then the absence. {% endcomment %}
+          {% if can_remove or a.can_mark_absent or a.can_withdraw_absence %}
             <div class="duty-person-actions">
-              {% if a.can_withdraw_absence %}
-                <form method="post" action="{% url 'kitchen:withdraw_absence' a.pk %}"
-                      onsubmit="return confirm('Træk udeblivelsen for {{ a.resident.full_name|escapejs }} tilbage? Pointene og bøden gives tilbage.');">
-                  {% csrf_token %}<button type="submit" class="btn btn-secondary">Træk udeblivelsen tilbage</button>
-                </form>
-              {% endif %}
               {% if can_remove %}
                 <form method="post" action="{% url 'kitchen:admin_remove' a.pk %}"
                       onsubmit="return confirm('Fjern {{ a.resident.full_name|escapejs }} fra vagten? Det er ikke en udeblivelse: {{ a.resident.first_name|escapejs }} får ingen bøde.{% if shift.completed_at %} Det, vagten har givet {{ a.resident.first_name|escapejs }}, trækkes tilbage{% if a.is_absent %} – også udeblivelsen og bøden{% endif %}.{% endif %} {{ a.resident.first_name|escapejs }} får besked.');">
                   {% csrf_token %}<button type="submit" class="btn btn-secondary">Fjern fra vagten</button>
+                </form>
+              {% endif %}
+              {% if a.can_mark_absent %}
+                <button type="button" class="btn btn-danger" data-duty-toggle aria-expanded="false" aria-controls="absence-{{ a.pk }}">Udeblevet…</button>
+              {% endif %}
+              {% if a.can_withdraw_absence %}
+                <form method="post" action="{% url 'kitchen:withdraw_absence' a.pk %}"
+                      onsubmit="return confirm('Træk udeblivelsen for {{ a.resident.full_name|escapejs }} tilbage? Pointene og bøden gives tilbage.');">
+                  {% csrf_token %}<button type="submit" class="btn btn-secondary">Træk udeblivelsen tilbage</button>
                 </form>
               {% endif %}
             </div>
@@ -99,20 +103,19 @@
         </div>
 
         {% if a.can_mark_absent %}
-          <details class="duty-absence">
-            <summary class="btn btn-danger">Udeblevet…</summary>
-            <form method="post" action="{% url 'kitchen:mark_absent' a.pk %}" class="duty-absence-form"
-                  onsubmit="return confirm('Registrér {{ a.resident.full_name|escapejs }} som udeblevet? Det giver en bøde.');">
-              {% csrf_token %}
-              <p class="text-sm">{{ a.resident.first_name }} mødte ikke op: vagtens {{ a.shift_points }} point trækkes tilbage, og bøden trækkes oveni. {{ a.resident.first_name }} får besked.</p>
-              <div class="duty-inline">
-                <label for="fine-{{ a.pk }}">Bøde i point</label>
-                <input id="fine-{{ a.pk }}" type="number" name="fine" min="0" value="{{ a.shift_points }}">
-                <button type="submit" class="btn btn-danger">Registrér udeblivelse</button>
-              </div>
-              <p class="muted text-sm">Som udgangspunkt lige så mange point, som vagten var værd.</p>
-            </form>
-          </details>
+          {% comment %} Opened by "Udeblevet…" above (kitchen.ts), under the whole row. {% endcomment %}
+          <form method="post" action="{% url 'kitchen:mark_absent' a.pk %}" class="duty-absence-form"
+                id="absence-{{ a.pk }}" hidden
+              onsubmit="return confirm('Registrér {{ a.resident.full_name|escapejs }} som udeblevet? Det giver en bøde.');">
+            {% csrf_token %}
+            <p class="text-sm">{{ a.resident.first_name }} mødte ikke op: vagtens {{ a.shift_points }} point trækkes tilbage, og bøden trækkes oveni. {{ a.resident.first_name }} får besked.</p>
+            <div class="duty-inline">
+              <label for="fine-{{ a.pk }}">Bøde i point</label>
+              <input id="fine-{{ a.pk }}" type="number" name="fine" min="0" value="{{ a.shift_points }}">
+              <button type="submit" class="btn btn-danger">Registrér udeblivelse</button>
+            </div>
+            <p class="muted text-sm">Som udgangspunkt lige så mange point, som vagten var værd.</p>
+          </form>
         {% endif %}
 
         {% if a.resident_id == request.user.pk and not shift.has_started %}

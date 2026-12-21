@@ -67,7 +67,7 @@ Administrators may make manual transactions of points for any user (include desc
 
 If it has been deemed that a resident has not taken their shift, an administrator may mark the shift as "not done/absent". This option is available for shifts occuring in the past 45 days.
 A transcation will revert the obtained points plus a fine. By default the fine is equivalent to the amount of points the shift is worth, however, administrators may adjust the fine. An absence registered by mistake may be withdrawn within the same 45 days: what it took (the points and the fine) is booked back, and the resident is notified.
-Taking someone off a shift is a correction, not a punishment: no fine. The shift page says so above its list whenever an absence can be registered there, keeps "Fjern fra vagten" a neutral button, and keeps the absence, with its fine, behind a red "Udeblevet…" that opens the fine form.
+Taking someone off a shift is a correction, not a punishment: no fine. The shift page says so above its list whenever an absence can be registered there, keeps "Fjern fra vagten" a neutral button, and puts a red "Udeblevet…" beside it, in the same order as the explanation, which opens the fine form under the row.
 
 Administrators may add bonus points to specific shifts, that are awarded on top.
 

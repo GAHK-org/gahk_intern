@@ -3053,13 +3053,11 @@
   .duty-person-own { margin-top:12px; }
   .duty-person-own > p { flex-basis:100%; margin:0; }
   .duty-person-actions form, .duty-person-own form { margin:0; }
-  /* "Udeblevet…" opens the fine form under the row, in red. */
-  .duty-absence { margin-top:10px; }
-  .duty-absence > summary { list-style:none; }
-  .duty-absence > summary::-webkit-details-marker { display:none; }
-  .duty-absence[open] > summary { border-bottom-left-radius:0; border-bottom-right-radius:0; }
-  .duty-absence-form { border:1px solid var(--neg-line); border-radius:0 var(--radius-sm) var(--radius-sm) var(--radius-sm);
-    background:var(--neg-bg); padding:12px 14px; margin-top:-1px; }
+  /* "Udeblevet…" opens the fine form under the whole row, in red; pressed while it is open. */
+  .duty-person-actions .btn-danger[aria-expanded="true"] { background:#f0d7d3; border-color:var(--neg); }
+  .duty-absence-form { border:1px solid var(--neg-line); border-radius:var(--radius-sm); background:var(--neg-bg);
+    padding:12px 14px; margin-top:12px; }
+  .duty-absence-form[hidden] { display:none; }
   .duty-absence-form > p:first-of-type { margin:0 0 10px; }
 
   .duty-shift-admin > form, .duty-shift-admin > p { margin:0; padding:14px 18px; }

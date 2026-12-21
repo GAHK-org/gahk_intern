@@ -92,3 +92,14 @@ function submitAssign(source: HTMLFormElement, action: string, residentId: strin
   document.body.append(post);
   post.submit();
 }
+
+// "Udeblevet…" on the shift page: opens the fine form it controls (aria-controls) under the row.
+document.addEventListener("click", (event) => {
+  const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-duty-toggle]");
+  const panel = button && document.getElementById(button.getAttribute("aria-controls") ?? "");
+  if (!button || !panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  if (open) panel.querySelector<HTMLInputElement>("input[name=fine]")?.focus();
+});
