@@ -340,7 +340,7 @@ def test_sheet_folds_a_special_shift_to_its_name_time_points_and_spots_taken(mak
     client.force_login(taker)  # blue when one of its spots is yours
     assert 'class="duty-special is-mine"' in client.get(reverse("kitchen:market")).content.decode()
 
-    # A free spot within 24 hours gets the strong red stripes, in the sheet and on the folded box.
+    # A free spot within 24 hours is marked, in the sheet and on the folded box.
     _shift(datetime.timedelta(hours=10), description="Oprydning")
     client.force_login(viewer)
     page = client.get(reverse("kitchen:market")).content.decode()
