@@ -2979,8 +2979,12 @@
     display:block; font-weight:500; }
   .duty-take { display:contents; }
 
-  .duty-cancelled { display:block; padding:5px 7px; border-radius:6px; text-align:center;
-    background:var(--neg-bg); color:var(--neg); font-size:12px; font-weight:600; text-decoration:none; }
+  /* A cancelled shift: greyed and hatched like a slot that does not exist, but framed and named, so it
+     reads as a shift that was there and is not. */
+  .duty-cancelled { display:block; padding:5px 7px; border:1px solid var(--border-strong); border-radius:6px;
+    text-align:center; color:var(--muted); font-size:12px; font-weight:600; text-decoration:none;
+    background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-cancelled:hover { border-color:var(--muted); color:var(--ink); }
   /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
      points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
      spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
@@ -3004,7 +3008,8 @@
   .duty-special.is-critical { border-color:var(--neg); background:var(--neg-bg); }
   .duty-special.is-soon .duty-special-meta, .duty-special.is-critical .duty-special-meta { color:var(--neg); }
   .duty-special.is-critical .duty-special-meta { font-weight:600; }
-  .duty-special.is-disabled .duty-special-meta { color:var(--neg); }
+  .duty-special.is-disabled { background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-special.is-disabled .duty-special-title { color:var(--muted); }
   .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }
   .duty-special-body .duty-slots { flex-wrap:wrap; }
   .duty-special-body .duty-slot { flex:1 1 6rem; }
