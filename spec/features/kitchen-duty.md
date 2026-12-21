@@ -61,7 +61,7 @@ Administrators may manually disable specific kitchen shifts in the calendar (onl
 
 Administrators may create special non-reccuring shifts that also appear in the shift calendar (include description of shift, points per spot, amount of spots). Beside the form, the administration page lists the special shifts still to come: the next 90 days in full (time, name, seats taken, points, cancelled ones greyed), the rest after them as a quieter list. In the calendar a special shift is folded to its name, time, points per spot and spots taken out of all, the height of one ordinary slot, so a day with one keeps an ordinary row; opening it shows who has the spots and lets one take a free one.
 
-Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page, until its points are handed out (afterwards it is a case for absence or a manual entry). They only fill free spots, never taking spots over from a holder of several; the resident is notified of either.
+Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page: before it, and up to 7 days after it started (the absence window). Once the shift's points are handed out, a resident put on gets the points at once, and one taken off has everything the shift gave them cancelled by one entry: its points and, if they were marked absent, the absence with its fine. They only fill free spots, never taking spots over from a holder of several; the resident is notified of either.
 
 Administrators may make manual transactions of points for any user (include description/reason).
 

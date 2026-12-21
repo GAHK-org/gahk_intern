@@ -427,8 +427,9 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
     free = shift.free_spots()
     overridable = sum(a.spots - 1 for a in assignments if a.resident_id != resident.pk)
     open_for_enrolment = not shift.is_disabled and not shift.has_started
-    # Køkkengruppen may put anyone on or take anyone off until the points are handed out.
-    can_assign = is_admin and not shift.is_disabled and not shift.completed_at
+    # Køkkengruppen may put anyone on or take anyone off, up to the absence window after the shift.
+    can_change = is_admin and services.admin_can_change(shift)
+    can_assign = can_change and not shift.is_disabled
     year, month = active_period()
     return render(
         request,
@@ -443,7 +444,8 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "max_spots": free + overridable,
             "is_admin": is_admin,
             "can_assign": can_assign,
-            "can_remove": is_admin and not shift.completed_at,
+            "can_remove": can_change,
+            "absence_days": services.ABSENCE_WINDOW_DAYS,
             "assignable": (
                 Resident.objects.filter(residencies__year=year, residencies__month=month).order_by(
                     "first_name", "last_name"

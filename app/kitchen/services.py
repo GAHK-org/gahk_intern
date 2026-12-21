@@ -549,40 +549,81 @@ def mark_absent(assignment: KitchenAssignment, fine: int | None, admin: Resident
 # --- administration -------------------------------------------------------------------------------
 
 
+def admin_can_change(shift: KitchenShift) -> bool:
+    """Whether Køkkengruppen may still put residents on or take them off `shift`: any time before it,
+    and up to ABSENCE_WINDOW_DAYS after it started, like an absence."""
+    return shift.starts_at >= current_datetime() - datetime.timedelta(days=ABSENCE_WINDOW_DAYS)
+
+
+def _label(shift: KitchenShift) -> str:
+    return f"{shift.title} {timezone.localtime(shift.starts_at):%d.%m.%Y}"
+
+
 @transaction.atomic
 def admin_enroll(shift: KitchenShift, resident: Resident, spots: int, admin: Resident) -> None:
-    """Køkkengruppen puts `resident` on `spots` free spots, until the shift's points are handed out
-    (complete_shift). Only free spots: unlike a resident's own enrolment it never takes spots over
-    from a holder of several. Not self-enrolled, so there is no regret window."""
+    """Køkkengruppen puts `resident` on `spots` free spots of `shift`, before it or within
+    ABSENCE_WINDOW_DAYS after. Only free spots: unlike a resident's own enrolment it never takes spots
+    over from a holder of several. Not self-enrolled, so there is no regret window. Once the shift's
+    points are handed out, the resident is given theirs at once."""
+    complete_shift(shift)  # an ended shift is booked first, so it is clear what is already paid
     shift = _locked_shift(shift.pk)
     if shift.is_disabled:
         raise ShiftError("Vagten er aflyst.")
-    if shift.completed_at:
-        raise ShiftError("Vagtens point er allerede uddelt.")
+    if not admin_can_change(shift):
+        raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
     if spots < 1:
         raise ShiftError("Vælg mindst én plads.")
     assignments = list(shift.assignments.select_for_update())
     if spots > shift.spots - sum(a.spots for a in assignments):
         raise ShiftError("Der er ikke nok ledige pladser på vagten.")
     mine = next((a for a in assignments if a.resident_id == resident.pk), None)
-    if mine:
+    if mine is None:
+        mine = KitchenAssignment.objects.create(shift=shift, resident=resident, spots=spots)
+    else:
         mine.spots += spots
         mine.save(update_fields=["spots", "updated_at"])
-    else:
-        KitchenAssignment.objects.create(shift=shift, resident=resident, spots=spots)
+    if shift.completed_at:
+        points = spots * shift.points_per_spot_total
+        mine.awarded_points += points
+        mine.save(update_fields=["awarded_points", "updated_at"])
+        post_entry(
+            resident.pk,
+            points,
+            f"{_label(shift)} (tilføjet af Køkkengruppen)",
+            KitchenPointEntry.Kind.SHIFT,
+            shift=shift,
+            created_by=admin,
+        )
     _notify_admin_change(shift, resident.pk, admin, "Du er skrevet på en køkkenvagt")
 
 
 @transaction.atomic
 def admin_unenroll(assignment: KitchenAssignment, admin: Resident) -> None:
-    """Køkkengruppen takes `assignment` off its shift, all its spots, until the shift's points are
-    handed out; after that it is a case for absence or a manual entry."""
+    """Køkkengruppen takes `assignment` off its shift, all its spots, before it or within
+    ABSENCE_WINDOW_DAYS after. Once the shift's points are handed out, one correction cancels what
+    the shift gave the resident: its points and, had they been marked absent, the absence with its
+    fine (someone who was not on the shift owes none)."""
+    complete_shift(assignment.shift)
     assignment = KitchenAssignment.objects.select_for_update().select_related("shift").get(pk=assignment.pk)
     shift = _locked_shift(assignment.shift_id)
-    if shift.completed_at:
-        raise ShiftError("Vagtens point er allerede uddelt.")
+    if not admin_can_change(shift):
+        raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
     resident_id = assignment.resident_id
+    booked = KitchenPointEntry.objects.filter(
+        resident_id=resident_id,
+        shift=shift,
+        kind__in=[KitchenPointEntry.Kind.SHIFT, KitchenPointEntry.Kind.ABSENCE],
+    ).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
     assignment.delete()
+    if booked:
+        post_entry(
+            resident_id,
+            -booked,
+            f"Fjernet fra {_label(shift)} af Køkkengruppen",
+            KitchenPointEntry.Kind.SHIFT,
+            shift=shift,
+            created_by=admin,
+        )
     _notify_admin_change(shift, resident_id, admin, "Du er fjernet fra en køkkenvagt")
 
 
@@ -593,7 +634,8 @@ def _notify_admin_change(shift: KitchenShift, resident_id: int, admin: Resident,
         title=title,
         body=f"{_shift_line(shift)} (Køkkengruppen)",
         url=reverse("kitchen:shift", args=[shift.pk]),
-        expires_at=shift.ends_at,
+        # About a shift still to come: gone once it starts. About one that has been: kept until read.
+        expires_at=shift.starts_at if shift.starts_at > current_datetime() else None,
         exclude=admin.pk,
     )
 

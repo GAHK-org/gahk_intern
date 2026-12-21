@@ -291,14 +291,51 @@ def test_kitchen_group_puts_residents_on_and_takes_them_off_a_shift(make_residen
     assert not KitchenAssignment.objects.filter(shift=shift).exists()
     assert Notification.objects.filter(recipient=resident, title="Du er fjernet fra en køkkenvagt").exists()
 
-    # Once the points are handed out, it is a case for absence or a manual entry.
-    services.admin_enroll(shift, other, 1, officer)
-    _end(shift)
+
+def test_kitchen_group_corrects_a_shift_within_7_days_points_and_fines_follow(
+    make_resident: Callable,
+) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    did_it, forgot, wrongly = (make_resident(email=f"{n}@gahk.dk") for n in ("d", "f", "w"))
+    for r in (did_it, forgot, wrongly):
+        _live_here(r)  # the residents Køkkengruppen picks from
+    shift = _shift(datetime.timedelta(days=1), spots=3, points=3)
+    services.enroll(shift, wrongly)
+    services.enroll(shift, forgot)
+    _end(shift)  # started two hours ago
     services.complete_shift(shift)
+    assert (_balance(wrongly), _balance(forgot)) == (3, 3)
+
+    # Put on afterwards: the points come at once.
+    services.admin_enroll(shift, did_it, 1, officer)
+    assert _balance(did_it) == 3
+    assert KitchenAssignment.objects.get(shift=shift, resident=did_it).awarded_points == 3
+
+    # Taken off afterwards: what the shift gave goes back, absence and fine included.
+    services.admin_unenroll(KitchenAssignment.objects.get(shift=shift, resident=wrongly), officer)
+    assert _balance(wrongly) == 0
+    services.mark_absent(KitchenAssignment.objects.get(shift=shift, resident=forgot), None, officer)
+    assert _balance(forgot) == -3  # 3 back + 3 in fine
+    services.admin_unenroll(KitchenAssignment.objects.get(shift=shift, resident=forgot), officer)
+    assert _balance(forgot) == 0
+    entry = KitchenPointEntry.objects.filter(resident=forgot).latest("id")
+    assert (entry.amount, entry.created_by) == (3, officer) and entry.message.startswith("Fjernet fra")
+
+    client = Client()
+    client.force_login(officer)
+    page = client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    assert "Skriv en beboer på" in page and "og vagtens point med det samme" in page
+    assert "Fjern fra vagten" in page
+
+    # Older than the 7 days: no more changes.
+    shift.starts_at = timezone.now() - datetime.timedelta(days=8)
+    shift.ends_at = shift.starts_at + datetime.timedelta(hours=1)
+    shift.save()
     with pytest.raises(services.ShiftError):
-        services.admin_unenroll(KitchenAssignment.objects.get(shift=shift), officer)
+        services.admin_enroll(shift, forgot, 1, officer)
     with pytest.raises(services.ShiftError):
-        services.admin_enroll(shift, resident, 1, officer)
+        services.admin_unenroll(KitchenAssignment.objects.get(shift=shift, resident=did_it), officer)
+    assert "Fjern fra vagten" not in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
 
 
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:
