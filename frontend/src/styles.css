@@ -2954,7 +2954,9 @@
     color:var(--muted); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
   /* The sheet's colours: blue is yours, green you can take, yellow is for sale, green and yellow
      stripes you can take over from someone holding more than one spot. A free spot that starts within
-     72 hours gets a red outline, within 24 hours a darker, heavier one; the rest of it stays green. */
+     72 hours gets a heavy red outline, within 24 hours a dark red one with a red halo; the rest of it
+     stays green. Heavier borders are drawn outside the slot's size (negative margin), so rows keep
+     their height. */
   :root { --mine:#4A78B0; --mine-bg:#E6EEF8; --mine-pts:#D5E2F3; --mine-ink:#24508A; --duty-critical:#8E1B1B; }
   .duty-slot.is-mine { background:var(--mine-bg); border-color:var(--mine); color:var(--mine-ink); }
   .duty-slot.is-mine .duty-pts { background:var(--mine); border-color:var(--mine); color:#fff; }
@@ -2965,8 +2967,9 @@
   .duty-slot.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
   .duty-slot.is-free:hover { background:var(--green-100); }
-  .duty-slot.is-free.is-soon { border-color:var(--neg); }
-  .duty-slot.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px; }  /* the extra 1px kept outside the slot's size */
+  .duty-slot.is-free.is-soon, .duty-offer.is-free.is-soon { border:2px solid var(--neg); margin:-1px; }
+  .duty-slot.is-free.is-critical, .duty-offer.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
+    box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
   .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
@@ -2978,6 +2981,37 @@
   .duty-slot.is-override:hover .duty-take-label, .duty-slot.is-override:focus-visible .duty-take-label {
     display:block; font-weight:500; }
   .duty-take { display:contents; }
+
+  /* Ledige og til salg: what can be taken now, as wide slots in the sheet's colours. */
+  .duty-offers-wrap { margin:0 0 22px; }
+  .duty-offers-wrap h2 { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; }
+  .duty-offers-note { font-size:13px; font-weight:500; }
+  .duty-offers { display:grid; grid-template-columns:repeat(auto-fill, minmax(17rem, 1fr)); gap:8px;
+    margin:0; padding:0; list-style:none; }
+  .duty-offer { display:flex; align-items:stretch; min-height:44px; border:1px solid; border-radius:8px;
+    overflow:hidden; }
+  .duty-offer.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
+  .duty-offer.is-sale { background:var(--warn-bg); border-color:var(--brass); color:var(--brass-ink); }
+  .duty-offer-main { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center;
+    padding:4px 10px; color:inherit; text-decoration:none; line-height:1.3; }
+  .duty-offer-main:hover .duty-offer-what { text-decoration:underline; }
+  .duty-offer-when { font-size:12px; opacity:.8; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .duty-offer-what { font-size:13.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-seats { flex:none; display:flex; align-items:center; gap:3px; padding:0 8px; }
+  .duty-seat { width:9px; height:9px; border:1.5px solid currentColor; border-radius:50%; }
+  .duty-seat.is-taken { background:currentColor; }
+  .duty-offer .duty-pts { min-width:32px; font-size:13.5px; border-left:1px solid; }
+  .duty-offer.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
+  .duty-offer.is-sale .duty-pts { border-color:var(--brass); color:var(--brass-ink); }
+  .duty-bonus { flex:none; align-self:center; margin-left:-1px; padding:1px 6px; border-radius:0 999px 999px 0;
+    background:var(--brass); color:#fff; font-size:11.5px; font-weight:700; }
+  .duty-offer-form { display:flex; }
+  .duty-offer-act { min-width:56px; padding:0 14px; border:0; border-left:1px solid; color:#fff; font:inherit;
+    font-size:13px; font-weight:700; cursor:pointer; }
+  .duty-offer.is-free .duty-offer-act { background:var(--green); border-color:var(--green); }
+  .duty-offer.is-free .duty-offer-act:hover { background:var(--green-700); }
+  .duty-offer.is-sale .duty-offer-act { background:var(--brass); border-color:var(--brass); }
+  .duty-offer.is-sale .duty-offer-act:hover { background:var(--brass-ink); }
 
   /* A cancelled shift: greyed and hatched like a slot that does not exist, but framed and named, so it
      reads as a shift that was there and is not. */
@@ -3011,8 +3045,9 @@
   .duty-special.is-free { border-color:var(--green); background:var(--green-050); }
   .duty-special.is-free .duty-special-title { color:var(--green-700); }
   .duty-special.is-free > summary > .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
-  .duty-special.is-free.is-soon { border-color:var(--neg); }
-  .duty-special.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px; }
+  .duty-special.is-free.is-soon { border:2px solid var(--neg); margin:-1px; }
+  .duty-special.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
+    box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
   .duty-special.is-disabled { background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
   .duty-special.is-disabled .duty-special-title { color:var(--muted); }
   .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }

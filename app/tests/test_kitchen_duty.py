@@ -423,6 +423,35 @@ def test_assigned_shift_appears_in_personal_calendar_feed(make_resident: Callabl
     assert f"/koekkenvagter/vagt/{shift.pk}" in body and "/intern/" not in body
 
 
+def test_market_lists_free_spots_within_72_hours_and_everything_for_sale_in_one_list(
+    make_resident: Callable,
+) -> None:
+    seller = make_resident(email="s@gahk.dk", first_name="Sigrid")
+    viewer = make_resident(email="v@gahk.dk")
+    later = _shift(datetime.timedelta(days=10), description="Sælges senere")
+    services.enroll(later, seller)
+    services.put_for_sale(KitchenAssignment.objects.get(shift=later), 2)
+    soon = _shift(datetime.timedelta(hours=10), spots=2, points=4, description="Snart ledig")
+    distant = _shift(datetime.timedelta(days=5), description="Ledig om fem dage")  # not within 72 hours
+    client = Client()
+    client.force_login(viewer)
+
+    response = client.get(reverse("kitchen:market"))
+    # The page also fills in the standard calendar, whose own shifts are left out here.
+    offers = [o for o in response.context["offers"] if o["shift"] in (soon, later, distant)]
+    assert [(o["kind"], o["shift"]) for o in offers] == [("free", soon), ("sale", later)]
+    assert offers[0]["urgency"] == "critical" and offers[0]["seats"] == [False, False]
+    assert offers[1]["bonus"] == 2 and not offers[1]["mine"]
+    page = response.content.decode()
+    listing = page[
+        page.index('<ul class="duty-offers">') : page.index("</ul>", page.index('<ul class="duty-offers">'))
+    ]
+    assert 'class="duty-offer is-free is-critical"' in listing and 'class="duty-offer is-sale"' in listing
+    assert "Snart ledig" in listing and "Sigrid" in listing and ">+2<" in listing
+    assert "point pr. plads" not in listing and "Ledig om fem dage" not in listing
+    assert 'aria-label="2 af 2 pladser ledige"' in listing
+
+
 def test_shift_for_sale_notifies_this_months_residents_but_not_the_seller(make_resident: Callable) -> None:
     seller, buyer, outsider = (make_resident(email=f"{n}@gahk.dk") for n in ("s", "b", "o"))
     _live_here(seller)

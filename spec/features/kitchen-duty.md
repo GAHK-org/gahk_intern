@@ -87,7 +87,7 @@ Each resident links to a page with their forecast, upcoming shifts and statement
 ## Assignment of shifts
 A resident may self enroll in any unoccupied future shift.
 
-In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a red outline, within 24 hours a darker, heavier one. A cancelled shift is grey and hatched.
+In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a heavy red outline, within 24 hours a dark red one with a red halo. A cancelled shift is grey and hatched.
 If the shift is more than 30 days into the future, the resident may unenroll without any consequences.
 
 ### Shifts with multiple spots
@@ -103,8 +103,7 @@ The price is the initial amount of awarded points for the shift. Optionally, the
 
 ### Market page
 The market page should consist of two parts.
-At the top, all shifts put for sale will appear.
-Underneath, any unassigned shifts within the next 72 hours.
+At the top, one list in start order holds every shift put for sale and every free spot within the next 72 hours, in the calendar's colours (yellow for sale, green free, outlined red by how soon), each with its seats as dots, its points in the points box (and a seller's bonus beside it) and a button to buy or take it.
 Last, the calendar view, allowing signing up for shifts in the greater future.
 
 

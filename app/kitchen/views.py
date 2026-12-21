@@ -227,20 +227,11 @@ def market(request: HttpRequest) -> HttpResponse:
     # ?til= extends the first render so a #dag- anchor beyond the first 30 days exists.
     # One day past SHEET_DAYS so the free-unenrolment ruler is on the first screen.
     end = max(today + datetime.timedelta(days=SHEET_DAYS + 1), _date_param(request, "til", today))
-    for_sale = (
-        KitchenAssignment.objects.filter(for_sale=True, shift__starts_at__gt=now, shift__is_disabled=False)
-        .select_related("shift", "resident")
-        .order_by("shift__starts_at")
-    )
-    soon = (
-        services.open_shifts().filter(starts_at__lte=now + datetime.timedelta(hours=72)).order_by("starts_at")
-    )
     return render(
         request,
         "kitchen/market.html",
         {
-            "for_sale": for_sale,
-            "soon": soon,
+            "offers": _offers(resident.pk, now),
             **_sheet_context(today, end, resident.pk),
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
             "regret_minutes": services.REGRET_WINDOW.seconds // 60,
@@ -250,6 +241,40 @@ def market(request: HttpRequest) -> HttpResponse:
             "can_view_overview": _can_view_overview(request),
         },
     )
+
+
+def _offers(resident_id: int, now: datetime.datetime) -> list[dict]:
+    """What can be taken now, above the sheet, in start order: free spots in the next 72 hours (green,
+    marked by how soon they start) and every shift for sale (yellow). `seats` is one entry per spot,
+    True while taken, for the dots that stand in for "1/2 taget"."""
+    offers = []
+    for_sale = KitchenAssignment.objects.filter(
+        for_sale=True, shift__starts_at__gt=now, shift__is_disabled=False
+    ).select_related("shift", "resident")
+    for a in for_sale:
+        offers.append(
+            {
+                "kind": "sale",
+                "shift": a.shift,
+                "assignment": a,
+                "mine": a.resident_id == resident_id,
+                "points": a.spots * a.shift.points_per_spot_total,
+                "bonus": a.sale_bonus,
+                "seats": [True] * a.spots,
+            }
+        )
+    for shift in services.open_shifts().filter(starts_at__lte=now + datetime.timedelta(hours=72)):
+        offers.append(
+            {
+                "kind": "free",
+                "shift": shift,
+                "urgency": _urgency(shift, now),
+                "points": shift.points_per_spot_total,
+                "free": shift.spots - shift.taken,  # type: ignore[attr-defined]
+                "seats": [True] * shift.taken + [False] * (shift.spots - shift.taken),  # type: ignore[attr-defined]
+            }
+        )
+    return sorted(offers, key=lambda o: (o["shift"].starts_at, o["kind"]))
 
 
 def _ms(at: datetime.datetime) -> int:
