@@ -74,8 +74,10 @@ Members of Inspektionen may see the overview and every resident's forecast and s
 An overview page for administrators and Inspektionen, covering everyone on this month's alumneliste:
 - Figures: residents, how many are in minus now (and under -6), how many will be in minus in 30 days and at the end of the calendar by the forecast, and unmanned shifts in the next 7 days (and shifts for sale).
 - The distribution over the zones now, in 30 days and at the end of the calendar.
-- Low balance now: residents on 2 points or less, judged twice: whether the forecast has them at 0 or more in 30 days (binding), and at the end of the calendar (tentative). A resident who is short in 30 days but fine at the end has booked shifts further out, which they may still drop.
+- Low balance now: residents on 2 points or less, with their balance now, in 30 days (binding) and at the end of the calendar (tentative), a small forecast diagram and their next shift. A resident who is short in 30 days but fine at the end has booked shifts further out, which they may still drop.
 - All residents, lowest balance first: balance now, a small forecast diagram, the balance in 30 days and at the end of the calendar, the shifts they hold and their next shift.
+
+The end of the calendar is named by how far ahead it is ("om 90 dage"), not by its date: it is always 3 months out, so a date only makes the reader count.
 
 Everything tentative (the end-of-calendar figures and the forecast after 30 days) is drawn outlined or dashed, so it is never mistaken for the binding figures.
 

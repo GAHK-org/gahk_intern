@@ -572,20 +572,12 @@ class OverviewRow:
         return services.zone(self.soon)
 
     @property
-    def soon_fine(self) -> bool:
-        return self.soon >= 0
-
-    @property
     def end_balance(self) -> int:
         return self.steps[-1].balance if self.steps else self.balance
 
     @property
     def end_zone(self) -> str:
         return services.zone(self.end_balance)
-
-    @property
-    def end_fine(self) -> bool:
-        return self.end_balance >= 0
 
     @cached_property
     def shifts(self) -> list[services.ForecastStep]:
@@ -612,6 +604,9 @@ def dashboard(request: HttpRequest) -> HttpResponse:
     now = current_datetime()
     soon_at = now + datetime.timedelta(days=services.OUTLOOK_DAYS)
     end = _horizon_end()
+    # The end of the calendar is labelled by how far ahead it is, not by its date: it is always
+    # CALENDAR_MONTHS_AHEAD months out, so a date only makes the reader count.
+    end_days = (services.calendar_horizon() - now.date()).days
     year, month = active_period()
     residents = list(
         Resident.objects.filter(
@@ -654,14 +649,10 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "distribution": [
                 _distribution("Nu", [row.balance for row in rows]),
                 _distribution(f"Om {services.OUTLOOK_DAYS} dage", [row.soon for row in rows]),
-                _distribution(
-                    f"{end.day}. {MONTHS[end.month]}",
-                    [row.end_balance for row in rows],
-                    tentative=True,
-                ),
+                _distribution(f"Om {end_days} dage", [row.end_balance for row in rows], tentative=True),
             ],
             "outlook_days": services.OUTLOOK_DAYS,
-            "end": end,
+            "end_days": end_days,
             "yellow_max": services.YELLOW_MAX,
             "alarm_below": services.ALARM_BELOW,
             "is_admin": _is_admin(request),

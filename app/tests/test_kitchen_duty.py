@@ -536,15 +536,19 @@ def test_overview_judges_low_balances_at_30_days_and_at_the_end_of_the_calendar(
     response = client.get(reverse("kitchen:dashboard"))
     low = {row.resident.pk: row for row in response.context["low"]}
     assert set(low) == {soon_only.pk, later_only.pk, sinking.pk}
-    assert (low[soon_only.pk].soon_fine, low[soon_only.pk].end_fine) == (True, False)
-    assert (low[later_only.pk].soon_fine, low[later_only.pk].end_fine) == (False, True)
-    assert (low[sinking.pk].soon_fine, low[sinking.pk].end_fine) == (False, False)
+    fine = {pk: (row.soon >= 0, row.end_balance >= 0) for pk, row in low.items()}
+    assert fine == {soon_only.pk: (True, False), later_only.pk: (False, True), sinking.pk: (False, False)}
     assert low[sinking.pk].soon_zone == "alarm"
     assert [row.resident for row in response.context["rows"]] == [sinking, later_only, soon_only, flush]
     assert response.context["negative_now"] == 3 and response.context["alarm_now"] == 1
     assert response.context["negative_end"] == 2
+    # The end of the calendar is named by how far ahead it is, never by its date.
+    end_days = (services.calendar_horizon() - timezone.localdate()).days
+    assert response.context["end_days"] == end_days and 89 <= end_days <= 92
+    distribution = [d["label"] for d in response.context["distribution"]]
+    assert distribution == ["Nu", f"Om {services.OUTLOOK_DAYS} dage", f"Om {end_days} dage"]
     page = response.content.decode()
-    assert "duty-verdict is-fine is-tentative" in page and "duty-verdict is-alarm" in page
+    assert page.count(f"Om {end_days} dage <span") == 2
 
     # Each resident's chart gets a point where the binding 30 days end, for the dashed part to start.
     chart = client.get(reverse("kitchen:resident", args=[later_only.pk])).context["forecast"]["chart"]

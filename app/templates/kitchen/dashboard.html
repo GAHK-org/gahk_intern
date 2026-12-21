@@ -33,7 +33,7 @@
         <span class="duty-tile-note">{% if alarm_soon %}heraf {{ alarm_soon }} under {{ alarm_below }} · {% endif %}bundne vagter</span>
       </div>
       <div class="duty-tile is-tentative{% if alarm_end %} is-alarm{% elif negative_end %} is-neg{% endif %}">
-        <span class="duty-tile-label">I minus {{ end|date:"j. F" }}</span>
+        <span class="duty-tile-label">I minus om {{ end_days }} dage</span>
         <strong>{{ negative_end }}</strong>
         <span class="duty-tile-note">{% if alarm_end %}heraf {{ alarm_end }} under {{ alarm_below }} · {% endif %}foreløbigt</span>
       </div>
@@ -45,7 +45,7 @@
     </div>
     <p class="muted duty-firm-note">
       <strong>Bundne vagter</strong>: de næste {{ outlook_days }} dage kan en vagt ikke afmeldes, kun sælges, så tallet om {{ outlook_days }} dage er det sikre bud.
-      <strong>Foreløbigt</strong>: vagter længere ude kan afmeldes frit, så tallet {{ end|date:"j. F" }}, hvor kalenderen slutter, kan nå at ændre sig – og står stiplet.
+      <strong>Foreløbigt</strong>: vagter længere ude kan afmeldes frit, så tallet om {{ end_days }} dage, hvor kalenderen slutter, kan nå at ændre sig – og står stiplet.
     </p>
 
     <section class="card" aria-labelledby="dist-title">
@@ -74,15 +74,15 @@
 
     <section class="card" aria-labelledby="low-title">
       <h2 id="low-title">Lav saldo nu</h2>
-      <p class="muted">Beboere på {{ yellow_max }} point eller derunder, og hvor prognosen bringer dem: <strong>OK</strong> er 0 point eller derover. Om {{ outlook_days }} dage er bundet; {{ end|date:"j. F" }} er foreløbigt.</p>
+      <p class="muted">Beboere på {{ yellow_max }} point eller derunder, og hvor prognosen bringer dem. Om {{ outlook_days }} dage er bundet; om {{ end_days }} dage er foreløbigt.</p>
       <div class="duty-table-scroll">
         <table class="zebra duty-table">
           <thead>
             <tr>
               <th>Beboer</th>
               <th class="num">Nu</th>
-              <th colspan="2">Om {{ outlook_days }} dage <span class="duty-th-note">bundet</span></th>
-              <th colspan="2">{{ end|date:"j. M" }} <span class="duty-th-note">foreløbigt</span></th>
+              <th class="num">Om {{ outlook_days }} dage <span class="duty-th-note">bundet</span></th>
+              <th class="num">Om {{ end_days }} dage <span class="duty-th-note">foreløbigt</span></th>
               <th class="col-spark">Prognose</th>
               <th>Næste vagt</th>
             </tr>
@@ -93,14 +93,12 @@
                 <td><a href="{% url 'kitchen:resident' row.resident.pk %}">{{ row.resident.full_name }}</a></td>
                 <td class="num"><strong class="zone-{{ row.zone }}">{{ row.balance }}</strong></td>
                 <td class="num"><span class="zone-{{ row.soon_zone }}">{{ row.soon }}</span></td>
-                <td>{% include "kitchen/_verdict.html" with fine=row.soon_fine zone=row.soon_zone tentative=False %}</td>
                 <td class="num"><span class="zone-{{ row.end_zone }} is-tentative">{{ row.end_balance }}</span></td>
-                <td>{% include "kitchen/_verdict.html" with fine=row.end_fine zone=row.end_zone tentative=True %}</td>
                 <td class="col-spark">{% include "kitchen/_sparkline.html" with spark=row.spark %}</td>
                 <td>{% if row.next_shift %}{{ row.next_shift|date:"D j. M" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
               </tr>
             {% empty %}
-              <tr><td colspan="8" class="muted">Ingen beboere med lav saldo.</td></tr>
+              <tr><td colspan="6" class="muted">Ingen beboere med lav saldo.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -109,7 +107,7 @@
 
     <section class="card" aria-labelledby="all-title">
       <h2 id="all-title">Alle beboere</h2>
-      <p class="muted">Lavest saldo først. I prognosen er stregen fuldt optrukket de næste {{ outlook_days }} dage og stiplet derefter, frem til {{ end|date:"j. F" }}, hvor kalenderen slutter.</p>
+      <p class="muted">Lavest saldo først. I prognosen er stregen fuldt optrukket de næste {{ outlook_days }} dage og stiplet derefter, frem til kalenderens slutning om {{ end_days }} dage.</p>
       <div class="duty-table-scroll">
         <table class="zebra duty-table">
           <thead>
@@ -118,7 +116,7 @@
               <th class="num">Nu</th>
               <th class="col-spark">Prognose</th>
               <th class="num">Om {{ outlook_days }} dage <span class="duty-th-note">bundet</span></th>
-              <th class="num">{{ end|date:"j. M" }} <span class="duty-th-note">foreløbigt</span></th>
+              <th class="num">Om {{ end_days }} dage <span class="duty-th-note">foreløbigt</span></th>
               <th class="num">Vagter</th>
               <th>Næste vagt</th>
             </tr>
