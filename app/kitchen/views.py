@@ -427,6 +427,9 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
     free = shift.free_spots()
     overridable = sum(a.spots - 1 for a in assignments if a.resident_id != resident.pk)
     open_for_enrolment = not shift.is_disabled and not shift.has_started
+    # Køkkengruppen may put anyone on or take anyone off until the points are handed out.
+    can_assign = is_admin and not shift.is_disabled and not shift.completed_at
+    year, month = active_period()
     return render(
         request,
         "kitchen/shift.html",
@@ -439,6 +442,15 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "can_enroll": open_for_enrolment and free + overridable > 0,
             "max_spots": free + overridable,
             "is_admin": is_admin,
+            "can_assign": can_assign,
+            "can_remove": is_admin and not shift.completed_at,
+            "assignable": (
+                Resident.objects.filter(residencies__year=year, residencies__month=month).order_by(
+                    "first_name", "last_name"
+                )
+                if can_assign and free
+                else []
+            ),
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
@@ -499,6 +511,36 @@ def buy(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 
 
 # --- administration -------------------------------------------------------------------------------
+
+
+@require_POST
+@role_required(*ADMIN_ROLES)
+def admin_add(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    shift = get_object_or_404(KitchenShift, pk=pk)
+    resident = Resident.objects.filter(pk=_int(request.POST.get("resident"), 0)).first()
+    if resident is None:
+        messages.error(request, "Vælg en beboer.")
+        return redirect("kitchen:shift", pk=pk)
+    spots = _int(request.POST.get("spots"), 1)
+    _attempt(
+        request,
+        lambda: services.admin_enroll(shift, resident, spots, current_resident(request)),
+        f"{resident.full_name} er skrevet på vagten.",
+    )
+    return redirect("kitchen:shift", pk=pk)
+
+
+@require_POST
+@role_required(*ADMIN_ROLES)
+def admin_remove(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    assignment = get_object_or_404(KitchenAssignment.objects.select_related("resident"), pk=pk)
+    name = assignment.resident.full_name
+    _attempt(
+        request,
+        lambda: services.admin_unenroll(assignment, current_resident(request)),
+        f"{name} er fjernet fra vagten.",
+    )
+    return redirect("kitchen:shift", pk=assignment.shift_id)
 
 
 @require_POST

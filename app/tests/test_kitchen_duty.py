@@ -256,6 +256,51 @@ def test_absence_fine_can_be_adjusted_and_window_is_seven_days(make_resident: Ca
         services.mark_absent(KitchenAssignment.objects.get(shift=old), None, admin)
 
 
+def test_kitchen_group_puts_residents_on_and_takes_them_off_a_shift(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    resident = make_resident(email="r@gahk.dk", first_name="Rasmus")
+    other = make_resident(email="o@gahk.dk")
+    for r in (officer, resident, other):
+        _live_here(r)
+    shift = _shift(datetime.timedelta(days=3), spots=2)  # inside the binding 30 days
+    client = Client()
+
+    client.force_login(resident)  # a resident cannot do it for others
+    assert (
+        client.post(reverse("kitchen:admin_add", args=[shift.pk]), {"resident": other.pk}).status_code == 403
+    )
+
+    client.force_login(officer)
+    page = client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    assert "Skriv en beboer på" in page and f'value="{resident.pk}"' in page
+    client.post(reverse("kitchen:admin_add", args=[shift.pk]), {"resident": resident.pk, "spots": "2"})
+    added = KitchenAssignment.objects.get(shift=shift)
+    assert (added.resident, added.spots, added.self_enrolled_at) == (resident, 2, None)
+    note = Notification.objects.get(recipient=resident)
+    assert note.title == "Du er skrevet på en køkkenvagt" and note.url == reverse(
+        "kitchen:shift", args=[shift.pk]
+    )
+    # Full now: only free spots, never taken over from a holder of several.
+    client.post(reverse("kitchen:admin_add", args=[shift.pk]), {"resident": other.pk})
+    assert list(KitchenAssignment.objects.filter(shift=shift)) == [added]
+
+    client.force_login(resident)  # inside 30 days a resident cannot drop it, nor remove it this way
+    assert client.post(reverse("kitchen:admin_remove", args=[added.pk])).status_code == 403
+    client.force_login(officer)
+    client.post(reverse("kitchen:admin_remove", args=[added.pk]))
+    assert not KitchenAssignment.objects.filter(shift=shift).exists()
+    assert Notification.objects.filter(recipient=resident, title="Du er fjernet fra en køkkenvagt").exists()
+
+    # Once the points are handed out, it is a case for absence or a manual entry.
+    services.admin_enroll(shift, other, 1, officer)
+    _end(shift)
+    services.complete_shift(shift)
+    with pytest.raises(services.ShiftError):
+        services.admin_unenroll(KitchenAssignment.objects.get(shift=shift), officer)
+    with pytest.raises(services.ShiftError):
+        services.admin_enroll(shift, resident, 1, officer)
+
+
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:
     client = Client()
     client.force_login(make_resident())
