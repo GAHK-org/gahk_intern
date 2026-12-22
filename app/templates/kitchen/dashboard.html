@@ -85,7 +85,7 @@
               <th class="num">Om {{ outlook_days }} dage <span class="duty-th-note">bundet</span></th>
               <th class="num">Om {{ end_days }} dage <span class="duty-th-note">foreløbigt</span></th>
               <th class="col-spark">Prognose</th>
-              <th>Næste vagt</th>
+              <th class="col-next">Næste vagt</th>
             </tr>
           </thead>
           <tbody>
@@ -96,7 +96,7 @@
                 <td class="num"><span class="zone-{{ row.soon_zone }}">{{ row.soon }}</span></td>
                 <td class="num"><span class="zone-{{ row.end_zone }} is-tentative">{{ row.end_balance }}</span></td>
                 <td class="col-spark">{% include "kitchen/_sparkline.html" with spark=row.spark %}</td>
-                <td>{% if row.next_shift %}{{ row.next_shift|date:"D j. M" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
+                <td class="col-next">{% if row.next_shift %}{{ row.next_shift|date:"D j. M" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
               </tr>
             {% empty %}
               <tr><td colspan="6" class="muted">Ingen beboere med lav saldo.</td></tr>
@@ -118,8 +118,8 @@
               <th class="col-spark">Prognose</th>
               <th class="num">Om {{ outlook_days }} dage <span class="duty-th-note">bundet</span></th>
               <th class="num">Om {{ end_days }} dage <span class="duty-th-note">foreløbigt</span></th>
-              <th class="num">Vagter</th>
-              <th>Næste vagt</th>
+              <th class="num col-count">Vagter</th>
+              <th class="col-next">Næste vagt</th>
             </tr>
           </thead>
           <tbody>
@@ -130,8 +130,8 @@
                 <td class="col-spark">{% include "kitchen/_sparkline.html" with spark=row.spark %}</td>
                 <td class="num"><span class="zone-{{ row.soon_zone }}">{{ row.soon }}</span></td>
                 <td class="num"><span class="zone-{{ row.end_zone }} is-tentative">{{ row.end_balance }}</span></td>
-                <td class="num">{% if row.shift_count %}{{ row.shift_count }} <span class="muted">(+{{ row.shift_points }})</span>{% else %}<span class="muted">0</span>{% endif %}</td>
-                <td>{% if row.next_shift %}{{ row.next_shift|date:"D j. M" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
+                <td class="num col-count">{% if row.shift_count %}{{ row.shift_count }} <span class="muted">(+{{ row.shift_points }})</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+                <td class="col-next">{% if row.next_shift %}{{ row.next_shift|date:"D j. M" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
               </tr>
             {% empty %}
               <tr><td colspan="7" class="muted">Ingen beboere på denne måneds alumneliste.</td></tr>
