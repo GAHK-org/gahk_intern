@@ -20,6 +20,8 @@ from core.job_directories import (
 
 APP = Path(__file__).resolve().parent.parent
 
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="no flock on Windows, so no sweep")
+
 
 def test_a_job_directory_is_removed_when_the_job_ends(tmp_path: Path) -> None:
     with job_directory("photo-album-video", root=tmp_path) as directory:
@@ -46,6 +48,7 @@ def test_the_sweep_leaves_a_directory_a_running_job_holds(tmp_path: Path) -> Non
         assert (directory / "source.mov").exists()
 
 
+@posix_only
 def test_the_sweep_removes_what_a_killed_job_left(tmp_path: Path) -> None:
     """The case it exists for: a job SIGKILLed (OOM killer, hard time limit) mid-encode."""
     ready = tmp_path / "ready"
@@ -85,6 +88,7 @@ def test_the_sweep_removes_what_a_killed_job_left(tmp_path: Path) -> None:
     assert not left.exists()
 
 
+@posix_only
 def test_the_sweep_removes_an_unheld_directory_however_new(tmp_path: Path) -> None:
     """Its lock is free only once its owner is gone, which is all the sweep needs to know."""
     directory = tmp_path / f"{PREFIX}gahkflix-abc"
@@ -95,6 +99,7 @@ def test_the_sweep_removes_an_unheld_directory_however_new(tmp_path: Path) -> No
     assert not directory.exists()
 
 
+@posix_only
 @pytest.mark.parametrize("name", [f"{STAGING_PREFIX}abc", f"{PREFIX}photo-album-import-abc"])
 def test_a_directory_without_a_lock_is_removed_only_once_it_is_old(tmp_path: Path, name: str) -> None:
     """A staging directory (killed between mkdtemp and rename), or a job directory whose lock file

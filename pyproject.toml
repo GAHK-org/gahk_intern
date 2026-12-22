@@ -80,8 +80,11 @@ package = false
 # Type checking. Run from the repo root as `mypy app` (see `task typecheck`); django-stubs resolves the
 # ORM's dynamic attributes so annotations added for ANN are actually verified. Migrations (generated)
 # and tests are excluded. Pragmatic baseline — tighten (disallow_untyped_defs, strict) incrementally.
+# Checked as Linux, where it runs, also on a Windows dev machine: POSIX-only modules (fcntl, SIGUSR1)
+# then type-check, and the Windows fallbacks beside them are the unchecked branches.
 [tool.mypy]
 python_version = "3.13"
+platform = "linux"
 plugins = ["mypy_django_plugin.main"]
 mypy_path = "app"
 namespace_packages = true
