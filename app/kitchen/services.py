@@ -35,6 +35,7 @@ REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
 ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
+SALE_MESSAGE_MAX = 250  # KitchenAssignment.sale_message
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on
 # needs nothing else.
@@ -425,7 +426,12 @@ def unenroll(assignment: KitchenAssignment) -> None:
 
 
 @transaction.atomic
-def put_for_sale(assignment: KitchenAssignment, bonus: int) -> None:
+def put_for_sale(assignment: KitchenAssignment, bonus: int, message: str = "") -> None:
+    """`message` is the seller's optional reason, on one line: other residents see it with the offer
+    and in the notification."""
+    message = " ".join(message.split())
+    if len(message) > SALE_MESSAGE_MAX:
+        raise ShiftError(f"Beskeden må højst være {SALE_MESSAGE_MAX} tegn.")
     assignment = KitchenAssignment.objects.select_for_update().select_related("shift").get(pk=assignment.pk)
     if assignment.shift.has_started:
         raise ShiftError("Vagten er allerede startet.")
@@ -436,7 +442,8 @@ def put_for_sale(assignment: KitchenAssignment, bonus: int) -> None:
     assignment.for_sale = True
     assignment.sale_bonus = bonus
     assignment.put_for_sale_at = current_datetime()
-    assignment.save(update_fields=["for_sale", "sale_bonus", "put_for_sale_at", "updated_at"])
+    assignment.sale_message = message
+    assignment.save(update_fields=["for_sale", "sale_bonus", "put_for_sale_at", "sale_message", "updated_at"])
     notify_for_sale(assignment)
 
 
@@ -445,7 +452,8 @@ def cancel_sale(assignment: KitchenAssignment) -> None:
     assignment.for_sale = False
     assignment.sale_bonus = 0
     assignment.put_for_sale_at = None
-    assignment.save(update_fields=["for_sale", "sale_bonus", "put_for_sale_at", "updated_at"])
+    assignment.sale_message = ""
+    assignment.save(update_fields=["for_sale", "sale_bonus", "put_for_sale_at", "sale_message", "updated_at"])
 
 
 @transaction.atomic
@@ -471,6 +479,7 @@ def buy(assignment: KitchenAssignment, buyer: Resident) -> None:
         assignment.for_sale = False
         assignment.sale_bonus = 0
         assignment.put_for_sale_at = None
+        assignment.sale_message = ""
         # A bought shift is never in the regret window, or the buyer could keep the bonus and drop it.
         assignment.self_enrolled_at = None
         assignment.save()
@@ -738,12 +747,18 @@ def notify_for_sale(assignment: KitchenAssignment, *, background: bool = True) -
     shift = assignment.shift
     if shift.starts_at - current_datetime() > datetime.timedelta(days=7):
         return
-    bonus = f" (+{assignment.sale_bonus} ekstra point)" if assignment.sale_bonus else ""
+    body = _shift_line(shift)
+    if assignment.sale_bonus:
+        body += f" (+{assignment.sale_bonus} ekstra point)"
+    if assignment.sale_message:
+        body += f": „{assignment.sale_message}“"
+        if len(body) > 300:  # Notification.body; notify() would cut the closing quote off
+            body = body[:298] + "…“"
     notifications.notify(
         _current_resident_ids(),
         category=categories.KITCHEN,
         title="Køkkenvagt til salg",
-        body=f"{_shift_line(shift)}{bonus}",
+        body=body,
         url=MARKET_URL,
         # Nobody can buy it once it has started.
         expires_at=shift.starts_at,

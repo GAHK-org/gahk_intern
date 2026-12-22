@@ -3052,6 +3052,9 @@
   .duty-person-actions, .duty-person-own { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   .duty-person-own { margin-top:12px; }
   .duty-person-own > p { flex-basis:100%; margin:0; }
+  .duty-person-own > .duty-sell { flex-basis:100%; }
+  .duty-sale-message { margin:8px 0 0; padding:6px 10px; border-left:3px solid var(--brass); border-radius:0 6px 6px 0;
+    background:var(--warn-bg); color:var(--brass-ink); font-size:14px; overflow-wrap:anywhere; }
   .duty-person-actions form, .duty-person-own form { margin:0; }
   /* "Udeblevet…" opens the fine form under the whole row, in red; pressed while it is open. */
   .duty-person-actions .btn-danger[aria-expanded="true"] { background:#f0d7d3; border-color:var(--neg); }
@@ -3100,6 +3103,7 @@
   .duty-offer-main:hover .duty-offer-what { text-decoration:underline; }
   .duty-offer-when { font-size:12px; opacity:.8; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .duty-offer-what { font-size:13.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-offer-note { font-size:12px; font-style:italic; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .duty-seats { flex:none; display:flex; align-items:center; gap:3px; padding:0 8px; }
   .duty-seat { width:9px; height:9px; border:1.5px solid currentColor; border-radius:50%; }
   .duty-seat.is-taken { background:currentColor; }

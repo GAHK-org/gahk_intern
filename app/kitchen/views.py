@@ -291,6 +291,7 @@ def _offers(resident_id: int, now: datetime.datetime) -> list[dict]:
                 "mine": a.resident_id == resident_id,
                 "points": a.spots * a.shift.points_per_spot_total,
                 "bonus": a.sale_bonus,
+                "message": a.sale_message,
                 "seats": [True] * a.spots,
             }
         )
@@ -492,6 +493,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "assignable": _assignable_residents() if can_assign and free else [],
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
+            "sale_message_max": services.SALE_MESSAGE_MAX,
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
             "regret_minutes": services.REGRET_WINDOW.seconds // 60,
         },
@@ -528,7 +530,8 @@ def unenroll(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 def sell(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     assignment = _own_assignment(request, pk)
     bonus = _int(request.POST.get("bonus"))
-    _attempt(request, lambda: services.put_for_sale(assignment, bonus), "Vagten er sat til salg.")
+    message = request.POST.get("message", "")
+    _attempt(request, lambda: services.put_for_sale(assignment, bonus, message), "Vagten er sat til salg.")
     return redirect("kitchen:shift", pk=assignment.shift_id)
 
 

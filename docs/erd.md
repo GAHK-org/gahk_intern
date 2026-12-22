@@ -843,6 +843,7 @@ erDiagram
         bool for_sale
         int sale_bonus
         datetime put_for_sale_at
+        string sale_message
         datetime self_enrolled_at
         int awarded_points
         bool is_absent
@@ -1937,6 +1938,7 @@ erDiagram
         bool for_sale
         int sale_bonus
         datetime put_for_sale_at
+        string sale_message
         datetime self_enrolled_at
         int awarded_points
         bool is_absent

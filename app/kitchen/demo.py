@@ -27,8 +27,8 @@ some waiting to construct:
     trade with extra points, and manual entries by Køkkengruppen;
   * on the plan: a free spot within 24 hours (red) and one within 72 hours (light red), a lone
     holder of a two-spot evening, a resident holding both spots of one (the other spot can be taken
-    over), shifts for sale (one with extra points, one more than a week out, so it was never
-    announced), a shift with bonus points, special shifts with several spots, cancelled shifts (the
+    over), shifts for sale (one with extra points, two with a message, one more than a week out, so
+    it was never announced), a shift with bonus points, special shifts with several spots, cancelled shifts (the
     Christmas closure and a kitchen being painted);
   * beboer@ with a fresh sign-up still inside the regret window, and a shift of theirs for sale;
   * the history pages: completed shifts, unmanned ones and a cancelled one.
@@ -583,13 +583,19 @@ def _plan_ahead(
         ),
         None,
     )
-    for chosen, extra in ((mine, 0), (week[0] if week else None, 2), (later[0] if later else None, 1)):
+    sales = (
+        (mine, 0, "Jeg skal til lægen."),
+        (week[0] if week else None, 2, ""),
+        (later[0] if later else None, 1, "Mine forældre kommer på besøg den weekend."),
+    )
+    for chosen, extra, message in sales:
         if chosen:
-            _for_sale(chosen, extra if services.SALE_BONUS_ENABLED else 0, now)
+            _for_sale(chosen, extra if services.SALE_BONUS_ENABLED else 0, message, now)
 
 
-def _for_sale(assignment: KitchenAssignment, extra: int, now: datetime.datetime) -> None:
+def _for_sale(assignment: KitchenAssignment, extra: int, message: str, now: datetime.datetime) -> None:
     assignment.for_sale = True
     assignment.sale_bonus = extra
+    assignment.sale_message = message
     assignment.put_for_sale_at = now - datetime.timedelta(hours=5)
-    assignment.save(update_fields=["for_sale", "sale_bonus", "put_for_sale_at"])
+    assignment.save(update_fields=["for_sale", "sale_bonus", "sale_message", "put_for_sale_at"])

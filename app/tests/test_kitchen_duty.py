@@ -774,6 +774,49 @@ def test_shift_for_sale_more_than_a_week_ahead_is_not_announced(make_resident: C
     assert not Notification.objects.exists()
 
 
+def test_seller_s_message_is_shown_with_the_offer_and_in_the_notification(make_resident: Callable) -> None:
+    seller = make_resident(email="s@gahk.dk", first_name="Sigrid")
+    buyer = make_resident(email="b@gahk.dk")
+    _live_here(seller)
+    _live_here(buyer)
+    shift = _shift(datetime.timedelta(days=2))
+    services.enroll(shift, seller)
+    assignment = KitchenAssignment.objects.get(shift=shift)
+    client = Client()
+    client.force_login(seller)
+    sell = reverse("kitchen:sell", args=[assignment.pk])
+
+    client.post(sell, {"message": "x" * 251})
+    assert not KitchenAssignment.objects.get(pk=assignment.pk).for_sale
+    assert not Notification.objects.exists()
+
+    client.post(sell, {"message": "  Jeg skal\r\n til lægen  "})
+    assignment.refresh_from_db()
+    assert (assignment.for_sale, assignment.sale_message) == (True, "Jeg skal til lægen")
+    assert Notification.objects.get().body.endswith(": „Jeg skal til lægen“")
+
+    client.force_login(buyer)
+    for page in (reverse("kitchen:shift", args=[shift.pk]), reverse("kitchen:market")):
+        assert "„Jeg skal til lægen“" in client.get(page).content.decode()
+
+    services.cancel_sale(assignment)
+    assert KitchenAssignment.objects.get(pk=assignment.pk).sale_message == ""
+    services.put_for_sale(assignment, 0, "Igen")
+    services.buy(assignment, buyer)
+    assert KitchenAssignment.objects.get(pk=assignment.pk).sale_message == ""
+
+
+def test_a_long_sale_message_is_cut_with_its_quote_closed(make_resident: Callable) -> None:
+    seller, other = make_resident(email="s@gahk.dk"), make_resident(email="b@gahk.dk")
+    _live_here(seller)
+    _live_here(other)
+    shift = _shift(datetime.timedelta(days=2), description="Julefrokost " * 8)
+    services.enroll(shift, seller)
+    services.put_for_sale(KitchenAssignment.objects.get(shift=shift), 0, "y" * 250)
+    body = Notification.objects.get().body
+    assert len(body) == 300 and body.endswith("y…“")
+
+
 def test_unmanned_shifts_notify_everyone_within_a_day_and_the_negative_within_three(
     make_resident: Callable,
 ) -> None:

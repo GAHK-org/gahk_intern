@@ -19,7 +19,7 @@
       {% elif slot %}
         <a href="{% url 'kitchen:shift' shift.pk %}"
            class="duty-slot{% if slot.mine %} is-mine{% endif %}{% if slot.a.for_sale %} is-sale{% endif %}{% if slot.a.is_absent %} is-absent{% endif %}"
-           title="{{ slot.a.resident.full_name }}{% if slot.a.for_sale %} — til salg{% endif %}">
+           title="{{ slot.a.resident.full_name }}{% if slot.a.for_sale %} — til salg{% if slot.a.sale_message %}: „{{ slot.a.sale_message }}“{% endif %}{% endif %}">
           <span class="duty-name">{{ slot.a.resident.first_name }}</span>
           <span class="duty-pts">{{ shift.points_per_spot_total }}</span>
         </a>

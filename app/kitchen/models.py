@@ -85,6 +85,8 @@ class KitchenAssignment(models.Model):
     # Extra points (0..3) the seller pays the buyer on top of the shift itself.
     sale_bonus = models.PositiveSmallIntegerField(default=0)
     put_for_sale_at = models.DateTimeField(null=True, blank=True)
+    # The seller's optional reason ("Jeg skal til lægen"), shown with the offer and in its notification.
+    sale_message = models.CharField(max_length=250, blank=True)
     # Set only when the resident signed up themselves; drives the short regret window.
     self_enrolled_at = models.DateTimeField(null=True, blank=True)
     awarded_points = models.IntegerField(default=0)

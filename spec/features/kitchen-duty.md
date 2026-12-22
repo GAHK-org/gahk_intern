@@ -105,6 +105,8 @@ If a resident has signed up for a shift, but they for some reason wish not to ta
 
 The price is the initial amount of awarded points for the shift. Optionally, the seller may offer up to 3 of their own points in addition if they deem it necessary. These points are subtracted from their account if the shift is traded. This option is switched off for now (services.SALE_BONUS_ENABLED); everything behind it is kept, so it can be switched back on.
 
+The seller may also write a short message, up to 250 characters, e.g. why they sell ("Jeg skal til lægen"). It is kept on one line and shown under the seller on the shift page, under the offer on the market page (cut off with an ellipsis; the whole text is in its tooltip, as in the calendar slot's), and after the shift in the for-sale notification. It goes when the shift is sold or taken off the market; to change it, take the shift off the market and put it up again.
+
 
 ### Rules page
 A page at /koekkenvagter/rules (linked as "Regler" from the market page) explains the rules for residents: the monthly charge and the zones, the standard week with its points and spots, taking, regretting and unenrolling, multi-spot shifts, selling, absence and notifications, and the calendar's colours. Its numbers come from the code's own constants, so it says what the code does.
