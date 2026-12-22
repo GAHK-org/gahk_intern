@@ -10,7 +10,8 @@ Usage:
 
 Safety: refuses to run when DEBUG is off unless --force is given, so it can never wipe a prod DB
 by accident. --fresh deletes the demo-managed tables (everything below) inside one transaction, and
-empties the audit trail, whose made-up history (audit.demo) is written last.
+empties the audit trail, whose made-up history (audit.demo) is written last. Once the new data is
+in, it also removes the previous seed's photo album and GAHKFlix files (WIPED_STORAGE_PREFIXES).
 
 Deterministic logins (all password `demo1234`):
     admin@gahk.dk      superuser (all access)
@@ -28,10 +29,14 @@ from datetime import date, timedelta
 from io import BytesIO
 
 from django.conf import settings
+from django.contrib.auth.hashers import make_password
 from django.core.files.base import ContentFile
+from django.core.files.storage import Storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, models, transaction
 from django.utils import timezone
+from storages.backends.s3 import S3Storage
+from storages.utils import clean_name
 
 from admissions.models import Application
 from ak.models import AkEntry, AkMonthlyCharge
@@ -60,6 +65,7 @@ from gahkflix.models import ChangeRequest as GahkflixRequest
 from gahkflix.models import Series as GahkflixSeries
 from gahkflix.models import Tag as GahkflixTag
 from gahkflix.models import Video as GahkflixVideo
+from gahkflix.storage import get_video_storage
 from notifications.demo import seed as seed_notifications
 from notifications.models import Notification, NotificationPreference, NotificationSettings
 from oelkaelder.models import (
@@ -74,7 +80,9 @@ from opslagstavle.demo import seed as seed_opslagstavle
 from opslagstavle.demo import seed_embeds as seed_opslagstavle_embeds
 from opslagstavle.models import Notice, NoticeComment, NoticeReaction
 from photo_album.demo import seed as seed_photo_album
+from photo_album.management.commands.delete_photo_album import _keys_under
 from photo_album.models import Album, Media
+from photo_album.storage import get_photo_album_storage
 from regnskab.models import AlumneregningSend, EconomicLedgerEntry
 from reparationer.demo import seed as seed_reparationer
 from reparationer.models import RepairComment, RepairImage, RepairTask
@@ -98,6 +106,17 @@ from stats.models import DailyVisitCount, PageViewDay
 from .seed_rooms import build_rooms
 
 DEMO_PASSWORD = "demo1234"  # noqa: S105 — public demo credential, not a secret
+
+# Where the photo album and GAHKFlix keep their files: prefixes of their own, every file in them owned
+# by a row the wipe deletes. Deleting those rows removes no file (a service does that, not the model),
+# so without clearing these each reseed left the previous run's photos and films in the bucket. They
+# are emptied whole, which is right because a dev bucket serves this one database and nothing else.
+WIPED_STORAGE_PREFIXES = (
+    (get_photo_album_storage, ("photo-album", "photo-album-imports", "photo-album-zips")),
+    (get_video_storage, ("gahkflix",)),
+)
+# The most keys one S3 DeleteObjects request takes.
+DELETE_BATCH = 1000
 SEED = 1908  # the year GAHK was founded — any fixed value works, we just want reproducibility
 
 # Non-privileged chore groups (no site role) mixed in with the privileged ones from WORKGROUP_ROLE.
@@ -230,6 +249,9 @@ class Command(BaseCommand):
         self.now = timezone.now()
         today = timezone.localdate()
         self.year, self.month = today.year, today.month
+        # One hash for everyone: PBKDF2 takes about a second per hash, a minute of every seed.
+        self.password = make_password(DEMO_PASSWORD)
+        self.stale_files: list[tuple[Storage, list[str]]] = []
 
         with transaction.atomic():
             # Loading demo data is nobody's action: not one audit event per row.
@@ -238,6 +260,8 @@ class Command(BaseCommand):
             # Then, on purpose and audited, the weeks of history before today, for the audit page.
             seed_audit_trail(residents, self.now, self.rng, cms_history)
 
+        # Only once the new data is in: a seed that fails leaves the old rows, so their files stay.
+        self._remove_stale_files()
         self._report(residents)
 
     def _seed_data(self, opts: dict) -> list[Resident]:
@@ -277,6 +301,14 @@ class Command(BaseCommand):
 
     # ---------------------------------------------------------------- wipe
     def _wipe(self) -> None:
+        # Listed before the seed stores its own files under the same prefixes, removed after it.
+        self.stale_files = [
+            (storage, keys)
+            for get_storage, prefixes in WIPED_STORAGE_PREFIXES
+            for storage in [get_storage()]
+            for prefix in prefixes
+            if (keys := _keys_under(storage, prefix))
+        ]
         for model in WIPE_ORDER:
             if model is Album:
                 # A sub-album PROTECTs its parent, so the tree is cleared from the leaves up.
@@ -297,6 +329,25 @@ class Command(BaseCommand):
             )
             cursor.execute("SET CONSTRAINTS ALL DEFERRED")
         self.stdout.write("  wiped existing demo data")
+
+    def _remove_stale_files(self) -> None:
+        failed = 0
+        for storage, keys in self.stale_files:
+            try:
+                if isinstance(storage, S3Storage):
+                    # In batches: a request per file would add seconds to every seed.
+                    for start in range(0, len(keys), DELETE_BATCH):
+                        batch = keys[start : start + DELETE_BATCH]
+                        objects = [{"Key": storage._normalize_name(clean_name(key))} for key in batch]
+                        response = storage.bucket.delete_objects(Delete={"Objects": objects, "Quiet": True})
+                        failed += len(response.get("Errors", []))
+                else:
+                    for key in keys:
+                        storage.delete(key)
+            except Exception:  # the seed itself is done; stray files are not worth failing it
+                failed += len(keys)
+        if failed:
+            self.stdout.write(f"  could not remove {failed} of the previous seed's files (see audit_media)")
 
     # ------------------------------------------------------------- lookups
     def _seed_rooms(self) -> list[Room]:
@@ -393,7 +444,7 @@ class Command(BaseCommand):
             ),
             **extra,
         )
-        r.set_password(DEMO_PASSWORD)
+        r.password = self.password
         r.save()
         return r
 
@@ -502,7 +553,7 @@ class Command(BaseCommand):
             study=self.rng.choice([r.study for r in residents if r.study] or [""]),
             economic_account_number=4201 + account_number,
         )
-        newcomer.set_password(DEMO_PASSWORD)
+        newcomer.password = self.password
         newcomer.save()
 
         this_month = Residency.objects.filter(year=self.year, month=self.month)
