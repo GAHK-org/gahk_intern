@@ -133,3 +133,17 @@ def test_a_new_worker_process_sweeps(monkeypatch: pytest.MonkeyPatch) -> None:
     worker_process_init.send(sender=None)
 
     assert swept == [True]
+
+
+def test_production_refuses_to_start_on_windows(settings: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the sweep removes nothing, a production server must not start at all (core.E010)."""
+    from core.checks import check_production_platform
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    settings.DEBUG = True  # type: ignore[attr-defined]
+    assert check_production_platform(None) == []  # a Windows dev machine
+    settings.DEBUG = False  # type: ignore[attr-defined]
+    assert [message.id for message in check_production_platform(None)] == ["core.E010"]
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert check_production_platform(None) == []

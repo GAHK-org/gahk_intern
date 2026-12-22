@@ -5,6 +5,7 @@ get any wrong and Django starts, pages render, and nothing is logged.
 
   E001-E006  the VAPID key pair (Web Push)
   E007-E009  the media URL/prefix invariants (see the second block, and core/storage.py)
+  E010       production on Windows (the third block, and core/job_directories.py)
   W001       the mail outbox bypassed (the last block, and core/mail.py)
 
 VAPID lives in core because the keys are shared by every feature that pushes (Den Hurtige and
@@ -33,6 +34,7 @@ Checked, in order of how easy each is to get wrong:
 
 import base64
 import binascii
+import sys
 from collections.abc import Sequence
 
 from cryptography.hazmat.primitives import serialization
@@ -240,6 +242,32 @@ def check_media_storage_prefix(
             hint='Set "location": "media" in STORAGES["default"]["OPTIONS"], or omit the key and '
             "let core.storage.MediaS3Storage default it.",
             id="core.E009",
+        )
+    ]
+
+
+# --- Production on Windows (core.E010) ----------------------------------------------------------------
+#
+# Windows is for local development only. The worker jobs' safeguards rest on POSIX there is no
+# stand-in for: core.job_directories finds what a killed job left by its flock, so on Windows it
+# removes nothing, and core.job_progress's watchdog stops a stuck job with SIGUSR1, which Windows
+# lacks. Neither would say so — the disk fills with killed encodes, a stuck job runs to its hard
+# limit — so production refuses to start there instead.
+
+
+def check_production_platform(
+    app_configs: Sequence[AppConfig] | None, **kwargs: object
+) -> list[CheckMessage]:
+    """Production is DEBUG off (DEPLOY.md requires DJANGO_DEBUG=0), and it must not be on Windows."""
+    if sys.platform != "win32" or settings.DEBUG:
+        return []
+    return [
+        Error(
+            "DJANGO_DEBUG=0 (production) on Windows: killed worker jobs' temporary files would never "
+            "be removed, and the watchdog could not stop a stuck job.",
+            hint="Run production in the Linux containers (Dockerfile, docker-compose.prod.yml). On a "
+            "Windows dev machine, leave DJANGO_DEBUG at 1.",
+            id="core.E010",
         )
     ]
 
