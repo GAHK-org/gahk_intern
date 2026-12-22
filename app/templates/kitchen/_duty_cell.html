@@ -1,3 +1,5 @@
 <td class="duty-cell{% if shift.is_disabled %} is-disabled{% endif %}">
+  {% comment %} Only on a phone, where the sheet has no column heads. {% endcomment %}
+  <span class="duty-time">{{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }}</span>
   {% include "kitchen/_duty_slots.html" %}
 </td>

@@ -2897,18 +2897,26 @@
   .duty-legend { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 0 auto; }
   .duty-legend .duty-slot { flex:none; min-height:0; padding:3px 9px; font-size:12px; font-weight:600;
     pointer-events:none; }
+  .duty-legend .duty-name { padding:0; }
 
 
   /* Scrolls with the page. .main is overflow:auto, which would capture the sticky header, so the
-     duty pages release it; only narrow screens get a sideways scroller (and lose the sticky head). */
-  .duty-page .main { overflow:visible; }
+     duty pages release it (min-width:0, or the sheet's width would widen the page). A narrower screen
+     gets a sideways scroller, which captures the head, so there it is not sticky; it is positioned to
+     hold the slots' .sr-only text, which otherwise escapes it. A phone gets days instead of columns:
+     "Køkkenvagter on a phone" below. */
+  .duty-page .main { overflow:visible; min-width:0; }
   .duty-scroll { border:1px solid var(--border-strong); border-radius:var(--radius);
     background:var(--surface); box-shadow:var(--shadow-sm); }
-  @media (max-width: 1100px) { .duty-scroll { overflow-x:auto; } }
   .duty-grid { width:100%; min-width:760px; border-collapse:separate; border-spacing:0; font-size:13px; }
   .duty-grid thead th { position:sticky; top:60px; z-index:2; background:var(--green); color:#fff;
     font-size:12.5px; font-weight:600; letter-spacing:.02em; padding:9px 8px; text-align:center;
     white-space:nowrap; }
+  @media (max-width: 1100px) {
+    .duty-scroll { position:relative; overflow-x:auto; }
+    .duty-grid thead th { position:static; }
+  }
+  .duty-time { display:none; }
   /* Each column is one kind of shift at one time of day: a firm line and room either side of it keep
      neighbouring times apart, while the spots of one shift stay close together inside a cell. */
   .duty-grid thead th + th { border-left:2px solid rgb(255 255 255 / .32); }
@@ -2927,7 +2935,7 @@
      they draw one unbroken line; the end cells close it. */
   .duty-grid tr.is-today > * { border-top:2px solid var(--brass); border-bottom:2px solid var(--brass);
     padding-top:3px; padding-bottom:4px; }  /* the frame's 3px extra height, given back */
-  .duty-grid tr.is-today > :first-child { border-left:2px solid var(--brass) !important; }
+  @media (min-width: 701px) { .duty-grid tr.is-today > :first-child { border-left:2px solid var(--brass) !important; } }
   .duty-grid tr.is-today > :last-child { border-right:2px solid var(--brass); }
   .duty-grid tr:target > * { background:var(--green-050); }
   .duty-grid tr.duty-month > th { padding:10px 12px 6px; text-align:left; font-size:14px; font-weight:700;
@@ -2976,6 +2984,7 @@
   .duty-slot.is-empty.is-assignable { cursor:pointer; }
   .duty-slot.is-assignable .duty-name { color:var(--muted); font-weight:500; visibility:hidden; }
   .duty-slot.is-assignable:hover .duty-name, .duty-slot.is-assignable:focus-visible .duty-name { visibility:visible; }
+  @media (hover: none) { .duty-slot.is-assignable .duty-name { visibility:visible; } }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
     background:repeating-linear-gradient(135deg, var(--warn-bg) 0 6px, var(--green-100) 6px 12px); }
@@ -3006,7 +3015,8 @@
   .rules-shift .duty-seats { color:var(--green); padding:0 6px 0 0; }
   @media (max-width: 640px) {
     .rules-week, .rules-week tbody, .rules-week tr, .rules-week th, .rules-week td { display:block; }
-    .rules-week tr { margin-bottom:10px; } .rules-week td { margin-top:4px; }
+    .rules-week tr { margin-bottom:10px; } .rules-week td { margin-top:4px; padding:0; }
+    .rules-shift-text { flex:1; }
   }
   .rules-legend { margin:0; }
   .rules-legend .duty-cancelled { display:inline-block; padding:3px 12px; }
@@ -3021,8 +3031,8 @@
   .duty-shift-facts { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:16px 0 0; }
   .duty-shift-facts > div { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-2); padding:8px 12px; }
   .duty-shift-facts dt { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); }
-  .duty-shift-facts dd { margin:2px 0 0; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
-  .duty-shift-facts dd small { font-size:12px; font-weight:600; color:var(--muted); }
+  .duty-shift-facts dd { margin:2px 0 0; font-size:20px; line-height:1.25; font-weight:700; font-variant-numeric:tabular-nums; }
+  .duty-shift-facts dd small { display:inline-block; white-space:nowrap; font-size:12px; font-weight:600; color:var(--muted); }
   .duty-shift-facts .is-free { border-color:var(--green); background:var(--green-050); color:var(--green-700); }
   .duty-shift-take { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
 
@@ -3068,10 +3078,10 @@
 
   /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
      The next 90 days as slot-like rows, the rest as a quiet list. */
-  .duty-admin { display:grid; gap:16px; align-items:start; margin-bottom:16px; }
+  .duty-admin { display:grid; grid-template-columns:minmax(0, 1fr); gap:16px; align-items:start; margin-bottom:16px; }
   @media (min-width: 900px) { .duty-admin { grid-template-columns:minmax(0, 26rem) minmax(0, 1fr); } }
   .duty-admin > .card { margin:0; }
-  .duty-specials { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+  .duty-specials { display:grid; grid-template-columns:minmax(0, 1fr); gap:6px; margin:0; padding:0; list-style:none; }
   .duty-specials-row { display:flex; align-items:stretch; min-height:44px; border:1px solid var(--border-strong);
     border-radius:8px; overflow:hidden; background:var(--surface); color:var(--ink); text-decoration:none; }
   .duty-specials-row:hover { border-color:var(--green); }
@@ -3241,7 +3251,7 @@
   .duty-dist-seg.is-alarm { background:var(--zone-alarm); color:#fff; }
   .duty-dist-note { margin:12px 0 0; font-size:13px; }
 
-  .duty-table-scroll { overflow-x:auto; }
+  .duty-table-scroll { position:relative; overflow-x:auto; }
   .duty-table { width:100%; border-collapse:collapse; font-size:14px; }
   .duty-table th, .duty-table td { padding:6px 10px; text-align:left; vertical-align:middle; white-space:nowrap; }
   .duty-table .num { text-align:right; font-variant-numeric:tabular-nums; }
@@ -3285,6 +3295,83 @@
   .chip-alarm.is-tentative { color:var(--zone-alarm, #8E1B1B); }
   .zone-alarm.is-tentative { background:transparent; color:var(--zone-alarm); border:1px dashed var(--zone-alarm); }
   .spark-line.is-tentative { stroke-dasharray:3 2.5; }
+
+  .duty-ledger { width:100%; border-collapse:collapse; }
+  .duty-ledger th, .duty-ledger td { padding:6px; text-align:left; }
+  .duty-ledger tr { border-bottom:1px solid var(--border); }
+
+  /* ---- Køkkenvagter on a phone ----
+     The sheet's columns do not fit, but a day never has more than a morning, a midday and an evening:
+     each day becomes one row with those side by side, each under its own time (the weekend's differ),
+     two spots stacked, and special shifts on a line below. The tables fold each row to two lines. */
+  @media (max-width: 700px) {
+    .duty-head .duty-legend { margin-left:0; }
+
+    .duty-scroll { overflow:hidden; }
+    .duty-grid { min-width:0; }
+    .duty-grid, .duty-grid tbody { display:block; }
+    .duty-grid thead { display:none; }
+    .duty-grid tr { display:grid; grid-template-columns:2.9rem repeat(3, minmax(0, 1fr)); gap:0 5px;
+      padding:6px 8px 7px; border-bottom:1px solid var(--border); }
+    .duty-grid tbody tr:last-child { border-bottom:0; }
+    .duty-grid tbody tr[class] > *, .duty-grid tbody tr > * { padding:0 !important; border:0 !important; }
+    .duty-grid tr.is-weekend { background:var(--sunken); }
+    .duty-grid tr.is-today { padding:4px 6px 5px; border:2px solid var(--brass); }
+    .duty-grid tr:target { background:var(--green-050); }
+    .duty-grid td.duty-na, .duty-extra:not(:has(.duty-special)) { display:none; }
+    .duty-grid tbody tr > .duty-date { width:auto; padding-top:15px !important; line-height:1.3; }
+    .duty-date .duty-wd { display:block; width:auto; font-size:12px; }
+    .duty-time { display:block; font-size:10.5px; line-height:15px; color:var(--muted); white-space:nowrap;
+      font-variant-numeric:tabular-nums; }
+    .duty-cell .duty-slots { flex-direction:column; }
+    .duty-cell .duty-slot { flex:none; width:100%; min-height:32px; }
+    .duty-cell .duty-name { align-self:center; padding:4px 2px 4px 6px; }
+    .duty-cell .duty-pts { min-width:20px; padding:0 3px; }
+    .duty-cell .duty-cancelled { min-height:32px; }
+    .duty-extra { grid-column:2 / -1; width:auto; margin-top:6px; }
+    .duty-special > summary { min-height:34px; }
+    .duty-special-body .duty-slot { min-height:32px; }
+
+    .duty-grid tr.duty-month, .duty-grid tr.duty-ruler, .duty-grid tr.duty-more { display:block; }
+    .duty-grid tr.duty-month { padding:9px 10px 6px; background:var(--green-050); }
+    .duty-grid tr.duty-month > th { display:block; }
+    .duty-grid tr.duty-ruler { padding:4px 10px; border-top:2px dashed var(--brass); background:var(--warn-bg); }
+    .duty-ruler > td { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 12px; }
+    .duty-ruler span { padding:0; float:none !important; }
+    .duty-grid tr.duty-more { padding:14px; }
+    .duty-more > td { display:block; }
+
+    .duty-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+    .duty-tile:first-child { grid-column:1 / -1; }
+
+    /* Name and the three balances; under them the next shift and how many are coming. */
+    .duty-table, .duty-table thead, .duty-table tbody { display:block; }
+    .duty-table tr { display:grid; grid-template-columns:minmax(0, 1fr) 2.6rem 4rem 4.2rem; align-items:center;
+      gap:2px 4px; padding:7px 4px; }
+    .duty-table th, .duty-table td { padding:0; white-space:normal; }
+    .duty-table th { align-self:end; font-size:12px; line-height:1.25; }
+    .duty-table .col-spark, .duty-table th.col-next, .duty-table th.col-count { display:none; }
+    .duty-table td.col-next { grid-area:2 / 1 / auto / 3; font-size:12px; color:var(--muted); }
+    .duty-table td.col-next::before { content:"Næste vagt: "; }
+    .duty-table td.col-count { grid-area:2 / 3 / auto / -1; font-size:12px; }
+    .duty-table td.col-count::before { content:"Vagter: "; color:var(--muted); }
+    .duty-table td[colspan] { grid-column:1 / -1; }
+
+    /* What it was for and the amount; under them when and what kind, and the balance after it. */
+    .duty-ledger, .duty-ledger tbody { display:block; }
+    .duty-ledger thead, .duty-ledger .col-before { display:none; }
+    .duty-ledger tbody tr { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:1px 8px; padding:9px 0; }
+    .duty-ledger td { padding:0; }
+    .duty-ledger .col-text { grid-area:1 / 1 / auto / 3; overflow-wrap:anywhere; }
+    .duty-ledger .col-amount { grid-area:1 / 3; text-align:right; font-weight:700; }
+    .duty-ledger .col-date { grid-area:2 / 1; }
+    .duty-ledger .col-kind { grid-area:2 / 2; }
+    .duty-ledger .col-after { grid-area:2 / 3; text-align:right; }
+    .duty-ledger .col-after::before { content:"Saldo "; }
+    .duty-ledger .col-date, .duty-ledger .col-kind, .duty-ledger .col-after { font-size:13px; color:var(--muted);
+      font-variant-numeric:tabular-nums; }
+    .duty-ledger td[colspan] { grid-column:1 / -1; }
+  }
   /* @mentions: the rendered link (core/mentions.py) and the composer's picker (mention.ts). */
   [data-mention] { font-weight:600; color:var(--green); text-decoration:none; }
   a[data-mention]:hover { text-decoration:underline; }

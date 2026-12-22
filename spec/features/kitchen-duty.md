@@ -116,6 +116,14 @@ The market page should consist of two parts.
 At the top, one list in start order holds every shift put for sale and every free spot within the next 72 hours, in the calendar's colours (yellow for sale, green free, outlined red by how soon), each with its seats as dots, its points in the points box (and a seller's bonus beside it) and a button to take it over from its seller ("Overtag") or to take it ("Tag").
 Last, the calendar view, allowing signing up for shifts in the greater future.
 
+### On a phone
+No kitchen page scrolls sideways. Up to 700 px wide:
+- The calendar (and the history page) is one row per day instead of columns: morning, midday and evening side by side, each under its own time, two spots stacked, and special shifts on a line below.
+- Account entries fold to two lines: the text and the amount, then the date, the kind and the balance after. The balance before is left out.
+- The overview's tables fold to the name with the three balances, then the next shift and the number of shifts. The small forecast curves are left out.
+
+Between that and a full screen the calendar scrolls sideways inside its own box. On a touch screen "Skriv på" is always visible, as there is no hover.
+
 
 ## Notifications
 Sent under the notification category Køkkenvagter, so each resident chooses in-app, push and vibration on the notification settings page. A notification disappears when the shift it is about has started.
