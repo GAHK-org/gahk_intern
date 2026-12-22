@@ -431,7 +431,7 @@ def put_for_sale(assignment: KitchenAssignment, bonus: int, message: str = "") -
     and in the notification."""
     message = " ".join(message.split())
     if len(message) > SALE_MESSAGE_MAX:
-        raise ShiftError(f"Beskeden må højst være {SALE_MESSAGE_MAX} tegn.")
+        raise ShiftError(f"Årsagen må højst være {SALE_MESSAGE_MAX} tegn.")
     assignment = KitchenAssignment.objects.select_for_update().select_related("shift").get(pk=assignment.pk)
     if assignment.shift.has_started:
         raise ShiftError("Vagten er allerede startet.")
