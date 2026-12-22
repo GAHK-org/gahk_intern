@@ -31,6 +31,7 @@ PENDING_APPS = {
     "den_hurtige",
     "events",
     "gahkflix",
+    "kitchen",
     "notifications",
     "oelkaelder",
     "opslagstavle",
