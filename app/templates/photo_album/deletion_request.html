@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Anmodning om sletning | Fotoalbum{% endblock %}
+{% block content %}
+{% comment %}One request to delete an item of a locked album (photo_album.deletion_requests): what, who asked
+and why, the decisions so far, and Godkend/Afvis or Træk tilbage for whoever may.{% endcomment %}
+<section class="album-detail deletion-request">
+	<header class="album-heading">
+		<div>
+			<nav class="album-breadcrumbs" aria-label="Albumsti"><a class="album-back" href="{% url 'photo_album:index' %}">Fotoalbum</a>{% if is_approver %}<a class="album-back" href="{% url 'photo_album:approvals' %}">Godkend</a>{% endif %}</nav>
+			<h1>Anmodning om sletning</h1>
+			<p class="album-subtitle">Fra {{ media.album.display_path|join:" › " }} i {{ media.album.folder }} · <span class="chip{% if change.state == 'rejected' or change.state == 'expired' %} chip-neg{% else %} chip-brass{% endif %}">{{ change.get_state_display }}</span></p>
+		</div>
+	</header>
+	<div class="card deletion-request-card">
+		{% if show_picture %}<a href="{% url 'photo_album:detail' media.album_id %}?media={{ media.pk }}"><img class="deletion-request-picture" src="{{ media.thumbnail.url }}" alt="{{ media.title }}"></a>{% endif %}
+		<div>
+			<p><strong>{{ media.title }}</strong> <span class="muted">· uploadet af {{ media.requested_by.full_name }}, {{ media.added_at|date:"j. F Y" }}</span></p>
+			<p>{{ change.requested_by.full_name }} bad om at få det slettet {{ change.created_at|date:"j. F Y, H:i" }}{% if change.is_open %}. Anmodningen udløber {{ change.expires_at|date:"j. F" }}, hvis ingen tager stilling til den{% endif %}.</p>
+			<blockquote class="deletion-request-reason">{{ change.reason|linebreaksbr }}</blockquote>
+			{% if votes %}<ul class="deletion-request-votes">{% for vote in votes %}<li>{% if vote.approve %}Godkendt{% else %}Afvist{% endif %} af {{ vote.voter.full_name }}, {{ vote.created_at|date:"j. F" }}{% if vote.comment %}: “{{ vote.comment }}”{% endif %}</li>{% endfor %}</ul>{% endif %}
+			{% if change.is_open and missing %}<p class="muted">Venter på godkendelse fra {% for group in missing %}{% if not forloop.first %}{% if forloop.last %} og {% else %}, {% endif %}{% endif %}{{ group.label }}{% endfor %}.</p>{% endif %}
+			{% if change.state == "approved" %}<p>Mediet er lagt i papirkurven{% if change.decided_at %} {{ change.decided_at|date:"j. F" }}{% endif %}, hvor Fotogruppen kan gendanne det i 30 dage. Derefter slettes det helt.</p>{% endif %}
+			{% if change.note and change.state != "rejected" %}<p class="muted">{{ change.note }}</p>{% endif %}
+			{% if can_decide %}
+			<form method="post" action="{% url 'photo_album:deletion_vote' change.pk %}" class="deletion-request-form">
+				{% csrf_token %}
+				<label for="deletion-comment">{{ form.comment.label }}</label>
+				<input type="text" id="deletion-comment" name="comment" maxlength="255" placeholder="Fx hvorfor den er afvist">
+				<div class="approval-buttons">
+					<button class="btn" type="submit" name="decision" value="approve" onclick="return confirm('Mediet lægges i papirkurven, hvor det kan gendannes i 30 dage. Godkend sletningen?');">Godkend</button>
+					<button class="btn-link-danger" type="submit" name="decision" value="reject">Afvis</button>
+				</div>
+			</form>
+			{% endif %}
+			{% if can_withdraw %}
+			<form method="post" action="{% url 'photo_album:deletion_withdraw' change.pk %}">
+				{% csrf_token %}
+				<button class="btn-link" type="submit">Træk anmodningen tilbage</button>
+			</form>
+			{% endif %}
+		</div>
+	</div>
+</section>
+{% endblock %}
