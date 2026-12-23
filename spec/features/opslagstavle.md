@@ -216,6 +216,17 @@ the post or comment it is on, and only when it is new. Comment notifications lin
 - A reply to a comment that was deleted meanwhile is kept as a top-level comment, with a notice.
 - The same threads, rows and rules apply to comments on begivenheder.
 
+## Audit trail
+
+- Posting, editing and deleting a post, pinning and unpinning it, posting and deleting a comment,
+  replying to one, and uploading a picture are in the audit trail (audit-trail.md), with what the
+  post or comment said before and after. A reply names the comment it answers; deleting a comment
+  records its replies going with it. A moderator deleting somebody's post is recorded as the moderator's doing.
+- An edit saved without a change records nothing; the "Redigeret" stamp is the event's own time.
+- The nightly sweep of unused uploads is one event, by nobody, with how many pictures it removed.
+- Left out: reactions, on posts and comments alike (as everywhere), and which post a picture belongs to, which follows the post's
+  text and is recorded there.
+
 ## Decisions and rejected alternatives
 
 Each of these is something a future contributor will reasonably want to "improve". They were

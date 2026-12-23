@@ -41,6 +41,7 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.urls import reverse
 
+from audit import trail
 from core.clock import current_datetime
 from core.files import delete_attached_files
 
@@ -140,8 +141,13 @@ class EventQuerySet(models.QuerySet["Event"]):
 
         Attached images go with the rows through the post_delete receiver below — which is a signal
         precisely because this is a bulk delete and never calls Model.delete().
+
+        One audit event for the whole sweep, by nobody, with how many events went; a sweep that
+        found nothing records nothing (it runs on every page load of the list and the calendar).
         """
-        deleted, _ = self.expired(now).delete()
+        with trail.event("events.event.purged", actor=None, only_if_changed=True) as event:
+            deleted, per_model = self.expired(now).delete()
+            event.details["count"] = per_model.get(Event._meta.label, 0)
         return deleted
 
 
