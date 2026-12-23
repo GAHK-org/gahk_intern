@@ -15,7 +15,8 @@ Each kind of result is a section, in this order:
   number. They link to their profile.
 - **Opslagstavlen**: posts, using the board's own search (Danish word forms, parts of compound
   words, the author's name). The result shows the words around the match.
-- **Begivenheder**: events that are not over yet, by title, description or place.
+- **Begivenheder**: events by title, description or place. Coming ones first, then held ones,
+  newest first (open events are kept after they are held).
 - **Fotoalbum**: albums by name, tag or year.
 - **GAHKFlix**: published films, using GAHKFlix's own search.
 - **Reparationer**: tickets by title, place, description or reporter. Open tickets come first,
