@@ -1,0 +1,74 @@
+name: CodeQL
+
+# Replaces GitHub's CodeQL "default setup", which can only scan pull requests into the default
+# branch (main). Here CodeQL runs where changes are made and reviewed, and once a week on what runs
+# in production:
+#
+#   pull_request into dev  The PR's new alerts show on it while it is under review.
+#   push to dev            Gives those pull requests a dev analysis to compare against, and lets the
+#                          weekly run tell which main alerts are already fixed on dev.
+#   schedule (weekly)      Scans main (a schedule always runs on the default branch). Then the
+#                          autofix job asks Copilot Autofix for a fix to each alert that is open on
+#                          main and still open on dev, and opens one pull request into dev with them
+#                          (.github/scripts/codeql-autofix.sh).
+#
+# Release pull requests (dev -> main) are not scanned: dev already was.
+#
+# The default setup must be turned off (Settings -> Code security -> CodeQL analysis), or GitHub
+# rejects this workflow's results. The categories match the default setup's, so the existing
+# alerts carry over.
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  schedule:
+    - cron: "23 4 * * 1"  # Mondays 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # upload the results
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  autofix:
+    needs: analyze
+    if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write          # the branch, and Autofix's commits on it
+      security-events: write   # ask for and commit autofixes
+      pull-requests: write
+      actions: write           # dispatch branch-policy.yml
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fix main's alerts in a pull request into dev
+        run: bash .github/scripts/codeql-autofix.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
