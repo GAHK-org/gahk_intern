@@ -44,7 +44,9 @@ function newToken(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function renewTokens(root: ParentNode): void {
+/** New send tokens for the forms under `root`: they may now send something NEW. Exported for a send
+ *  made with fetch() rather than htmx (Den Hurtige's reply from the composer, feed.ts). */
+export function renewTokens(root: ParentNode): void {
   for (const input of root.querySelectorAll<HTMLInputElement>("input[data-send-token]")) input.value = newToken();
 }
 
@@ -53,7 +55,8 @@ function pressed(form: HTMLFormElement, submitter: HTMLElement | null | undefine
   return submitter ?? form.querySelector<HTMLElement>('button[type="submit"], button:not([type]), input[type="submit"]');
 }
 
-function busy(button: HTMLElement | null, on: boolean): void {
+/** The busy ring on the pressed button (data-sending, styles.css). Exported with renewTokens. */
+export function busy(button: HTMLElement | null, on: boolean): void {
   if (!button) return;
   button.toggleAttribute("data-sending", on);
   if (on) button.setAttribute("aria-busy", "true");

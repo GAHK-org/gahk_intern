@@ -93,3 +93,24 @@ def test_a_reaction_is_a_write(client: Client, make_resident: Callable[..., Resi
         response = client.post(url, {"emoji": "👍"}, headers={"HX-Request": "true"})
         assert response.status_code == 200, url
         assert COOKIE in response.cookies, url
+
+
+def test_a_reaction_on_a_den_hurtige_reply_is_a_write(
+    client: Client, make_resident: Callable[..., Resident]
+) -> None:
+    """Like every reaction (core.back_navigation): pressed by the reader, shown on the thread."""
+    from den_hurtige.models import QuickComment, QuickPost
+
+    me = make_resident(email="a@gahk.dk")
+    client.force_login(me)
+    post = QuickPost.objects.create(author=me, content="Kaffe?")
+    reply = QuickComment.objects.create(post=post, author=me, content="Ja tak")
+
+    response = client.post(
+        reverse("den_hurtige:toggle_reply_reaction", args=[reply.pk]),
+        {"emoji": "👍"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.status_code == 200
+    assert COOKIE in response.cookies
