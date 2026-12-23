@@ -11,6 +11,7 @@
     <div class="head-actions">
       <a class="btn btn-secondary" href="#historik">Historik</a>
       <a class="btn btn-secondary" href="#planlagt">Planlagte opgaver</a>
+      <a class="btn btn-secondary" href="{% url 'siteadmin:worker_schedule_calendar' %}">Kalender</a>
     </div>
   </div>
 
@@ -178,7 +179,7 @@
   <section class="card-flat jobs-section" id="planlagt">
     <div class="card-head">
       <h2>Planlagte opgaver ({{ schedules|length }})</h2>
-      <span class="muted text-sm">sendes af Beat</span>
+      <span class="muted text-sm">sendes af Beat · <a href="{% url 'siteadmin:worker_schedule_calendar' %}">Vis som kalender</a></span>
     </div>
     <div class="overflow-x-auto">
       <table class="zebra jobs-table">
