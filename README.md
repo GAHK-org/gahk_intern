@@ -18,6 +18,13 @@ tilpasse databasen eller andre indstillinger. SeaweedFS
 erstatter lokalt Hetzner Object Storage til uploads; `task s3:console` viser adressen på dets
 filbrowser. `task db:up` starter derudover MariaDB, som kun bruges til ETL fra det gamle site.
 
+Mails sendes aldrig ud lokalt: `task dev` og `task dev:local` sender alle mails (nulstilling af
+kodeord, velkomstmails, alumneregninger m.m.) til [Mailpit](https://mailpit.axllent.org/), der
+viser dem på http://localhost:8025 (`task mail` viser adressen). Det gælder også selvom `app/.env`
+har rigtige SMTP-indstillinger. Er port 8025 eller 1025 optaget af noget andet, så vælg andre med
+`MAILPIT_UI_PORT` / `MAILPIT_SMTP_PORT` i shellen, f.eks. `MAILPIT_UI_PORT=8026 task dev`.
+Produktion (`docker-compose.prod.yml`) er uændret.
+
 `task seed` genererer deterministisk demo-data (beboere, værelser, AK, ølkælder,
 ansøgninger, opslagstavlen m.m.), så nye udviklere ser en udfyldt side med det samme. Kommandoen
 kan køres igen når som helst (`--fresh` rydder først). Logins (kodeord `demo1234`):
