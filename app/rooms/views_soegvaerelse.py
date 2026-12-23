@@ -170,8 +170,15 @@ def soeg(request: HttpRequest) -> HttpResponse:
         except (KeyError, ValueError):
             messages.error(request, "Udfyld måneder korrekt.")
             return render(request, "soegvaerelse/apply.html", ctx)
-        orlov_months = int(request.POST.get("orlov_months") or 0)
-        room_ids = [int(r) for r in request.POST.getlist("priority") if r]
+        try:
+            orlov_months = int(request.POST.get("orlov_months") or 0)
+            room_ids = [int(r) for r in request.POST.getlist("priority") if r]
+        except ValueError:
+            messages.error(request, "Ugyldig værdi")
+            return render(request, "soegvaerelse/apply.html", ctx)
+        if set(room_ids) - {room.id for room in offered_rooms}:
+            messages.error(request, "Ugyldig værdi")
+            return render(request, "soegvaerelse/apply.html", ctx)
         if not room_ids:
             messages.error(request, "Vælg mindst én prioritet.")
             return render(request, "soegvaerelse/apply.html", ctx)
