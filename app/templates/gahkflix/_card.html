@@ -5,11 +5,12 @@
   <span class="flix-card-img">
     {% if thumb %}<img src="{{ thumb }}" alt="" loading="lazy" decoding="async">{% else %}<span class="flix-card-blank" aria-hidden="true">{{ video.title|slice:":1"|upper }}</span>{% endif %}
     <span class="flix-card-badge is-premiere">Premiere</span>
-    <span class="flix-card-label">
-      <span class="flix-card-title">{{ video.title }}</span>
-      {% if video.series %}<span class="flix-card-meta">{{ video.series.title }}{% if video.episode_label %} · {{ video.episode_label }}{% endif %}</span>{% endif %}
-      <span class="flix-card-premiere">{{ video.premiere_label }}</span>
-    </span>
+  </span>
+  {# Under the picture, not on it: on a phone the card is too low for the badge, the title and the whole moment ("4. december 2026 kl. 20.00") all on top of the picture. #}
+  <span class="flix-card-label">
+    <span class="flix-card-title">{{ video.title }}</span>
+    {% if video.series %}<span class="flix-card-meta">{{ video.series.title }}{% if video.episode_label %} · {{ video.episode_label }}{% endif %}</span>{% endif %}
+    <span class="flix-card-premiere">{{ video.premiere_label }}</span>
   </span>
 {% if openable %}</a>{% else %}</div>{% endif %}
 {% else %}

@@ -10,7 +10,7 @@ body.flix, .flix-embed {
   --flix-line: #3a3a3a;
   --flix-ink: #e5e5e5;
   --flix-muted: #a3a3a3;
-  --flix-faint: #737373;
+  --flix-faint: #8f8f8f; /* 5.7:1 on --flix-bg; it was #737373 (3.9:1) */
   --flix-red-dark: #b20710;  /* --flix-red itself is a site token (styles.css :root) */
 }
 body.flix {
@@ -121,14 +121,15 @@ body.flix {
 /* --- Hero -------------------------------------------------------------------------------------- */
 .flix-hero { position: relative; min-height: min(56.25vw, 88vh); display: flex; align-items: flex-end; padding: 120px var(--flix-gutter) min(13vw, 160px); isolation: isolate; }
 .flix-hero-img { position: absolute; inset: 0; z-index: -2; background: #000 center 20% / cover no-repeat; }
-.flix-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(77deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.35) 45%, rgba(0,0,0,0) 70%), linear-gradient(0deg, var(--flix-bg) 0%, rgba(20,20,20,0) 32%); }
+.flix-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(77deg, rgba(0,0,0,.85) 0%, rgba(0,0,0,.5) 45%, rgba(0,0,0,0) 75%), linear-gradient(0deg, var(--flix-bg) 0%, rgba(20,20,20,.55) 30%, rgba(20,20,20,0) 60%); }
+/* The scrim and the text shadows above keep the meta line ("2026 · 25 sek", "6 visninger") readable on bright artwork. */
 .flix-hero-body { max-width: min(640px, 92vw); }
-.flix-hero-kicker { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 700; letter-spacing: .25em; color: #ddd; text-transform: uppercase; }
+.flix-hero-kicker { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 700; letter-spacing: .25em; color: #fff; text-transform: uppercase; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
 .flix-hero-kicker b { color: var(--flix-red); font-family: "Bebas Neue", Impact, "Arial Narrow Bold", sans-serif; font-size: 22px; letter-spacing: .02em; }
 .flix-hero-title { font-size: clamp(30px, 5.2vw, 72px); font-weight: 800; line-height: 1.02; text-shadow: 2px 2px 8px rgba(0,0,0,.45); text-wrap: balance; }
-.flix-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; font-size: 15px; color: #d2d2d2; }
+.flix-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; font-size: 15px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 10px rgba(0,0,0,.6); }
 .flix-hero-meta .flix-match { color: #46d369; font-weight: 700; }
-.flix-hero-desc { margin: 14px 0 0; font-size: clamp(14px, 1.25vw, 19px); line-height: 1.45; text-shadow: 2px 2px 4px rgba(0,0,0,.45); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.flix-hero-desc { margin: 14px 0 0; font-size: clamp(14px, 1.25vw, 19px); line-height: 1.45; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 10px rgba(0,0,0,.6); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .flix-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .flix-hero-empty { padding: 160px var(--flix-gutter) 80px; text-align: center; }
 .flix-hero-empty h1 { font-size: clamp(28px, 4vw, 52px); font-weight: 800; }
@@ -207,7 +208,9 @@ a.flix-chip:hover { border-color: #fff; }
 /* An upcoming premiere: listed, not opened — but a link for its uploader and the administrators. */
 div.flix-card.is-upcoming, div.flix-episode.is-upcoming { cursor: default; }
 .flix-card-badge.is-premiere { background: #fff; color: #141414; }
-.flix-card-premiere { display: block; margin-top: 3px; font-size: 12px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flix-card-premiere { display: block; margin-top: 3px; font-size: 12px; font-weight: 700; color: #fff; }
+/* An upcoming card's title and moment sit under its picture (_card.html), where the moment may wrap. */
+.flix-card.is-upcoming > .flix-card-label { position: static; padding: 6px 2px 0; background: none; }
 div.flix-episode.is-upcoming:hover { background: none; }
 .flix-banner-note { margin: 0 var(--flix-gutter) 16px; padding: 12px 16px; border-radius: 4px; background: #2b2410; border: 1px solid #5b4a10; color: #f1dc8f; font-size: 14px; }
 
@@ -263,8 +266,15 @@ body.flix-play, body.flix-player-open { overflow: hidden; background: #000; }
 .flix-player-top { position: absolute; inset: 0 0 auto 0; display: flex; align-items: center; gap: 16px; padding: 18px 22px 40px; background: linear-gradient(180deg, rgba(0,0,0,.75), rgba(0,0,0,0)); transition: opacity .4s; pointer-events: none; }
 .flix-player-top > * { pointer-events: auto; }
 .flix-player-top h1 { min-width: 0; font-size: clamp(15px, 1.6vw, 22px); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flix-player-top h1 small { color: var(--flix-muted); font-weight: 400; margin-left: 8px; }
+.flix-player-top h1 small { color: var(--flix-muted); font-weight: 400; margin-left: 4px; }
 .flix-player-top h1 small:empty { display: none; }
+/* On a phone an episode's own name goes first, on its own line, with the series and its number
+   ("Gangen · S1:A2") small under it: on one line the name was the part cut off. */
+@media (max-width: 600px) {
+  .flix-player-top h1:has(small:not(:empty)) { display: flex; flex-direction: column; }
+  .flix-player-top h1:has(small:not(:empty)) small { order: -1; margin: 0; color: #fff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .flix-player-top h1:has(small:not(:empty)) span { font-size: 12px; font-weight: 400; color: #d2d2d2; overflow: hidden; text-overflow: ellipsis; }
+}
 .flix-player.is-idle .flix-player-top, .flix-player.is-idle .flix-controls { opacity: 0; pointer-events: none; }
 .flix-player.is-idle .flix-player-top > * { pointer-events: none; }
 .flix-player.is-idle { cursor: none; }
