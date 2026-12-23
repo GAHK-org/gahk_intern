@@ -13,7 +13,8 @@
 
   <form method="post" class="card-flat card-pad board-compose" id="js-md-editor"
         action="{% if notice %}{% url 'opslagstavle:edit' notice.pk %}{% else %}{% url 'opslagstavle:create' %}{% endif %}"
-        data-upload-url="{% url 'opslagstavle:upload_image' %}">
+        data-upload-url="{% url 'opslagstavle:upload_image' %}"
+        data-embedded-url="{% url 'opslagstavle:embedded' %}">
     {% csrf_token %}{% send_token %}
     {% if form.non_field_errors %}
       <div class="errorlist">{{ form.non_field_errors }}</div>
@@ -49,6 +50,11 @@
 
       <div class="md-panel md-panel-write">
         {% comment %}
+          The body is written in the visual editor (frontend/src/post-editor.ts), which goes above
+          this toolbar, or as Markdown in the textarea, with this toolbar. This toolbar and everything marked
+          data-post-editor-source is for the Markdown and hidden while the visual editor shows; the
+          body is Markdown either way.
+
           Buttons are wired by frontend/src/opslagstavle.ts. type="button" on every one of them —
           without it they submit the form, which is a genuinely confusing way to lose a draft.
         {% endcomment %}
@@ -65,11 +71,11 @@
             <span class="sr-only">Indsæt billede</span>
             <input type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,.heic,.heif" hidden data-md-image>
           </label>
-          <span class="muted md-hint" data-md-status aria-live="polite"></span>
         </div>
         {{ form.body }}
+        <p class="muted md-hint" data-md-status aria-live="polite"></p>
         {% if form.body.errors %}<p class="errorlist text-sm">{{ form.body.errors|striptags }}</p>{% endif %}
-        <p class="muted text-sm mt-1">
+        <p class="muted text-sm mt-1" data-post-editor-source>
           Du kan skrive med Markdown: <code>**fed**</code>, <code>## overskrift</code>,
           <code>- punkt</code>, <code>[tekst](adresse)</code> og tabeller.
         </p>
@@ -80,7 +86,7 @@
           buttons open the pickers below the form, which put an embed in the body at the cursor; the
           toolbar's and the pickers' insertions dispatch `input`, so they count as typing.
         {% endcomment %}
-        <div class="board-embeds" id="js-embedded"
+        <div class="board-embeds" id="js-embedded" data-post-editor-source
              hx-post="{% url 'opslagstavle:embedded' %}"
              hx-trigger="input delay:500ms from:#{{ form.body.id_for_label }}"
              hx-include="#{{ form.body.id_for_label }}"

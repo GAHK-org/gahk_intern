@@ -1,6 +1,10 @@
 // Opslagstavlen's Markdown compose toolbar and image upload. No-op on every page without
 // #js-md-editor.
 //
+// The composer opens in the visual editor (post-editor.ts) unless the author chose Markdown. Whatever
+// this file puts in the body (a picture, an album, a film, the pictures an album shows) goes to that
+// editor while it shows (toEditor), and into the textarea otherwise.
+//
 // Vanilla TS rather than Alpine on purpose: this is imperative selectionStart/selectionEnd
 // arithmetic on a textarea, which is the one job Alpine's declarative model makes harder rather than
 // easier. The tab switching next to it *is* declarative, and is done with two radios and CSS — no JS
@@ -64,6 +68,12 @@ function prefixLines(area: HTMLTextAreaElement, prefix: string): void {
   area.selectionStart = lineStart;
   area.selectionEnd = end;
   insert(area, prefixed);
+}
+
+/** Hand an insertion to the visual editor (post-editor.ts) when it is the one showing; false when the
+ * textarea is, and the caller edits it as before. */
+function toEditor(area: HTMLTextAreaElement, name: "insert" | "replace", detail: Record<string, string>): boolean {
+  return !area.dispatchEvent(new CustomEvent(`post-editor:${name}`, { detail, cancelable: true }));
 }
 
 const ACTIONS: Record<string, (area: HTMLTextAreaElement) => void> = {
@@ -133,7 +143,8 @@ function init(form: HTMLElement): void {
         say(payload.error || `Upload mislykkedes (${response.status}).`);
         return;
       }
-      insert(area, `\n![${payload.alt || ""}](${payload.url})\n`);
+      const picture = `![${payload.alt || ""}](${payload.url})`;
+      if (!toEditor(area, "insert", { markdown: picture })) insert(area, `\n${picture}\n`);
       say("Billedet er indsat.");
     } catch (err) {
       console.error("opslagstavle upload:", err);
@@ -146,6 +157,7 @@ function init(form: HTMLElement): void {
  * own: the widget is drawn where it stands either way, and a blank line around it keeps the
  * Markdown readable. */
 function insertEmbed(area: HTMLTextAreaElement, markdown: string): void {
+  if (toEditor(area, "insert", { markdown })) return;
   const before = area.value.slice(0, area.selectionStart);
   const after = area.value.slice(area.selectionEnd);
   const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
@@ -163,6 +175,7 @@ function removeEmbed(area: HTMLTextAreaElement, reference: string): void {
 
 /** Point every embed of `reference` at `replacement` instead (`album:12` → `album:12/88,91`). */
 function replaceEmbed(area: HTMLTextAreaElement, reference: string, replacement: string): void {
+  if (toEditor(area, "replace", { reference, replacement })) return;
   area.value = area.value.split(`](${reference})`).join(`](${replacement})`);
   area.dispatchEvent(new Event("input", { bubbles: true }));
 }
