@@ -9,6 +9,7 @@ from pathlib import Path
 from secrets import compare_digest
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 from django.conf import settings
@@ -17,7 +18,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
 from django.core.files.base import File
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.db.models.functions import Coalesce
 from django.http import (
@@ -1045,6 +1046,9 @@ def direct_upload_sign(request: HttpRequest) -> JsonResponse:
     form = DirectUploadSignForm(request.POST)
     if not form.is_valid():
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+    if _committed_media(form.cleaned_data["ticket"], current_resident(request)) is not None:
+        # Its key is a live original now: another upload to it would replace that photo's bytes.
+        return _upload_errors(_ALREADY_COMMITTED)
     try:
         signed = direct_upload.sign(
             form.cleaned_data["ticket"],
@@ -1423,6 +1427,46 @@ def upload_begin(request: HttpRequest, pk: int) -> JsonResponse:
     return JsonResponse({"direct": True, **(upload or {})})
 
 
+_ALREADY_COMMITTED = "Filen er allerede gemt i albummet."
+
+
+def _committed_media(ticket: str, resident: Resident) -> Media | None:
+    """The item a ticket for an album upload was already committed as, if it was: its uuid is the one
+    upload_begin signed into the ticket. None for any other ticket, or one that is no good."""
+    try:
+        upload = direct_upload.load(ticket, purpose=direct_upload.MEDIA, owner=resident.pk)
+    except ValidationError:
+        return None
+    if "uuid" not in upload:
+        return None
+    return Media.objects.filter(uuid=upload["uuid"]).first()
+
+
+def _repeated_commit(media: Media, album: Album) -> JsonResponse:
+    """The answer to committing a ticket again (a retried request, a second tab): what the first
+    commit answered, and nothing done — least of all removing the original it stored."""
+    if media.album_id != album.pk:
+        return _upload_errors("Filen blev sendt til et andet album.")
+    if media.is_in_bin:
+        return _upload_errors(_ALREADY_COMMITTED, status=409)
+    warnings: list[str] = []
+    if media.sha256:
+        same = Album.objects.filter(media__sha256=media.sha256, media__deleted_at__isnull=True)
+        if also_in := list(same.exclude(pk=album.pk).distinct()):
+            paths = _album_paths(also_in)
+            warnings.append(f"{media.filename} findes også i {', '.join(sorted(paths.values()))}.")
+    return JsonResponse({"uploaded": 1, "skipped": [], "warnings": warnings}, status=201)
+
+
+def _discard(upload: dict[str, Any]) -> None:
+    """Remove an upload that is not wanted from the bucket — unless an item's original is at its key,
+    as it is when the same ticket was committed before."""
+    if Media.objects.filter(Q(uuid=upload["uuid"]) | Q(original=upload["key"])).exists():
+        logger.warning("Kept %s in the bucket: a media item's original is stored there", upload["key"])
+        return
+    direct_upload.delete(upload["key"])
+
+
 @login_required
 @require_POST
 def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
@@ -1439,16 +1483,18 @@ def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
     form = MediaUploadCommitForm(request.POST)
     if not form.is_valid():
         return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
+    resident = current_resident(request)
+    if (committed := _committed_media(form.cleaned_data["ticket"], resident)) is not None:
+        return _repeated_commit(committed, album)
     try:
         upload = direct_upload.finish(
-            form.cleaned_data["ticket"], None, purpose=direct_upload.MEDIA, owner=current_resident(request).pk
+            form.cleaned_data["ticket"], None, purpose=direct_upload.MEDIA, owner=resident.pk
         )
     except ValidationError as exc:
         return _upload_errors(*exc.messages)
     if upload["album"] != album.pk:
-        direct_upload.delete(upload["key"])
+        _discard(upload)
         return _upload_errors("Filen blev sendt til et andet album.")
-    resident = current_resident(request)
     approved = _approved_on_upload(request, album)
     announce = not approved and approvals.is_new_request(album, resident)
     skipped: list[str] = []
@@ -1458,29 +1504,34 @@ def upload_commit(request: HttpRequest, pk: int) -> JsonResponse:
         received = _Downloaded(local, name=upload["name"])
         received.content_type = content_type_for(upload["name"])
         if error := check_media_upload(received) or check_media_content(received):
-            direct_upload.delete(upload["key"])
+            _discard(upload)
             return _upload_errors(error)
         try:
-            outcome = services.store_upload(
-                album=album,
-                uploaded_file=received,
-                resident=resident,
-                title=form.cleaned_data["title"],
-                approved=approved,
-                file_modified_at=_file_modified_at(form.cleaned_data["last_modified"] or None),
-                file_time_source=FileTimeSource.UPLOAD,
-                stored=(upload["key"], UUID(upload["uuid"])),
-            )
+            with transaction.atomic():
+                outcome = services.store_upload(
+                    album=album,
+                    uploaded_file=received,
+                    resident=resident,
+                    title=form.cleaned_data["title"],
+                    approved=approved,
+                    file_modified_at=_file_modified_at(form.cleaned_data["last_modified"] or None),
+                    file_time_source=FileTimeSource.UPLOAD,
+                    stored=(upload["key"], UUID(upload["uuid"])),
+                )
         except ValueError as exc:  # locked since it was begun
-            direct_upload.delete(upload["key"])
+            _discard(upload)
             return _upload_errors(str(exc), status=409)
+        except IntegrityError:  # the same ticket committed at the same moment, and that one won
+            if (committed := Media.objects.filter(uuid=upload["uuid"]).first()) is None:
+                raise
+            return _repeated_commit(committed, album)
     stored = _noted(outcome, upload["name"], album, resident, skipped, warnings)
     if stored:
         services.settle_dates(album)  # as `upload` does
         if announce:
             notify.approval_requested(resident, album)
     else:
-        direct_upload.delete(upload["key"])
+        _discard(upload)
     return JsonResponse({"uploaded": int(stored), "skipped": skipped, "warnings": warnings}, status=201)
 
 

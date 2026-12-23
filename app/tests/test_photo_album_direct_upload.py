@@ -14,7 +14,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from photo_album import direct_upload
+from photo_album import direct_upload, views
 from photo_album.models import Album, AlbumImport, DateSource, Media, MediaStatus
 from photo_album.services import upload_media
 from photo_album.storage import PhotoAlbumS3Storage
@@ -307,6 +307,71 @@ def test_a_duplicate_sent_to_the_bucket_is_skipped_and_removed(
     assert response.json()["uploaded"] == 0
     assert "findes allerede" in response.json()["skipped"][0]
     assert Media.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_a_ticket_committed_again_answers_as_the_first_time_and_keeps_the_original(
+    client: Client, bucket: Stubber, make_resident: Callable[..., Resident], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retried commit (a second tab, a repeated request) must not take the object for a duplicate
+    of the item the first commit made of it — it is that item's original — and delete it."""
+    resident = make_resident()
+    album = Album.objects.create(folder="2004", name="Fest")
+    client.force_login(resident)
+    content = jpeg_bytes()
+    ticket, key = _begin_media(client, album, "IMG 1.JPG", len(content))
+    _arrived(bucket, key, content)
+    first = _commit(client, album, ticket)
+    assert first.status_code == 201, first.content
+    # As in production, where the bucket holds the original the duplicate test reads back.
+    monkeypatch.setattr("photo_album.services._same_bytes", lambda stored, uploaded: True)
+
+    # The stub fails the test on any request to the bucket it was not told of: no delete_object.
+    again = _commit(client, album, ticket)
+
+    assert again.status_code == 201
+    assert again.json() == first.json() == {"uploaded": 1, "skipped": [], "warnings": []}
+    assert Media.objects.get().original.name == key
+    # Nor may Uppy upload to its key again, over the photo.
+    assert _sign(client, ticket, "POST", key).status_code == 400
+    assert _sign(client, ticket, "PUT", key, "upload-2", "1").status_code == 400
+
+
+@pytest.mark.django_db
+def test_a_ticket_committed_twice_at_once_stores_one_item_and_keeps_its_original(
+    client: Client, bucket: Stubber, make_resident: Callable[..., Resident], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second of two simultaneous commits finds no item yet, reads the object and tries to store
+    it under the uuid the first just took: it answers as the first did, and deletes nothing."""
+    resident = make_resident()
+    album = Album.objects.create(folder="2004", name="Fest")
+    client.force_login(resident)
+    content = jpeg_bytes()
+    ticket, key = _begin_media(client, album, "IMG 1.JPG", len(content))
+    _arrived(bucket, key, content)
+    assert _commit(client, album, ticket).status_code == 201
+    monkeypatch.setattr(views, "_committed_media", lambda ticket, resident: None)  # not committed yet
+    _arrived(bucket, key, content)
+
+    again = _commit(client, album, ticket)  # no delete_object stubbed: the bucket fails the test on one
+
+    assert (again.status_code, again.json()["uploaded"]) == (201, 1)
+    assert Media.objects.get().original.name == key
+
+
+@pytest.mark.django_db
+def test_an_object_a_media_items_original_is_at_is_never_discarded(
+    bucket: Stubber, make_resident: Callable[..., Resident]
+) -> None:
+    album = Album.objects.create(folder="2004", name="Fest")
+    media = Media.objects.create(
+        album=album, requested_by=make_resident(), filename="IMG 1.JPG", original="photo-album/x/IMG_1.JPG"
+    )
+
+    views._discard({"uuid": str(media.uuid), "key": "photo-album/y/IMG_1.JPG"})  # its own key, by uuid
+    views._discard({"uuid": "00000000-0000-0000-0000-000000000000", "key": media.original.name})
+    bucket.add_response("delete_object", {}, {"Bucket": "test-bucket", "Key": "photo-album/z/IMG_2.JPG"})
+    views._discard({"uuid": "00000000-0000-0000-0000-000000000000", "key": "photo-album/z/IMG_2.JPG"})
 
 
 @pytest.mark.django_db

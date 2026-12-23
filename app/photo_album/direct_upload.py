@@ -181,6 +181,15 @@ def sign(
     return {"url": url, "key": upload["key"], **({"headers": headers} if headers else {})}
 
 
+def load(ticket: str, *, purpose: str, owner: int | None = None) -> dict[str, Any]:
+    """What was signed into a ticket for `purpose` (and `owner`), without asking the bucket anything.
+    Raises ValidationError as `finish` does for a ticket this server did not sign, or past TTL."""
+    upload = _load(ticket, purpose=purpose)
+    if "owner" in upload and upload["owner"] != owner:
+        raise ValidationError(_UNKNOWN)
+    return upload
+
+
 def finish(ticket: str, etags: list[str] | None, *, purpose: str, owner: int | None = None) -> dict[str, Any]:
     """Make sure the upload a ticket names is in the bucket, whole; returns what was signed into the
     ticket (`key`, `size` and the extras it was given).
@@ -190,9 +199,7 @@ def finish(ticket: str, etags: list[str] | None, *, purpose: str, owner: int | N
     `purpose` (or `owner`), past TTL, for parts the bucket does not take, and for an object of
     another size than was announced.
     """
-    upload = _load(ticket, purpose=purpose)
-    if "owner" in upload and upload["owner"] != owner:
-        raise ValidationError(_UNKNOWN)
+    upload = load(ticket, purpose=purpose, owner=owner)
     storage = _storage()
     if storage is None:
         raise ValidationError("Serveren tager ikke imod uploads direkte til lageret.")
