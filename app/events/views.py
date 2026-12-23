@@ -33,7 +33,7 @@ from core.uploads import attached_image
 from residents import birthdays as birthdays_mod
 from residents.permissions import current_resident
 
-from . import access, icalendar, live, maerkedage, services
+from . import access, agenda, icalendar, live, maerkedage, services
 from .forms import EventCommentForm, EventForm, ReactionForm
 from .models import (
     MAX_COMMENT_CHARS,
@@ -45,6 +45,8 @@ from .models import (
 )
 
 PAGE_SIZE = 20
+# The answer form's `panel` value when it is the dashboard's strip rather than the event page.
+DASHBOARD_PANEL = "forside"
 
 
 def _as_datetime(day: datetime.date) -> datetime.datetime:
@@ -516,7 +518,8 @@ def cancel(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 @require_POST
 @access.access_required
 def answer(request: HttpRequest, pk: int) -> HttpResponse:
-    """Record ja or nej, returning just the answer panel.
+    """Record ja or nej, returning just the answer panel — or the dashboard's strip, when the form
+    says it came from there (panel=forside).
 
     The deadline is checked here so the happy path never raises, and caught anyway: `set_answer` is
     the authority, and between rendering the page and pressing the button the deadline may have
@@ -532,6 +535,15 @@ def answer(request: HttpRequest, pk: int) -> HttpResponse:
             pass
         else:
             live.event_changed(event.pk)
+    if request.POST.get("panel") == DASHBOARD_PANEL:
+        # The dashboard's one-tap strip (events.agenda) swaps only itself, not the detail panel.
+        resident = current_resident(request)
+        fresh = access.visible_to(resident).prefetch_related("rsvps").get(pk=event.pk)
+        return render(
+            request,
+            "events/_agenda_rsvp.html",
+            {"strip": agenda.rsvp_strip(fresh, resident)},
+        )
     event.refresh_from_db()
     return render(request, "events/_rsvp.html", _rsvp_context(request, event))
 

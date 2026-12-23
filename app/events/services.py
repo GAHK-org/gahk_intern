@@ -119,7 +119,6 @@ def waitlist(event: Event) -> list[Rsvp]:
     return list(_committed(event))[event.capacity :]
 
 
-@transaction.atomic
 def my_state(event: Event, resident: Resident) -> str | None:
     """ "kommer" / "venteliste" / "nej" / None, from rows already prefetched.
 
@@ -140,6 +139,7 @@ def my_state(event: Event, resident: Resident) -> str | None:
     return "kommer" if any(r.pk == mine.pk for r in coming) else "venteliste"
 
 
+@transaction.atomic
 def set_answer(event_pk: int, resident: Resident, answer: str) -> RsvpOutcome:
     """Record one resident's ja or nej, and notify whoever that let in.
 
