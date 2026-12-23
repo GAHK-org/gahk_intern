@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import date
 
 import pytest
+from django.http import HttpResponse
 from django.test import Client
 from django.urls import reverse
 
@@ -722,3 +723,93 @@ def test_detail_shows_suggested_vs_submitted_orlov_to_indstilling(make_resident:
     owner_html = owner_c.get(reverse("soegvaerelse:detail", args=[app.id])).content.decode()
     assert "Orlov (kontrol)" not in owner_html
     assert "<strong>Orlov:</strong> 1 måned" in owner_html  # shown as a number of months, not a range
+
+
+def _apply(c: Client, room: Room, **fields: str) -> HttpResponse:
+    data = {"done_year": "2028", "done_month": "6", "orlov_months": "0", "priority": [str(room.id)], **fields}
+    return c.post(reverse("soegvaerelse:soeg"), data)
+
+
+@pytest.mark.django_db
+def test_negative_orlov_is_rejected_not_rewarded(make_resident: Callable) -> None:
+    """NET-36: orlov = -600 used to add 600 months lived to `a` and beat honest applicants."""
+    room = Room.objects.create(legacy_index=90, number=90, floor="stuen", side="mod gaden")
+    RoomOffer.objects.create(room=room, month=month_index(*next_period()))
+    cheat = make_resident(email="cheat@gahk.dk", move_in_date=date(2024, 8, 1))
+    c = Client()
+    c.force_login(cheat)
+
+    html = _apply(c, room, orlov_months="-600").content.decode()
+
+    assert not KvotientApplication.objects.exists()
+    assert "Orlov skal være mellem 0 og" in html
+
+
+@pytest.mark.django_db
+def test_orlov_longer_than_time_lived_is_rejected(make_resident: Callable) -> None:
+    room = Room.objects.create(legacy_index=91, number=91, floor="stuen", side="mod gaden")
+    target = month_index(*next_period())
+    RoomOffer.objects.create(room=room, month=target)
+    r = make_resident(email="long@gahk.dk", move_in_date=date(2024, 8, 1))
+    lived = target - month_index(2024, 8)
+    c = Client()
+    c.force_login(r)
+
+    _apply(c, room, orlov_months=str(lived + 1))
+    assert not KvotientApplication.objects.exists()
+
+    _apply(c, room, orlov_months=str(lived))  # the boundary is allowed
+    assert KvotientApplication.objects.get().orlov_periods.get().number_of_months == lived
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "done_year, done_month",
+    [("1900", "6"), ("9999", "6"), ("2028", "0"), ("2028", "13"), ("x", "6")],
+)
+def test_study_end_outside_the_form_range_is_rejected(
+    make_resident: Callable, done_year: str, done_month: str
+) -> None:
+    room = Room.objects.create(legacy_index=92, number=92, floor="stuen", side="mod gaden")
+    RoomOffer.objects.create(room=room, month=month_index(*next_period()))
+    r = make_resident(email="range@gahk.dk", move_in_date=date(2024, 8, 1))
+    c = Client()
+    c.force_login(r)
+
+    response = _apply(c, room, done_year=done_year, done_month=done_month)
+
+    assert response.status_code == 200  # the form again, with an error — not a 500
+    assert not KvotientApplication.objects.exists()
+
+
+@pytest.mark.django_db
+def test_study_end_before_the_move_month_cannot_shrink_the_denominator(make_resident: Callable) -> None:
+    """A past study end makes b negative; picking it so a+b+12 = 1 would give K = a*100."""
+    room = Room.objects.create(legacy_index=93, number=93, floor="stuen", side="mod gaden")
+    target = month_index(*next_period())
+    RoomOffer.objects.create(room=room, month=target)
+    r = make_resident(email="past@gahk.dk", move_in_date=date(2024, 8, 1))
+    c = Client()
+    c.force_login(r)
+
+    year, month0 = divmod(target - 1, 12)  # the month before the move month
+    html = _apply(c, room, done_year=str(year), done_month=str(month0 + 1)).content.decode()
+
+    assert not KvotientApplication.objects.exists()
+    assert "Studieslut kan ikke ligge før" in html
+
+    year, month0 = divmod(target, 12)  # the move month itself is fine (b = 0)
+    _apply(c, room, done_year=str(year), done_month=str(month0 + 1))
+    assert KvotientApplication.objects.exists()
+
+
+@pytest.mark.django_db
+def test_kvotient_preview_refuses_what_the_submit_refuses(make_resident: Callable) -> None:
+    r = make_resident(email="kvneg@gahk.dk", move_in_date=date(2024, 8, 1))
+    c = Client()
+    c.force_login(r)
+    html = c.get(
+        reverse("soegvaerelse:kvotient"), {"done_year": "2028", "done_month": "6", "orlov_months": "-600"}
+    ).content.decode()
+    assert "K =" not in html
+    assert "Orlov skal være mellem 0 og" in html
