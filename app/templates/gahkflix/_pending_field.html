@@ -1,0 +1,2 @@
+{% comment %} Under a field: the value waiting for approval (views._pending). Takes `row`. {% endcomment %}
+{% if row %}<span class="flix-pending-value"><span class="flix-state is-pending">Afventer godkendelse</span> {% if row.picture %}<img src="{{ row.after }}" alt="{{ row.label }}, afventer godkendelse">{% else %}{{ row.label }}: <strong>{{ row.after }}</strong>{% endif %}</span>{% endif %}

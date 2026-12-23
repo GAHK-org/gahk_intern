@@ -20,7 +20,7 @@
       </div>
     </div>
   </section>
-  {% if open_edit %}<p class="flix-banner-note">Der venter et forslag til ændring af serien. <a href="{% url 'gahkflix:request' open_edit.pk %}">Se forslaget</a>.</p>{% endif %}
+  {% if open_edit %}<p class="flix-banner-note">Der venter et forslag til ændring af serien; indtil det er godkendt, vises det godkendte her. <a href="{% url 'gahkflix:request' open_edit.pk %}">Se forslaget</a>.</p>{% endif %}
   {% if seasons %}
     <section class="flix-episodes" data-flix-seasons>
       <div class="flix-season-head">

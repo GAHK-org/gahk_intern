@@ -1,0 +1,37 @@
+{% comment %}
+  The open proposal for what the editor edits (views._pending): what waits for approval beside what holds
+  now, so nobody sends it again. Takes `pending`, `pending_rows` and `pending_is_mine`. The values are
+  only there for those who may read the request; anybody else is told only that one waits.
+{% endcomment %}
+{% if pending %}
+  <section class="flix-panel flix-pending" id="afventer" aria-labelledby="afventer-heading">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+      <h2 id="afventer-heading" style="margin:0">Afventer godkendelse</h2>
+      <span class="flix-state is-pending">Afventer</span>
+    </div>
+    {% if pending_rows %}
+      <p>{% if pending_is_mine %}Du{% else %}{{ pending.requested_by.full_name }}{% endif %} foreslog {{ pending.created_at|date:"j. F Y \k\l. H:i" }} {% if pending_rows|length == 1 %}ændringen{% else %}ændringerne{% endif %} herunder. De gælder først, når en anden administrator har godkendt dem; indtil da ser alle andre de godkendte værdier. Forslaget står her, til det er godkendt eller afvist (senest {{ pending.expires_at|date:"j. F" }}){% if pending_is_mine %}, så du behøver ikke sende det igen. Retter du andre felter, kommer de med i samme forslag{% endif %}.</p>
+      <table class="flix-table">
+        <thead><tr><th></th><th>Godkendt nu</th><th>Afventer godkendelse</th></tr></thead>
+        <tbody>
+          {% for row in pending_rows %}
+            <tr><th>{{ row.label }}</th>
+              {% if row.picture %}<td>{% if row.before %}<img src="{{ row.before }}" alt="{{ row.label }} nu">{% endif %}</td><td><img src="{{ row.after }}" alt="{{ row.label }}, afventer godkendelse"></td>
+              {% else %}<td style="white-space:pre-line">{{ row.before }}</td><td style="white-space:pre-line"><strong>{{ row.after }}</strong></td>{% endif %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="flix-actions">
+        <a class="flix-btn flix-btn-small flix-btn-quiet" href="{% url 'gahkflix:request' pending.pk %}">Se forslaget</a>
+        {% if pending_is_mine %}
+          <form method="post" action="{% url 'gahkflix:request_withdraw' pending.pk %}" data-flix-confirm="Træk forslaget tilbage? Intet af det bliver ændret.">{% csrf_token %}
+            <button class="flix-btn flix-btn-small flix-btn-quiet" type="submit">Træk forslaget tilbage</button>
+          </form>
+        {% endif %}
+      </div>
+    {% else %}
+      <p>{{ pending.requested_by.full_name }} har foreslået en ændring, som venter på godkendelse hos en anden administrator. Indtil den er godkendt eller afvist, kan der ikke foreslås flere ændringer.</p>
+    {% endif %}
+  </section>
+{% endif %}
