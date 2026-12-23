@@ -23,6 +23,7 @@ import random
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from io import BytesIO
+from typing import Any
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Max
@@ -52,14 +53,16 @@ MENU = [
 DEFAULT_BACKGROUND = "/public/image/upload/images/gang.jpg"
 IMAGE_CAPTION = "Gården en sommeraften"
 
-OPTAGELSE = (
-    "<p>Sådan søger du ind.</p>\n"
-    "<h2>Husleje</h2>\n"
-    "<p>Huslejen er 3.150 kr. om måneden for et værelse med eget bad, alt inklusive.</p>\n"
-    "<h2>Hvem kan bo her</h2>\n"
-    "<p>Studerende ved en videregående uddannelse i København, med mindst to år tilbage.</p>\n"
-    '<ul><li><a href="/optagelse/ansoeg">Anmod om rundvisning</a></li>'
-    '<li><a href="/optagelse/fremlej">Ansøg om fremleje</a></li></ul>'
+# The admissions page's texts as the editors change them (cms.page_types; seed_demo gives the page
+# its first texts as migration cms 0014 does): a section added to the box, then the rent and the
+# quote, so the log shows both an HTML text's diff and a plain text's before and after.
+VAERELSER = (
+    "<h2>Hvornår er der ledige værelser?</h2><p>Vi optager løbende, flest tre måneder efter sommerens "
+    "specialeafleveringer.</p>"
+)
+QUOTE = (
+    "«Valget mellem dem, der kan komme i betragtning, skal træffes under hensyn til de pågældendes "
+    "vidnesbyrd, flid, begavelse og trang.»"
 )
 HISTORIE = (
     "<p>Kollegiets historie siden 1908.</p>\n"
@@ -80,6 +83,7 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
     if not {"optagelse", "kollegielivet/historie", "faciliteter/kokken", "arkiv/gammel-side"} <= set(pages):
         return []
     optagelse, historie = pages["optagelse"], pages["kollegielivet/historie"]
+    criteria = str((optagelse.fields or {}).get("criteria") or "")
     kokken, hidden = pages["faciliteter/kokken"], pages["arkiv/gammel-side"]
     oldest_news = NewsItem.objects.order_by("published_at", "pk").first()
     seeded_event = CmsEvent.objects.order_by("pk").first()
@@ -87,7 +91,7 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
     news_at = ago(now, 33, 11, 40)
     christmas_at = ago(now, 21, 20, 5)
 
-    def edit(at: datetime, by: Resident, page: Page, data: dict[str, str]) -> Moment:
+    def edit(at: datetime, by: Resident, page: Page, data: dict[str, Any]) -> Moment:
         return Moment(
             at,
             _dated(at, lambda: services.save_page(Page.objects.get(pk=page.pk), data, by)),
@@ -114,12 +118,15 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
             reverse("cms:news_create"),
         ),
         Moment(ago(now, 19, 16, 30), _fix_news_title, None, None, source="system"),
-        # Indstillingen writes the rent and the criteria into the Optagelse page (a line diff).
+        # Indstillingen adds a section to the Optagelse page's box (a line diff in one of its texts).
         edit(
             ago(now, 30, 19, 15),
             indstilling,
             optagelse,
-            {"body": OPTAGELSE, "description": "Husleje, kriterier, rundvisning og fremleje."},
+            {
+                "description": "Husleje, kriterier, rundvisning og fremleje.",
+                "fields": {"criteria": criteria.replace("<h2>Sprog</h2>", f"{VAERELSER}<h2>Sprog</h2>")},
+            },
         ),
         edit(
             ago(now, 27, 10, 50),
@@ -258,12 +265,19 @@ def history(residents: list[Resident], now: datetime, rng: random.Random) -> lis
             IPV6,
             reverse("cms:update_now"),
         ),
-        # Hours ago: what a page's editor names as its last save.
+        # Hours ago: what a page's editor names as its last save. The rent and the quote.
         edit(
             now - timedelta(hours=3),
             indstilling,
             optagelse,
-            {"body": OPTAGELSE.replace("3.150 kr.", "3.250 kr.")},
+            {
+                "fields": {
+                    "criteria": criteria.replace("<h2>Sprog</h2>", f"{VAERELSER}<h2>Sprog</h2>").replace(
+                        "5.616 kr.", "5.790 kr."
+                    ),
+                    "quote": QUOTE,
+                }
+            },
         ),
     ]
     if oldest_news is not None:
