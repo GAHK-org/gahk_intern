@@ -8,7 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
 
-from oelkaelder.models import Deposit, Product, Shopper, Warning
+from oelkaelder.models import Adjustment, Deposit, Product, Shopper, Warning
 
 from .media_samples import heic_bytes
 
@@ -146,3 +146,45 @@ def test_a_product_image_goes_through_the_upload_policy(
     )
     product.refresh_from_db()
     assert product.image.name.endswith(".jpg")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("amount", ["inf", "-inf", "Infinity", "nan", "1e12", "1000000,01", "abc"])
+def test_absurd_amounts_are_a_form_error_not_a_500(make_resident: Callable, amount: str) -> None:
+    """NET-125: "inf" raised OverflowError and "1e12" overflowed the integer column (DataError)."""
+    oek = make_resident(email="oek-big@gahk.dk", roles=("oelkaelder",))
+    shopper = Shopper.objects.create(resident=make_resident(email="big-buyer@gahk.dk"))
+    product = Product.objects.create(name="Fadøl", price_ore=1000)
+    c = Client()
+    c.force_login(oek)
+
+    posts = [
+        (reverse("oelkaelder:deposit", args=[shopper.pk]), {"amount_kr": amount}),
+        (
+            reverse("oelkaelder:add_adjustment", args=[shopper.pk]),
+            {"amount_kr": amount, "direction": "add", "reason": "Test"},
+        ),
+        (reverse("oelkaelder:product_create"), {"name": "QA", "price_kr": amount}),
+        (reverse("oelkaelder:product_update", args=[product.pk]), {"name": "Fadøl", "price_kr": amount}),
+    ]
+    for url, data in posts:
+        resp = c.post(url, data, follow=True)
+        assert resp.status_code == 200
+        msgs = [str(m) for m in resp.context["messages"]]
+        assert any("Ugyldigt beløb" in m or "for stort" in m for m in msgs), (url, msgs)
+
+    assert not Deposit.objects.exists()
+    assert not Adjustment.objects.exists()
+    assert list(Product.objects.values_list("name", "price_ore")) == [("Fadøl", 1000)]
+
+
+@pytest.mark.django_db
+def test_the_largest_allowed_amount_is_still_accepted(make_resident: Callable) -> None:
+    oek = make_resident(email="oek-max@gahk.dk", roles=("oelkaelder",))
+    shopper = Shopper.objects.create(resident=make_resident(email="max-buyer@gahk.dk"))
+    c = Client()
+    c.force_login(oek)
+
+    c.post(reverse("oelkaelder:deposit", args=[shopper.pk]), {"amount_kr": "1000000"})
+    c.post(reverse("oelkaelder:deposit", args=[shopper.pk]), {"amount_kr": " 12,345 "})
+    assert sorted(Deposit.objects.values_list("amount_ore", flat=True)) == [1234, 100_000_000]

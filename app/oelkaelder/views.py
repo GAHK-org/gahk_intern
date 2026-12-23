@@ -4,6 +4,7 @@
 import json
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import TypedDict
 
 from django.conf import settings
@@ -558,14 +559,31 @@ def person_history(request: HttpRequest) -> HttpResponse:
     )
 
 
+# No single kiosk amount (deposit, correction or product price) is anywhere near this; it keeps typos
+# like "1e12" out of the integer øre columns (PositiveIntegerField / IntegerField, max ~21 million kr).
+MAX_AMOUNT_ORE = 1_000_000 * 100
+
+
+def _parse_ore(amount_kr: str | None) -> int:
+    """Parse a kroner amount typed by a person ("10,50", "12") into øre. Decimal rather than float, so
+    "inf", "nan" and absurd magnitudes are rejected with a form error instead of a 500. The sign is
+    returned as typed; callers decide whether zero or negative amounts are allowed."""
+    try:
+        kr = Decimal((amount_kr or "0").strip().replace(",", "."))
+    except InvalidOperation:
+        raise ValueError("Ugyldigt beløb.") from None
+    if not kr.is_finite():
+        raise ValueError("Ugyldigt beløb.")
+    if abs(kr) > Decimal(MAX_AMOUNT_ORE) / 100:
+        raise ValueError(f"Beløbet er for stort (højst {MAX_AMOUNT_ORE // 100:,} kr).".replace(",", "."))
+    return int((kr * 100).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+
+
 def _signed_ore(amount_kr: str, direction: str) -> int:
     """Parse a positive kroner amount plus a direction into signed øre. The form asks for a direction
     rather than a minus sign because "-50" vs "50" in a free-text field is far too easy to get wrong
     when the mistake silently moves someone's money the wrong way."""
-    try:
-        ore = round(float((amount_kr or "0").replace(",", ".")) * 100)
-    except ValueError:
-        raise ValueError("Ugyldigt beløb.") from None
+    ore = _parse_ore(amount_kr)
     if ore <= 0:
         raise ValueError("Beløbet skal være positivt — vælg i stedet retning ovenfor.")
     return -ore if direction == "subtract" else ore
@@ -603,8 +621,7 @@ def void_adjustment_view(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 def add_deposit(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     shopper = get_object_or_404(Shopper, pk=pk)
     try:
-        kr = float(request.POST.get("amount_kr", "0").replace(",", "."))
-        record_deposit(shopper, round(kr * 100))
+        record_deposit(shopper, _parse_ore(request.POST.get("amount_kr")))
         messages.success(request, f"Indbetaling registreret for {shopper.resident.full_name}.")
     except ValueError as e:
         messages.error(request, str(e))
@@ -624,7 +641,7 @@ def void_deposit(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 
 # ---- product & price management (ØK role) ----
 def _kr_to_ore(value: str) -> int:
-    ore = round(float((value or "0").replace(",", ".")) * 100)
+    ore = _parse_ore(value)
     if ore <= 0:
         raise ValueError("Prisen skal være positiv.")
     return ore
