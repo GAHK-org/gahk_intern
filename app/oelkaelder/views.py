@@ -24,6 +24,7 @@ from core.uploads import attached_image
 from residents.models import Resident
 from residents.permissions import current_resident, role_required
 
+from . import statistics as stats
 from .forms import InterestPolicyForm, PurchasePolicyForm, WarningForm
 from .models import (
     Adjustment,
@@ -316,13 +317,19 @@ def report_deposits(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _sold_items(start: date, end: date) -> QuerySet[TransactionItem]:
+    """The items of the sales that stand (not voided) in the range. The one definition of "sold" that
+    the Salgsrapport, the Antal report and the statistics page all share, so their totals agree."""
+    lo = timezone.make_aware(datetime.combine(start, datetime.min.time()))
+    hi = timezone.make_aware(datetime.combine(end, datetime.max.time()))
+    return TransactionItem.objects.filter(transaction__is_valid=True, transaction__created_at__range=(lo, hi))
+
+
 @role_required("oelkaelder")
 def report_sales(request: HttpRequest) -> HttpResponse:
     start, end = _report_range(request)
-    lo = timezone.make_aware(datetime.combine(start, datetime.min.time()))
-    hi = timezone.make_aware(datetime.combine(end, datetime.max.time()))
     rows = (
-        TransactionItem.objects.filter(transaction__is_valid=True, transaction__created_at__range=(lo, hi))
+        _sold_items(start, end)
         .values("product__name")
         .annotate(qty=Sum("quantity"), total=Sum("price_ore"))
         .order_by("product__name")
@@ -334,10 +341,8 @@ def report_sales(request: HttpRequest) -> HttpResponse:
 @role_required("oelkaelder")
 def report_quantity(request: HttpRequest) -> HttpResponse:
     start, end = _report_range(request)
-    lo = timezone.make_aware(datetime.combine(start, datetime.min.time()))
-    hi = timezone.make_aware(datetime.combine(end, datetime.max.time()))
     rows = (
-        TransactionItem.objects.filter(transaction__is_valid=True, transaction__created_at__range=(lo, hi))
+        _sold_items(start, end)
         .values("product__name")
         .annotate(qty=Sum("quantity"))
         .order_by("product__name")
@@ -523,6 +528,90 @@ def void_sale(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         messages.info(request, f"Køb #{pk} var allerede annulleret.")
     query = _filter_query(request.POST, extra_keys=("page",))
     return redirect(f"{reverse('oelkaelder:all_sales')}?{query}")
+
+
+# ---- Statistik (ØK role): sales over time and per product (GitHub #561) ----
+STATS_METRICS = {"antal": "Antal", "beloeb": "Beløb"}
+STATS_DEFAULT_DAYS = 30
+
+
+@role_required("oelkaelder")
+def sales_statistics(request: HttpRequest) -> HttpResponse:
+    """Sales per day, week or month, stacked by product, and every product's share of the period,
+    optionally for one product.
+
+    Reads exactly the rows the Salgsrapport sums (`_sold_items`), so its totals equal the report's
+    for the same period. Defaults to the last 30 days, per day, counted in items sold."""
+    start, end = _report_range(request)
+    try:
+        date.fromisoformat(request.GET.get("start", ""))
+    except ValueError:  # none given (or cleared): the last 30 days, today included
+        start = end - timedelta(days=STATS_DEFAULT_DAYS - 1)
+    if end < start:
+        start, end = end, start
+    product = None
+    raw_product = request.GET.get("vare", "")
+    if raw_product.isdigit():
+        product = Product.objects.filter(pk=int(raw_product)).first()
+    metric = request.GET.get("vis", "")
+    if metric not in STATS_METRICS:
+        metric = "antal"
+    interval, coarsened = stats.choose_interval(start, end, request.GET.get("interval", ""))
+
+    items = _sold_items(start, end)
+    if product:
+        items = items.filter(product=product)
+    period_totals = stats.totals(items)
+    buckets = stats.series(items, start, end, interval) if period_totals["sales"] else []
+    ranked = stats.product_totals(items, metric) if buckets else []
+    chart = {
+        "labels": [b.label for b in buckets],
+        "periods": [b.period for b in buckets],
+        "amounts": [b.total_ore / 100 for b in buckets],
+        "quantities": [b.quantity for b in buckets],
+        "sales": [b.sales for b in buckets],
+        "metric": metric,
+        "stacks": stats.stacks(items, buckets, interval, ranked, metric) if buckets else [],
+        # Every product sold, for the pie: no "Andre" slice, so it lists what the stack folds away.
+        "products": [
+            {
+                "name": p["name"],
+                "color": p["color"],
+                "value": p["quantity"] if metric == "antal" else p["total_ore"] / 100,
+                "amount": p["total_ore"] / 100,
+                "quantity": p["quantity"],
+            }
+            for p in ranked
+        ],
+    }
+    report_query = QueryDict(mutable=True)
+    report_query.update({"start": start.isoformat(), "end": end.isoformat()})
+    return render(
+        request,
+        "oelkaelder/statistik.html",
+        {
+            "start": start,
+            "end": end,
+            "product": product,
+            "products": Product.objects.order_by("-active", "name"),
+            "metric": metric,
+            "metrics": STATS_METRICS,
+            "interval": interval,
+            "intervals": stats.INTERVAL_LABELS,
+            "interval_label": stats.INTERVAL_LABELS[interval],
+            "coarsened": coarsened,
+            "requested_interval": stats.INTERVAL_LABELS.get(request.GET.get("interval", ""), ""),
+            "totals": period_totals,
+            "average_ore": period_totals["total_ore"] // period_totals["sales"]
+            if period_totals["sales"]
+            else 0,
+            "buckets": buckets,
+            "chart": chart,
+            "product_rows": ranked if not product else [],
+            "stacked_count": stats.STACKED_PRODUCTS,
+            "report_query": report_query.urlencode(),
+        },
+    )
 
 
 @role_required("oelkaelder")

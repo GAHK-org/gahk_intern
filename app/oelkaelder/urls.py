@@ -23,6 +23,7 @@ urlpatterns = [
     path("admin/rapport/antal", views.report_quantity, name="report_quantity"),
     path("admin/salgsoverblik", views.all_sales, name="all_sales"),
     path("admin/salgsoverblik/<int:pk>/annuller", views.void_sale, name="void_sale"),
+    path("statistik", views.sales_statistics, name="statistics"),
     path("admin/person", views.person_history, name="person_history"),
     path("admin/person/<int:pk>/justering", views.add_adjustment, name="add_adjustment"),
     path("admin/justering/<int:pk>/annuller", views.void_adjustment_view, name="void_adjustment"),
