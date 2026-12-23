@@ -19,6 +19,8 @@ A rejected item goes to the bin, as one rejected anywhere else, where Fotogruppe
 an item is restored (or its maker uploads again), or the bin empties and the album goes with it.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -27,6 +29,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
+from audit import trail
 from residents.models import Resident
 
 from . import merge, notify, services
@@ -271,11 +274,15 @@ def approve(
     a worker (photo_album.merge) that approves what it moves in the same transaction. Raises
     ValidationError, having changed nothing, for a name taken, a folder that is no folder or a merge
     that cannot be.
+
+    One event in the audit trail, by `by`, with every item approved or rejected and every new album
+    approved (its name and folder as the approver gave them); a merge is its own event, which this
+    one names, and what the merge approves is in the worker's.
     """
     shown_albums = shown_albums if shown_albums is not None else {album.pk for album in request.new_albums}
     choices = choices or {}
     decision = Decision()
-    with transaction.atomic():
+    with _decision_event("photo_album.request.approved", request, by, note) as event:
         root, albums = _start(request, shown_albums)
         items, decision.left = _items(request, root, shown)
         approving = [item for item in items if item.pk not in rejected]
@@ -295,6 +302,7 @@ def approve(
                 job = merge.request_merge(
                     choice.merge_into, top, by=by, approve_media_ids=moving, approve_album_ids=inside
                 )
+                event.involve(job, "merge")
                 merged.update(moving)
                 decision.merges.append((top.name, choice.merge_into, job))
             else:
@@ -306,8 +314,23 @@ def approve(
                 services.approve(item, by)
         root.refresh_from_db()
         decision.root = root
+        event.details.update(approved=decision.approved, rejected=decision.rejected)
         _tell(request, by, decision, note=note)
     return decision
+
+
+@contextmanager
+def _decision_event(action: str, request: Request, by: Resident, note: str) -> Iterator[trail.Event]:
+    """The audit event of one decision on `request`: its root album and its uploader, and the note
+    to them, if any. The note is no secret: the uploader gets it, and Fotogruppen sees the request."""
+    with trail.event(
+        action,
+        actor=by,
+        subject=request.album,
+        involve=[(request.uploader, "uploader")],
+        details={"note": note} if note else {},
+    ) as event:
+        yield event
 
 
 def _approve_album(album: Album, *, name: str, folder: str, inside: list[int]) -> None:
@@ -322,7 +345,7 @@ def _approve_album(album: Album, *, name: str, folder: str, inside: list[int]) -
         album.validate_constraints()
         with transaction.atomic():
             album.save(update_fields=["name", "folder", "pending"])
-            Album.objects.filter(pk__in=inside).update(pending=False)
+            _approve_inside(inside)
     except (ValidationError, IntegrityError) as exc:
         where = f"i {album.folder}" if album.parent_id is None else f"i {album.parent.name}"  # type: ignore[union-attr]
         raise ValidationError(
@@ -333,15 +356,26 @@ def _approve_album(album: Album, *, name: str, folder: str, inside: list[int]) -
         services.settle_dates(album)  # what is believable depends on the folder's year
 
 
+def _approve_inside(inside: list[int]) -> None:
+    """Approve the new albums inside one being approved, telling the audit trail's open event."""
+    event = trail.current()
+    if event is not None:
+        for album in Album.objects.filter(pk__in=inside, pending=True):
+            event.change(album, "pending", True, False)
+    Album.objects.filter(pk__in=inside).update(pending=False)
+
+
 def reject(
     request: Request, *, by: Resident, shown: set[int], shown_albums: set[int] | None = None, note: str = ""
 ) -> Decision:
     """Reject the request: every item shown goes to the bin, new albums' too, where Fotogruppen can
     restore them for 30 days. A new album shown with nothing in it at all is deleted; one with binned
-    items stays, hidden, until they are restored or gone (purge_expired_albums)."""
+    items stays, hidden, until they are restored or gone (purge_expired_albums).
+
+    One event in the audit trail, by `by`, as for approve."""
     shown_albums = shown_albums if shown_albums is not None else {album.pk for album in request.new_albums}
     decision = Decision()
-    with transaction.atomic():
+    with _decision_event("photo_album.request.rejected", request, by, note) as event:
         root, albums = _start(request, shown_albums)
         items, decision.left = _items(request, root, shown)
         for item in items:
@@ -351,6 +385,7 @@ def reject(
             if not album.media.exists() and not album.children.exists():
                 album.delete()
         decision.root = Album.objects.filter(pk=root.pk).first()
+        event.details["rejected"] = decision.rejected
         _tell(request, by, decision, note=note, rejected=True)
     return decision
 
@@ -366,21 +401,25 @@ def _tell(request: Request, by: Resident, decision: Decision, *, note: str, reje
 def delete_album(album: Album) -> int:
     """Delete an album awaiting approval, with its sub-albums and everything in them, binned items
     too: withdrawn by its maker. The files go once the deletion has committed. Returns how many
-    items went."""
+    items went.
+
+    One event in the audit trail, by the request's resident (its maker), with every album and item."""
     albums = list(album.subtree().order_by("-depth"))
     if not all(each.pending for each in albums):
         raise ValidationError("Kun et album, der venter på godkendelse, kan slettes sådan.")
-    media = list(Media.objects.filter(album__in=albums))
-    keys = [
-        stored.name
-        for item in media
-        for stored in (item.original, item.high_definition, item.thumbnail, item.sidecar)
-        if stored and stored.name
-    ]
-    Media.objects.filter(pk__in=[item.pk for item in media]).delete()
-    for each in albums:
-        each.delete()
-    transaction.on_commit(lambda: _delete_stored(keys), robust=True)
+    with trail.event("photo_album.album.withdrawn", subject=album) as event:
+        media = list(Media.objects.filter(album__in=albums))
+        keys = [
+            stored.name
+            for item in media
+            for stored in (item.original, item.high_definition, item.thumbnail, item.sidecar)
+            if stored and stored.name
+        ]
+        Media.objects.filter(pk__in=[item.pk for item in media]).delete()
+        for each in albums:
+            each.delete()
+        event.details["count"] = len(media)
+        transaction.on_commit(lambda: _delete_stored(keys), robust=True)
     return len(media)
 
 
@@ -393,13 +432,20 @@ def _delete_stored(keys: list[str]) -> None:
 def purge_expired_albums(now: datetime | None = None) -> int:
     """Delete albums awaiting approval left empty for PURGE_AFTER: never uploaded to, or whose
     uploads were purged unapproved or from the bin. Run after services.purge_expired. Returns how
-    many went."""
+    many went.
+
+    One event in the audit trail, by nobody, with every album and how many, as services.purge_expired."""
     moment = now or timezone.now()
     count = 0
-    for album in Album.objects.filter(pending=True, created_at__lt=moment - PURGE_AFTER).order_by("-depth"):
-        if not album.media.exists() and not album.children.exists():
-            album.delete()
-            count += 1
+    with trail.event("photo_album.album.purged", actor=None) as event:
+        expired = Album.objects.filter(pending=True, created_at__lt=moment - PURGE_AFTER).order_by("-depth")
+        for album in expired:
+            if not album.media.exists() and not album.children.exists():
+                album.delete()
+                count += 1
+        event.details["count"] = count
+        if not count:
+            event.cancel()
     return count
 
 
