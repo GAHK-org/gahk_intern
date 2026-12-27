@@ -1,0 +1,28 @@
+<dialog class="duty-dialog" data-duty-dialog aria-labelledby="duty-dialog-title">
+  <form method="dialog">
+    {% comment %} kitchen.ts fills in the shift and, for a form marked data-duty-assign-only (Køkkengruppen after the shift), keeps only the "skriv en på" part. {% endcomment %}
+    <h2 id="duty-dialog-title" data-duty-dialog-title data-assign-title="Skriv en på vagten?">Tag vagten?</h2>
+    <p data-duty-dialog-text></p>
+    <p class="muted text-sm" data-duty-dialog-spots></p>
+    <p class="muted text-sm" data-duty-take data-duty-regret>Du kan fortryde i {{ regret_minutes }} minutter. Derefter kan du kun melde fra mere end {{ free_unenroll_days }} dage før — ellers må du sælge vagten.</p>
+    <p class="muted text-sm" data-duty-take data-duty-no-regret-text hidden>Vagten starter inden for en time eller er i gang, så du kan ikke fortryde.</p>
+    <div class="duty-dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary">Annuller</button>
+      <button type="submit" value="confirm" class="btn" data-duty-take autofocus>Tag vagt</button>
+    </div>
+    {% if assignable %}
+      {% comment %} Køkkengruppen: shown by kitchen.ts for a free spot whose form carries data-duty-assign. {% endcomment %}
+      <div class="duty-dialog-assign" data-duty-assign-section hidden>
+        <label for="duty-assign-resident" data-duty-assign-label data-assign-only-label="Skriv en beboer på">…eller skriv en anden på</label>
+        <div class="duty-dialog-assign-row">
+          <select id="duty-assign-resident" data-duty-assign-resident>
+            <option value="">Vælg beboer</option>
+            {% for r in assignable %}<option value="{{ r.pk }}">{{ r.full_name }}</option>{% endfor %}
+          </select>
+          <button type="submit" value="assign" class="btn">Skriv på</button>
+        </div>
+        <p class="muted text-sm">Beboeren får besked.</p>
+      </div>
+    {% endif %}
+  </form>
+</dialog>

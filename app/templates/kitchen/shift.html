@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% load kitchen_names %}
+{% block title %}{{ shift.title }} - Køkkenvagter{% endblock %}
+{% block content_width %}max-w-2xl{% endblock %}
+
+{% block content %}
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">Køkkenvagter</p>
+      <h1>{{ shift.title }}</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-secondary" href="{{ back_url }}">‹ Til kalenderen</a>
+    </div>
+  </div>
+
+  <section class="card-flat duty-shift-head mb-5" aria-label="Vagten">
+    <div class="duty-shift-when">
+      <div>
+        <p class="duty-shift-date">{{ shift.starts_at|date:"l j. F Y"|capfirst }}</p>
+        <p class="duty-shift-time">kl. {{ shift.starts_at|time:"H:i" }}–{{ shift.ends_at|time:"H:i" }}</p>
+      </div>
+      <p class="duty-shift-status">
+        {% if shift.kind == "special" and shift.description %}<span class="chip chip-neutral">Særlig vagt</span>{% endif %}
+        {% if shift.is_disabled %}<span class="chip chip-neg">Aflyst: {{ shift.disabled_reason }}</span>
+        {% elif shift.completed_at %}<span class="chip">Point uddelt {{ shift.completed_at|date:"j. F" }} kl. {{ shift.completed_at|time:"H:i" }}</span>
+        {% elif shift.has_ended %}<span class="chip chip-neutral">Slut – point uddeles snart</span>
+        {% elif shift.has_started %}<span class="chip chip-brass">I gang nu</span>{% endif %}
+      </p>
+    </div>
+    <dl class="duty-shift-facts">
+      <div><dt>Point</dt><dd>{{ shift.points_per_spot_total }} <small>pr. plads{% if shift.bonus_points %}, inkl. {{ shift.bonus_points }} bonus{% endif %}</small></dd></div>
+      <div><dt>Pladser</dt><dd>{{ shift.spots }}</dd></div>
+      <div{% if free and not shift.has_ended and not shift.is_disabled %} class="is-free"{% endif %}><dt>Ledige</dt><dd>{{ free }}</dd></div>
+    </dl>
+
+    {% if can_enroll %}
+      <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-shift-take"
+            data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point pr. plads"
+            {% if not regret %}data-duty-no-regret{% endif %}>
+        {% csrf_token %}
+        <div class="duty-inline">
+          {% if max_spots > 1 %}
+            <label for="enroll-spots">Antal pladser</label>
+            <input id="enroll-spots" type="number" name="spots" min="1" max="{{ max_spots }}" value="1">
+          {% else %}
+            <input type="hidden" name="spots" value="1">
+          {% endif %}
+          <button type="submit" class="btn">{% if mine %}Tag flere pladser{% else %}Skriv mig på{% endif %}</button>
+        </div>
+        {% if not free %}<p class="muted text-sm">Vagten er fuld, men du kan overtage en plads fra en, der har taget flere.</p>{% endif %}
+      </form>
+      {% include "kitchen/_confirm_dialog.html" %}
+    {% endif %}
+  </section>
+
+  <h2>Tilmeldte</h2>
+  {% if can_remove and absence_possible %}
+    {% comment %} Taking someone off is a correction, an absence a punishment: said once, above the list. {% endcomment %}
+    <div class="duty-explain" role="note">
+      <div>
+        <p class="duty-explain-title">Fjern fra vagten</p>
+        <p>En rettelse, ikke en straf: personen skulle ikke have stået på vagten. Det, vagten gav, trækkes tilbage. Ingen bøde.</p>
+      </div>
+      <div class="is-absence">
+        <p class="duty-explain-title">Udeblevet</p>
+        <p>En straf: personen stod på vagten, men mødte ikke op. Vagtens point trækkes tilbage, plus en bøde.</p>
+      </div>
+    </div>
+  {% endif %}
+
+  <ul class="card-flat duty-people mb-5">
+    {% for a in assignments %}
+      <li class="duty-person{% if a.is_absent %} is-absent{% endif %}">
+        <div class="duty-person-head">
+          <div class="duty-person-who">
+            <strong>{% resident_link a.resident %}</strong>
+            <span class="duty-person-meta">{% if a.spots > 1 %}{{ a.spots }} pladser · {% endif %}{{ a.shift_points }} point</span>
+            {% if a.for_sale %}<span class="chip chip-brass">Til salg{% if a.sale_bonus %} (+{{ a.sale_bonus }}){% endif %}</span>{% endif %}
+            {% if a.is_absent %}<span class="chip chip-neg">Udeblevet</span>{% endif %}
+          </div>
+
+          {% comment %} In the explainer's order: the correction first, then the absence. {% endcomment %}
+          {% if can_remove or a.can_mark_absent or a.can_withdraw_absence %}
+            <div class="duty-person-actions">
+              {% if can_remove %}
+                <form method="post" action="{% url 'kitchen:admin_remove' a.pk %}"
+                      onsubmit="return confirm('Fjern {{ a.resident.full_name|escapejs }} fra vagten? Det er ikke en udeblivelse: {{ a.resident.first_name|escapejs }} får ingen bøde.{% if shift.completed_at %} Det, vagten har givet {{ a.resident.first_name|escapejs }}, trækkes tilbage{% if a.is_absent %} – også udeblivelsen og bøden{% endif %}.{% endif %} {{ a.resident.first_name|escapejs }} får besked.');">
+                  {% csrf_token %}<button type="submit" class="btn btn-secondary">Fjern fra vagten</button>
+                </form>
+              {% endif %}
+              {% if a.can_mark_absent %}
+                <button type="button" class="btn btn-danger" data-duty-toggle aria-expanded="false" aria-controls="absence-{{ a.pk }}">Udeblevet…</button>
+              {% endif %}
+              {% if a.can_withdraw_absence %}
+                <form method="post" action="{% url 'kitchen:withdraw_absence' a.pk %}"
+                      onsubmit="return confirm('Træk udeblivelsen for {{ a.resident.full_name|escapejs }} tilbage? Pointene og bøden gives tilbage.');">
+                  {% csrf_token %}<button type="submit" class="btn btn-secondary">Træk udeblivelsen tilbage</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+
+        {% if a.for_sale and a.sale_message %}
+          <p class="duty-sale-message"><span class="sr-only">Årsag: </span>„{{ a.sale_message }}“</p>
+        {% endif %}
+
+        {% if a.can_mark_absent %}
+          {% comment %} Opened by "Udeblevet…" above (kitchen.ts), under the whole row. {% endcomment %}
+          <form method="post" action="{% url 'kitchen:mark_absent' a.pk %}" class="duty-absence-form"
+                id="absence-{{ a.pk }}" hidden
+              onsubmit="return confirm('Registrér {{ a.resident.full_name|escapejs }} som udeblevet? Det giver en bøde.');">
+            {% csrf_token %}
+            <p class="text-sm">{{ a.resident.first_name }} mødte ikke op: vagtens {{ a.shift_points }} point trækkes tilbage, og bøden trækkes oveni. {{ a.resident.first_name }} får besked.</p>
+            <div class="duty-inline">
+              <label for="fine-{{ a.pk }}">Bøde i point</label>
+              <input id="fine-{{ a.pk }}" type="number" name="fine" min="0" value="{{ a.shift_points }}">
+              <button type="submit" class="btn btn-danger">Registrér udeblivelse</button>
+            </div>
+            <p class="muted text-sm">Som udgangspunkt lige så mange point, som vagten var værd.</p>
+          </form>
+        {% endif %}
+
+        {% if a.resident_id == request.user.pk and not shift.has_started %}
+          <div class="duty-person-own">
+            {% if a.can_unenroll %}
+              <form method="post" action="{% url 'kitchen:unenroll' a.pk %}">
+                {% csrf_token %}<button type="submit" class="btn btn-secondary">Meld fra</button>
+              </form>
+              {% if a.regret_until %}<span class="muted text-sm">Du kan fortryde indtil kl. {{ a.regret_until|time:"H:i" }}.</span>{% endif %}
+            {% endif %}
+            {% if a.for_sale %}
+              <form method="post" action="{% url 'kitchen:cancel_sale' a.pk %}">
+                {% csrf_token %}<button type="submit" class="btn btn-secondary">Tag af markedet</button>
+              </form>
+            {% else %}
+              <form method="post" action="{% url 'kitchen:sell' a.pk %}" class="duty-inline is-wide duty-sell">
+                {% csrf_token %}
+                {% if sale_bonus_enabled %}
+                  <label for="sale-bonus-{{ a.pk }}">Ekstra point du betaler køberen (0–{{ max_sale_bonus }})</label>
+                  <input id="sale-bonus-{{ a.pk }}" type="number" name="bonus" min="0" max="{{ max_sale_bonus }}" value="0">
+                {% endif %}
+                <label for="sale-message-{{ a.pk }}">Årsag <span class="muted">(valgfri)</span></label>
+                <input id="sale-message-{{ a.pk }}" type="text" name="message" maxlength="{{ sale_message_max }}"
+                       placeholder="Fx: Jeg skal til lægen" aria-describedby="sale-message-note-{{ a.pk }}">
+                <button type="submit" class="btn btn-secondary">Sæt til salg</button>
+              </form>
+              <p class="muted text-sm" id="sale-message-note-{{ a.pk }}">Årsagen står ved vagten og i beskeden om salget, højst {{ sale_message_max }} tegn.</p>
+              {% if not a.can_unenroll %}<p class="muted text-sm">Mindre end {{ free_unenroll_days }} dage til vagten: du kan ikke melde fra, men du kan sætte den til salg.</p>{% endif %}
+            {% endif %}
+          </div>
+        {% elif a.for_sale and not shift.has_started %}
+          <form method="post" action="{% url 'kitchen:buy' a.pk %}" class="duty-person-own">
+            {% csrf_token %}<button type="submit" class="btn">Overtag vagten</button>
+          </form>
+        {% endif %}
+      </li>
+    {% empty %}
+      <li class="duty-person muted">Ingen har taget vagten endnu.</li>
+    {% endfor %}
+  </ul>
+
+  {% if is_admin and assignable or is_admin and can_assign or is_admin and not shift.completed_at %}
+    <h2>Administration</h2>
+    <div class="card-flat duty-shift-admin mb-4">
+      {% if assignable %}
+        <form method="post" action="{% url 'kitchen:admin_add' shift.pk %}">
+          {% csrf_token %}
+          <div class="duty-inline">
+            <label for="admin-add-resident">Skriv en beboer på</label>
+            <select id="admin-add-resident" name="resident" required>
+              <option value="">Vælg beboer</option>
+              {% for r in assignable %}<option value="{{ r.pk }}">{{ r.full_name }}</option>{% endfor %}
+            </select>
+            {% if free > 1 %}
+              <input type="number" name="spots" min="1" max="{{ free }}" value="1" aria-label="Antal pladser" title="Antal pladser">
+            {% else %}
+              <input type="hidden" name="spots" value="1">
+            {% endif %}
+            <button type="submit" class="btn">Skriv på</button>
+          </div>
+          <p class="muted text-sm">Beboeren får besked{% if shift.completed_at %} og vagtens point med det samme{% endif %}. Kun ledige pladser; fjern en, hvis vagten er fuld. Vagter kan ændres op til {{ absence_days }} dage efter.</p>
+        </form>
+      {% elif can_assign %}
+        <p class="muted text-sm">Vagten er fuld. Fjern en tilmeldt for at skrive en anden på.</p>
+      {% endif %}
+      {% if not shift.completed_at %}
+        <form method="post" action="{% url 'kitchen:set_bonus' shift.pk %}">
+          {% csrf_token %}
+          <div class="duty-inline">
+            <label for="shift-bonus">Bonuspoint pr. plads</label>
+            <input id="shift-bonus" type="number" name="bonus" min="0" value="{{ shift.bonus_points }}">
+            <button type="submit" class="btn btn-secondary">Gem bonus</button>
+          </div>
+        </form>
+      {% endif %}
+      {% if not shift.has_started %}
+        {% if shift.is_disabled %}
+          <form method="post" action="{% url 'kitchen:enable' shift.pk %}">
+            {% csrf_token %}<button type="submit" class="btn">Genåbn vagten</button>
+          </form>
+        {% else %}
+          <form method="post" action="{% url 'kitchen:disable' shift.pk %}">
+            {% csrf_token %}
+            <div class="duty-inline is-wide">
+              <label for="shift-disable-reason">Begrundelse for aflysning</label>
+              <input id="shift-disable-reason" type="text" name="reason" required>
+              <button type="submit" class="btn btn-danger">Aflys vagten</button>
+            </div>
+          </form>
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

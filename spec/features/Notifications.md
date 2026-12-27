@@ -18,7 +18,13 @@ Now there is one `notifications` app that owns all of it:
 Some notifications are both in-app and push; some are **push only** (see Categories).
 
 Features decide **who** is told and **with what wording**; they call
-`notifications.services.notify(...)` or `notify_grouped(...)` and never deal with delivery.
+`notifications.services.notify(...)` or `notify_grouped(...)` and never deal with delivery. What is
+no longer true is taken back with `withdraw(url=…, category_in=…)`, which also refreshes the open
+bells it was in; a withdrawn row is gone from the dropdown and both tabs, whether it was unread,
+read or done. `group_key=""` narrows it to ungrouped rows, so it never deletes a collected row that
+still names other things; one item comes out of those with `withdraw_collected` (see Grouping), which
+refreshes the bells too. A push already shown cannot be taken back. Features never delete rows
+themselves.
 `core.push` is the transport only (VAPID/pywebpush, device bookkeeping, daily delivery counters).
 
 ## Categories
@@ -37,6 +43,7 @@ Features decide **who** is told and **with what wording**; they call
 | Begivenheder | `events.comments` — comments on events you host, replies to your comment | Normal | yes |
 | Begivenheder | `events.likes` — reactions to your comment | Lav | yes |
 | Reparationer | `repairs` — new and handed-over tasks for your group | Normal | yes |
+| Køkkenvagter | `kitchen` — shifts for sale and unmanned shifts (see kitchen-duty.md) | Normal | yes |
 | GAHKFlix | `gahkflix.new` — a video is published | Normal | yes |
 | GAHKFlix | `gahkflix.cast` — you are credited in a published video | Normal | yes |
 | GAHKFlix | `gahkflix.uploads` — your upload is processed or failed; your request was decided; your unpublished drafts | Normal | yes |
@@ -123,6 +130,9 @@ they would get a 403 on opening. Acting on your own content never notifies you.
 - **Reparationer** → `repairs` to current holders of the responsible role (Viceværterne for a new
   report or one sent back, Reppergruppen for one handed over), plus administrators and superusers.
   The reporter is not told about their own new report.
+- **Køkkenvagter** → `kitchen`. A shift put for sale within 7 days → this month's residents except
+  the seller, gone when the shift starts. Unmanned shifts → this month's residents (within 24 hours)
+  or those with a negative balance (72 hours; under -10 weekly, 7 days), gone when the last starts.
 - **GAHKFlix** → `gahkflix.new` to everyone who can open GAHKFlix, except the uploader;
   `gahkflix.cast` to residents newly credited in a published video; `gahkflix.uploads` to the
   uploader and to whoever asked for a change; `gahkflix.approvals` to the administrators and
@@ -224,7 +234,9 @@ og 2 andre". A window opens when a video comes out (its publishing, or its premi
 one) with no window open, and holds every video out before it is 24 hours old: 23:59:59 after the first
 joins it, exactly 24 hours after opens the next. A row holds only what that resident was told (an
 uploader is not told about their own video), a video already in it is not added or pushed again, and a
-video taken back (`withdraw_collected`) leaves the others in it, quietly. A single video keeps its own
+video taken back (`withdraw_collected`) leaves the others in it, quietly. Its cast's notifications,
+and any ungrouped `gahkflix.new` row for it from before videos were collected, are taken back with
+`withdraw(…, group_key="")`; both refresh the open bells. A single video keeps its own
 title ("Premiere på GAHKFlix: …" for a premiere) and link; two or more link to GAHKFlix's front page.
 
 ## Settings page — `/notifikationer/indstillinger`

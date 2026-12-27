@@ -93,6 +93,7 @@
     background:var(--green); color:#fff; }
   .btn:hover { background:var(--green-700); color:#fff; }
   .btn svg { width:16px; height:16px; }
+  .btn .ni { flex:none; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; }
   .btn-secondary { background:var(--surface); border-color:var(--border-strong); color:var(--ink); }
   .btn-secondary:hover { background:var(--surface-2); border-color:var(--faint); color:var(--ink); }
   .btn-danger { background:var(--neg-bg); border-color:var(--neg-line); color:var(--neg); }
@@ -2887,6 +2888,403 @@
   .pad-pages { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 18px; border-top:1px solid var(--border); }
   .pad-total td { border-top:1px solid var(--border-strong); }
 
+  /* ---- Køkkenvagter: the month sheet, modelled on the paper plan on the kitchen board ---- */
+  .duty-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; margin:28px 0 12px; }
+  .duty-head h2 { margin:0; }
+  .duty-nav { display:flex; align-items:center; gap:8px; }
+  .duty-nav strong { text-align:center; font-size:15px; }
+  .duty-nav .btn { padding:4px 12px; }
+  .duty-legend { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 0 auto; }
+  .duty-legend .duty-slot { flex:none; min-height:0; padding:3px 9px; font-size:12px; font-weight:600;
+    pointer-events:none; }
+
+
+  /* Scrolls with the page. .main is overflow:auto, which would capture the sticky header, so the
+     duty pages release it; only narrow screens get a sideways scroller (and lose the sticky head). */
+  .duty-page .main { overflow:visible; }
+  .duty-scroll { border:1px solid var(--border-strong); border-radius:var(--radius);
+    background:var(--surface); box-shadow:var(--shadow-sm); }
+  @media (max-width: 1100px) { .duty-scroll { overflow-x:auto; } }
+  .duty-grid { width:100%; min-width:760px; border-collapse:separate; border-spacing:0; font-size:13px; }
+  .duty-grid thead th { position:sticky; top:60px; z-index:2; background:var(--green); color:#fff;
+    font-size:12.5px; font-weight:600; letter-spacing:.02em; padding:9px 8px; text-align:center;
+    white-space:nowrap; }
+  /* Each column is one kind of shift at one time of day: a firm line and room either side of it keep
+     neighbouring times apart, while the spots of one shift stay close together inside a cell. */
+  .duty-grid thead th + th { border-left:2px solid rgb(255 255 255 / .32); }
+  .duty-grid thead th:first-child { border-top-left-radius:calc(var(--radius) - 1px); }
+  .duty-grid thead th:last-child { border-top-right-radius:calc(var(--radius) - 1px); }
+  .duty-grid td, .duty-grid tbody th { padding:5px 14px; border-bottom:1px solid var(--border);
+    border-left:2px solid var(--border-strong); vertical-align:middle; }
+  .duty-grid tbody tr:last-child > * { border-bottom:0; }
+
+  .duty-date { width:5.5rem; text-align:left !important; white-space:nowrap; font-weight:600;
+    border-left:0 !important; padding-left:12px !important; }
+  .duty-wd { display:inline-block; width:2.2em; color:var(--muted); font-weight:500; text-transform:capitalize; }
+
+  .duty-grid tr.is-weekend > * { background:var(--sunken); }
+  /* Today: a frame around the whole row. The cells' top and bottom borders meet across the rulers, so
+     they draw one unbroken line; the end cells close it. */
+  .duty-grid tr.is-today > * { border-top:2px solid var(--brass); border-bottom:2px solid var(--brass);
+    padding-top:3px; padding-bottom:4px; }  /* the frame's 3px extra height, given back */
+  .duty-grid tr.is-today > :first-child { border-left:2px solid var(--brass) !important; }
+  .duty-grid tr.is-today > :last-child { border-right:2px solid var(--brass); }
+  .duty-grid tr:target > * { background:var(--green-050); }
+  .duty-grid tr.duty-month > th { padding:10px 12px 6px; text-align:left; font-size:14px; font-weight:700;
+    color:var(--green-700); background:var(--green-050); border-left:0; }
+  .duty-grid tr.duty-more > td { padding:14px; text-align:center; border-left:0; color:var(--muted); }
+  /* The 30-day line: above it a taken shift can only be sold, below it you may simply unenroll. */
+  .duty-grid tr.duty-ruler > td { padding:0; border-left:0; border-bottom:0; border-top:2px dashed var(--brass);
+    background:var(--warn-bg); }
+  .duty-ruler span { display:inline-block; padding:4px 12px; font-size:12px; font-weight:600; color:var(--brass-ink); }
+  .duty-ruler span + span { float:right; }
+
+  /* A slot that does not exist on that weekday — the grey boxes on the paper sheet. */
+  .duty-na { background:repeating-linear-gradient(135deg, var(--sunken) 0 6px, var(--border) 6px 7px) !important; }
+
+  .duty-slots { display:flex; gap:4px; }
+  .duty-slot { flex:1 1 0; min-width:0; min-height:28px; display:flex; align-items:stretch;
+    border:1px solid var(--border-strong); border-radius:6px; overflow:hidden; background:var(--surface);
+    color:var(--ink); text-decoration:none; font:inherit; font-size:13px; padding:0; cursor:pointer; }
+  .duty-slot:hover { border-color:var(--green); }
+  .duty-name { flex:1; min-width:0; padding:4px 7px; overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; text-align:left; font-weight:600; }
+  /* The points box at the right of every slot, as on the paper. */
+  .duty-pts { flex:none; display:flex; align-items:center; justify-content:center; min-width:24px;
+    padding:0 5px; border-left:1px solid var(--border-strong); background:var(--surface-2);
+    color:var(--muted); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; }
+  /* The sheet's colours: blue is yours, green you can take, yellow is for sale, green and yellow
+     stripes you can take over from someone holding more than one spot. A free spot that starts within
+     72 hours gets a heavy red outline, within 24 hours a dark red one with a red halo; the rest of it
+     stays green. Heavier borders are drawn outside the slot's size (negative margin), so rows keep
+     their height. */
+  :root { --mine:#4A78B0; --mine-bg:#E6EEF8; --mine-pts:#D5E2F3; --mine-ink:#24508A; --duty-critical:#8E1B1B; }
+  .duty-slot.is-mine { background:var(--mine-bg); border-color:var(--mine); color:var(--mine-ink); }
+  .duty-slot.is-mine .duty-pts { background:var(--mine); border-color:var(--mine); color:#fff; }
+  .duty-slot.is-mine:hover { border-color:var(--mine-ink); }
+  .duty-slot.is-sale { background:var(--warn-bg); border-color:var(--brass); color:var(--brass-ink); }
+  .duty-slot.is-sale .duty-pts { border-color:var(--brass); }
+  .duty-slot.is-absent .duty-name { color:var(--neg); text-decoration:line-through; }
+  .duty-slot.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
+  .duty-slot.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
+  .duty-slot.is-free:hover { background:var(--green-100); }
+  .duty-slot.is-free.is-soon, .duty-offer.is-free.is-soon { border:2px solid var(--neg); margin:-1px; }
+  .duty-slot.is-free.is-critical, .duty-offer.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
+    box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
+  .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
+  /* Køkkengruppen, after the shift: an empty spot someone can still be put on, offered on hover. */
+  .duty-slot.is-empty.is-assignable { cursor:pointer; }
+  .duty-slot.is-assignable .duty-name { color:var(--muted); font-weight:500; visibility:hidden; }
+  .duty-slot.is-assignable:hover .duty-name, .duty-slot.is-assignable:focus-visible .duty-name { visibility:visible; }
+  /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
+  .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
+    background:repeating-linear-gradient(135deg, var(--warn-bg) 0 6px, var(--green-100) 6px 12px); }
+  .duty-slot.is-override .duty-pts { border-color:var(--green); background:var(--green-100); color:var(--green-700); }
+  .duty-take-label { display:none; }
+  .duty-slot.is-override:hover, .duty-slot.is-override:focus-visible { background:var(--green-100); }
+  .duty-slot.is-override:hover .duty-name, .duty-slot.is-override:focus-visible .duty-name { display:none; }
+  .duty-slot.is-override:hover .duty-take-label, .duty-slot.is-override:focus-visible .duty-take-label {
+    display:block; font-weight:500; }
+  .duty-take { display:contents; }
+
+  /* Regler: the rules page. Cards in one column; the week drawn with the sheet's points box and seats. */
+  .rules { display:grid; gap:14px; max-width:52rem; }
+  .rules > .card { margin:0; }
+  .rules h2 { margin:0 0 8px; }
+  .rules ul:not(.forecast-legend) { margin:0; padding-left:1.2em; }
+  .rules li + li { margin-top:4px; }
+  .rules p + ul, .rules ul + p { margin-top:8px; }
+  .rules-lead { border-color:var(--green); background:var(--green-050); }
+  .rules-zones { flex-direction:column; gap:6px; margin:12px 0; font-size:14px; color:var(--ink); }
+  .rules-zones .forecast-swatch { width:18px; height:13px; }
+  .rules-week { border-collapse:separate; border-spacing:0 6px; margin:4px 0 8px; font-size:13px; }
+  .rules-week th { padding:0 14px 0 0; text-align:left; white-space:nowrap; font-weight:600; }
+  .rules-week td { padding:0 6px 0 0; }
+  .rules-shift { display:flex; align-items:stretch; min-height:30px; border:1px solid var(--border-strong);
+    border-radius:6px; overflow:hidden; background:var(--surface); white-space:nowrap; }
+  .rules-shift-text { display:flex; align-items:center; gap:5px; padding:0 8px; font-variant-numeric:tabular-nums; }
+  .rules-shift .duty-seats { color:var(--green); padding:0 6px 0 0; }
+  @media (max-width: 640px) {
+    .rules-week, .rules-week tbody, .rules-week tr, .rules-week th, .rules-week td { display:block; }
+    .rules-week tr { margin-bottom:10px; } .rules-week td { margin-top:4px; }
+  }
+  .rules-legend { margin:0; }
+  .rules-legend .duty-cancelled { display:inline-block; padding:3px 12px; }
+
+  /* The shift page: when and what it is worth on top, then the people on it, then Køkkengruppen's
+     forms. A label sits over its field and button, which share a line (.duty-inline). */
+  .duty-shift-head { padding:18px 20px; }
+  .duty-shift-when { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px 16px; }
+  .duty-shift-date { margin:0; font-size:18px; font-weight:700; }
+  .duty-shift-time { margin:2px 0 0; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .duty-shift-status { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
+  .duty-shift-facts { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:16px 0 0; }
+  .duty-shift-facts > div { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-2); padding:8px 12px; }
+  .duty-shift-facts dt { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); }
+  .duty-shift-facts dd { margin:2px 0 0; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .duty-shift-facts dd small { font-size:12px; font-weight:600; color:var(--muted); }
+  .duty-shift-facts .is-free { border-color:var(--green); background:var(--green-050); color:var(--green-700); }
+  .duty-shift-take { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
+
+  .duty-inline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .duty-inline > label { flex-basis:100%; margin:0; }
+  .duty-inline > input[type=number] { width:6.5rem; }
+  .duty-inline > select { flex:1 1 14rem; width:auto; max-width:24rem; }
+  .duty-inline.is-wide > input { flex:1 1 14rem; width:auto; }
+  .duty-inline + p { margin:6px 0 0; }
+
+  /* Removing someone is a correction, an absence a punishment: the two side by side, the absence in red. */
+  .duty-explain { display:grid; gap:8px; margin:0 0 10px; }
+  @media (min-width: 560px) { .duty-explain { grid-template-columns:1fr 1fr; } }
+  .duty-explain > div { border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--surface); padding:9px 12px; font-size:13px; }
+  .duty-explain > div p { margin:0; color:var(--muted); }
+  .duty-explain .duty-explain-title { color:var(--ink); font-weight:700; margin-bottom:2px; }
+  .duty-explain .is-absence { border-color:var(--neg-line); background:var(--neg-bg); }
+  .duty-explain .is-absence .duty-explain-title { color:var(--neg); }
+
+  .duty-people { list-style:none; margin-top:0; padding:0; }
+  .duty-person { padding:14px 18px; }
+  .duty-person + .duty-person { border-top:1px solid var(--border); }
+  .duty-person-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; }
+  .duty-person-who { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0; }
+  .duty-person-meta { color:var(--muted); font-size:14px; font-variant-numeric:tabular-nums; }
+  .duty-person.is-absent .duty-person-meta { text-decoration:line-through; }
+  .duty-person-actions, .duty-person-own { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .duty-person-own { margin-top:12px; }
+  .duty-person-own > p { flex-basis:100%; margin:0; }
+  .duty-person-own > .duty-sell { flex-basis:100%; }
+  .duty-sale-message { margin:8px 0 0; padding:6px 10px; border-left:3px solid var(--brass); border-radius:0 6px 6px 0;
+    background:var(--warn-bg); color:var(--brass-ink); font-size:14px; overflow-wrap:anywhere; }
+  .duty-person-actions form, .duty-person-own form { margin:0; }
+  /* "Udeblevet…" opens the fine form under the whole row, in red; pressed while it is open. */
+  .duty-person-actions .btn-danger[aria-expanded="true"] { background:#f0d7d3; border-color:var(--neg); }
+  .duty-absence-form { border:1px solid var(--neg-line); border-radius:var(--radius-sm); background:var(--neg-bg);
+    padding:12px 14px; margin-top:12px; }
+  .duty-absence-form[hidden] { display:none; }
+  .duty-absence-form > p:first-of-type { margin:0 0 10px; }
+
+  .duty-shift-admin > form, .duty-shift-admin > p { margin:0; padding:14px 18px; }
+  .duty-shift-admin > * + * { border-top:1px solid var(--border); }
+
+  /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
+     The next 90 days as slot-like rows, the rest as a quiet list. */
+  .duty-admin { display:grid; gap:16px; align-items:start; margin-bottom:16px; }
+  @media (min-width: 900px) { .duty-admin { grid-template-columns:minmax(0, 26rem) minmax(0, 1fr); } }
+  .duty-admin > .card { margin:0; }
+  .duty-specials { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+  .duty-specials-row { display:flex; align-items:stretch; min-height:44px; border:1px solid var(--border-strong);
+    border-radius:8px; overflow:hidden; background:var(--surface); color:var(--ink); text-decoration:none; }
+  .duty-specials-row:hover { border-color:var(--green); }
+  .duty-specials-row:hover .duty-offer-what { text-decoration:underline; }
+  .duty-specials-row .duty-offer-when { color:var(--muted); opacity:1; }
+  .duty-specials-row .duty-seats { color:var(--green); }
+  .duty-specials-row .duty-pts { min-width:32px; font-size:13.5px; }
+  .duty-specials-row.is-disabled { color:var(--muted);
+    background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-specials-cancelled { align-self:center; padding:0 10px; font-size:12px; font-weight:600; }
+  .duty-specials-later-title { margin:18px 0 4px; font-size:12px; font-weight:600; letter-spacing:.06em;
+    text-transform:uppercase; color:var(--muted); }
+  .duty-specials-later { margin:0; padding:0; list-style:none; font-size:13px; color:var(--ink-2, var(--muted)); }
+  .duty-specials-later li { padding:4px 0; border-top:1px solid var(--border); }
+  .duty-specials-later a { display:inline-block; min-width:5.5rem; font-variant-numeric:tabular-nums; }
+
+  /* Ledige og til salg: what can be taken now, as wide slots in the sheet's colours. */
+  .duty-offers-wrap { margin:0 0 22px; }
+  .duty-offers-wrap h2 { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; }
+  .duty-offers-note { font-size:13px; font-weight:500; }
+  .duty-offers { display:grid; grid-template-columns:repeat(auto-fill, minmax(17rem, 1fr)); gap:8px;
+    margin:0; padding:0; list-style:none; }
+  .duty-offer { display:flex; align-items:stretch; min-height:44px; border:1px solid; border-radius:8px;
+    overflow:hidden; }
+  .duty-offer.is-free { background:var(--green-050); border-color:var(--green); color:var(--green-700); }
+  .duty-offer.is-sale { background:var(--warn-bg); border-color:var(--brass); color:var(--brass-ink); }
+  .duty-offer-main { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center;
+    padding:4px 10px; color:inherit; text-decoration:none; line-height:1.3; }
+  .duty-offer-main:hover .duty-offer-what { text-decoration:underline; }
+  .duty-offer-when { font-size:12px; opacity:.8; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .duty-offer-what { font-size:13.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-offer-note { font-size:12px; font-style:italic; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-seats { flex:none; display:flex; align-items:center; gap:3px; padding:0 8px; }
+  .duty-seat { width:9px; height:9px; border:1.5px solid currentColor; border-radius:50%; }
+  .duty-seat.is-taken { background:currentColor; }
+  .duty-offer .duty-pts { min-width:32px; font-size:13.5px; border-left:1px solid; }
+  .duty-offer.is-free .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
+  .duty-offer.is-sale .duty-pts { border-color:var(--brass); color:var(--brass-ink); }
+  .duty-bonus { flex:none; align-self:center; margin-left:-1px; padding:1px 6px; border-radius:0 999px 999px 0;
+    background:var(--brass); color:#fff; font-size:11.5px; font-weight:700; }
+  .duty-offer-form { display:flex; }
+  .duty-offer-act { min-width:56px; padding:0 14px; border:0; border-left:1px solid; color:#fff; font:inherit;
+    font-size:13px; font-weight:700; cursor:pointer; }
+  .duty-offer.is-free .duty-offer-act { background:var(--green); border-color:var(--green); }
+  .duty-offer.is-free .duty-offer-act:hover { background:var(--green-700); }
+  .duty-offer.is-sale .duty-offer-act { background:var(--brass); border-color:var(--brass); }
+  .duty-offer.is-sale .duty-offer-act:hover { background:var(--brass-ink); }
+
+  /* A cancelled shift: greyed and hatched like a slot that does not exist, but framed and named, so it
+     reads as a shift that was there and is not. */
+  .duty-cancelled { display:block; padding:5px 7px; border:1px solid var(--border-strong); border-radius:6px;
+    text-align:center; color:var(--muted); font-size:12px; font-weight:600; text-decoration:none;
+    background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-cancelled:hover { border-color:var(--muted); color:var(--ink); }
+  /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
+     points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
+     spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
+     the table's narrowest width, so a long name is cut off instead of widening the sheet. */
+  .duty-extra { width:13rem; }
+  .duty-special { width:0; min-width:100%; border:1px solid var(--border-strong); border-radius:6px;
+    background:var(--surface); overflow:hidden; }
+  .duty-special + .duty-special { margin-top:4px; }
+  .duty-special > summary { display:flex; align-items:stretch; min-height:26px; cursor:pointer; list-style:none; }
+  .duty-special > summary::-webkit-details-marker { display:none; }
+  .duty-special-text { flex:1; min-width:0; position:relative; padding:1px 6px 1px 17px; line-height:12.5px;
+    display:flex; flex-direction:column; justify-content:center; }
+  .duty-special-text::before { content:"▸"; position:absolute; left:6px; top:50%; translate:0 -50%;
+    font-size:11px; color:var(--muted); transition:rotate .15s; }
+  .duty-special[open] .duty-special-text::before { rotate:90deg; }
+  .duty-special > summary:hover { background:var(--green-050); }
+  .duty-special-title, .duty-special-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .duty-special-title { font-size:12px; font-weight:600; color:var(--ink); }
+  .duty-special-meta { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  /* Folded, it takes the colour of what it offers you: blue if you hold a spot, green while one is free. */
+  .duty-special.is-mine { border-color:var(--mine); background:var(--mine-bg); }
+  .duty-special.is-mine .duty-special-title { color:var(--mine-ink); }
+  .duty-special.is-mine > summary > .duty-pts { background:var(--mine); border-color:var(--mine); color:#fff; }
+  .duty-special.is-free { border-color:var(--green); background:var(--green-050); }
+  .duty-special.is-free .duty-special-title { color:var(--green-700); }
+  .duty-special.is-free > summary > .duty-pts { background:var(--green-100); border-color:var(--green); color:var(--green-700); }
+  .duty-special.is-free.is-soon { border:2px solid var(--neg); margin:-1px; }
+  .duty-special.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
+    box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
+  .duty-special.is-disabled { background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
+  .duty-special.is-disabled .duty-special-title { color:var(--muted); }
+  .duty-special-body { padding:4px 6px 6px; border-top:1px solid var(--border); }
+  .duty-special-body .duty-slots { flex-wrap:wrap; }
+  .duty-special-body .duty-slot { flex:1 1 6rem; }
+  .duty-special-link { display:inline-block; margin-top:4px; font-size:12px; }
+
+  .duty-dialog { width:min(440px, calc(100vw - 32px)); margin:auto; padding:22px 24px; border:0;
+    border-radius:var(--radius); background:var(--surface); color:var(--ink); box-shadow:0 20px 50px rgb(0 0 0 / .3); }
+  .duty-dialog::backdrop { background:rgba(15, 30, 22, .45); }
+  .duty-dialog h2 { margin:0 0 10px; font-size:20px; }
+  .duty-dialog-assign { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
+  .duty-dialog-assign-row { display:flex; gap:8px; align-items:center; margin-top:4px; }
+  .duty-dialog-assign-row select { flex:1; min-width:0; width:auto; }
+  .duty-dialog [data-duty-dialog-text] { font-weight:600; }
+  .duty-dialog [data-duty-dialog-spots]:empty { display:none; }
+  .duty-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
+
+  /* ---- Køkkenvagter: the balance forecast on Min køkkenkonto ----
+     Zone colours are read by frontend/src/kitchen-forecast.ts from these properties, so the chart's
+     bands and this legend cannot drift apart. Under -6 is the alarm zone: deeper red and hatched. */
+  .forecast, .duty-dash, .rules { --zone-good:#0CA30C; --zone-warn:#E3A008; --zone-neg:#D03B3B; --zone-alarm:#8E1B1B;
+    --zone-good-fill:rgba(12,163,12,.10); --zone-warn-fill:rgba(250,178,25,.24);
+    --zone-neg-fill:rgba(208,59,59,.12); --zone-alarm-fill:rgba(208,59,59,.30);
+    --zone-alarm-hatch:rgba(142,27,27,.45); }
+  .forecast h2 { margin:0 0 4px; }
+  .forecast > p { margin:0 0 14px; }
+  .forecast-alarm { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px;
+    margin:0 0 16px; padding:12px 16px; border-radius:var(--radius-sm); background:var(--zone-alarm); color:#fff;
+    box-shadow:0 0 0 3px rgba(208,59,59,.25); }
+  .forecast-alarm .btn { background:#fff; color:var(--zone-alarm); font-weight:600; }
+  .forecast-alarm .btn:hover { background:var(--neg-bg); color:var(--zone-alarm); }
+  .chip-alarm { background:var(--zone-alarm, #8E1B1B); color:#fff; border-color:var(--zone-alarm, #8E1B1B); }
+
+  .forecast-stats { display:flex; flex-wrap:wrap; gap:8px 32px; margin:0 0 14px; }
+  .forecast-stats dt { font-size:12.5px; color:var(--muted); }
+  .forecast-stats dd { margin:2px 0 0; display:flex; align-items:center; gap:8px; }
+  .forecast-stats strong { font-size:24px; line-height:1.1; font-variant-numeric:tabular-nums; }
+
+  .forecast-legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin:0 0 6px; padding:0; list-style:none;
+    font-size:12.5px; color:var(--muted); }
+  .forecast-legend li { display:flex; align-items:center; gap:6px; }
+  .forecast-swatch { width:14px; height:10px; border-radius:2px; }
+  .forecast-swatch.is-good { background:var(--zone-good-fill); box-shadow:inset 0 0 0 1px var(--zone-good); }
+  .forecast-swatch.is-warn { background:var(--zone-warn-fill); box-shadow:inset 0 0 0 1px var(--zone-warn); }
+  .forecast-swatch.is-neg { background:var(--zone-neg-fill); box-shadow:inset 0 0 0 1px var(--zone-neg); }
+  .forecast-swatch.is-alarm { box-shadow:inset 0 0 0 1px var(--zone-alarm);
+    background:repeating-linear-gradient(135deg, var(--zone-alarm-hatch) 0 2px, var(--zone-alarm-fill) 2px 5px); }
+
+  /* Height includes the x-axis band, so the month labels are never cut off. */
+  .forecast-chart { position:relative; height:280px; }
+  @media (max-width: 640px) { .forecast-chart { height:230px; } }
+
+  .forecast-table { margin-top:12px; }
+  .forecast-table summary { cursor:pointer; color:var(--green-700); font-weight:600; font-size:14px; }
+  .forecast-table table { width:100%; margin-top:8px; border-collapse:collapse; font-size:14px; }
+  .forecast-table th, .forecast-table td { padding:6px 8px; text-align:left; }
+  .forecast-table td:nth-child(3), .forecast-table td:nth-child(4),
+  .forecast-table th:nth-child(3), .forecast-table th:nth-child(4) { text-align:right; font-variant-numeric:tabular-nums; }
+  .zone-good { color:var(--pos); } .zone-warn { color:var(--brass-ink); }
+  .zone-neg { color:var(--neg); } .zone-alarm { color:#fff; background:var(--zone-alarm); padding:1px 6px; border-radius:4px; }
+
+  /* ---- Køkkenvagter: the overview for Køkkengruppen and Inspektionen ---- */
+  .duty-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin:0 0 4px; }
+  .duty-tile { display:flex; flex-direction:column; gap:2px; padding:14px 16px; border:1px solid var(--border);
+    border-radius:var(--radius); background:var(--surface); box-shadow:var(--shadow-sm); color:var(--ink); text-decoration:none; }
+  a.duty-tile:hover { border-color:var(--green); color:var(--ink); }
+  .duty-tile strong { font-size:30px; line-height:1.15; font-variant-numeric:tabular-nums; }
+  .duty-tile-label { font-size:13px; font-weight:600; color:var(--muted); }
+  .duty-tile-note { font-size:12.5px; color:var(--muted); }
+  .duty-tile.is-neg { background:var(--neg-bg); border-color:#e7c7c3; }
+  .duty-tile.is-neg strong { color:var(--neg); }
+  .duty-tile.is-alarm { background:var(--zone-alarm); border-color:var(--zone-alarm); color:#fff; }
+  .duty-tile.is-alarm .duty-tile-label, .duty-tile.is-alarm .duty-tile-note { color:rgba(255,255,255,.88); }
+
+  .duty-dist { display:grid; grid-template-columns:7rem 1fr; align-items:center; gap:10px; margin:10px 0; }
+  .duty-dist-label { font-size:13px; font-weight:600; color:var(--muted); }
+  .duty-dist-bar { display:flex; gap:2px; min-height:26px; }
+  .duty-dist-seg { display:flex; align-items:center; justify-content:center; min-width:24px; border-radius:4px;
+    font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--ink); }
+  .duty-dist-seg.is-good { background:var(--zone-good-fill); box-shadow:inset 0 0 0 1px var(--zone-good); }
+  .duty-dist-seg.is-warn { background:var(--zone-warn-fill); box-shadow:inset 0 0 0 1px var(--zone-warn); }
+  .duty-dist-seg.is-neg { background:var(--zone-neg-fill); box-shadow:inset 0 0 0 1px var(--zone-neg); }
+  .duty-dist-seg.is-alarm { background:var(--zone-alarm); color:#fff; }
+  .duty-dist-note { margin:12px 0 0; font-size:13px; }
+
+  .duty-table-scroll { overflow-x:auto; }
+  .duty-table { width:100%; border-collapse:collapse; font-size:14px; }
+  .duty-table th, .duty-table td { padding:6px 10px; text-align:left; vertical-align:middle; white-space:nowrap; }
+  .duty-table .num { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width: 640px) { .duty-table .col-spark { display:none; } }
+
+  .duty-spark { display:block; overflow:visible; }
+  /* Quieter than the big chart: a table of them must read as rows of lines, not of colour. */
+  .spark-band { opacity:.7; }
+  .spark-band.is-good { fill:var(--zone-good-fill); }
+  .spark-band.is-warn { fill:var(--zone-warn-fill); }
+  .spark-band.is-neg { fill:var(--zone-neg-fill); }
+  .spark-band.is-alarm { fill:var(--zone-alarm-fill); }
+  .spark-check { stroke:var(--muted); stroke-width:1; opacity:.55; }
+  .spark-line { fill:none; stroke:var(--ink); stroke-width:1.5; stroke-linejoin:round; }
+  .spark-end { stroke:var(--surface); stroke-width:1.5; }
+  .spark-end.is-good { fill:var(--zone-good); } .spark-end.is-warn { fill:var(--zone-warn); }
+  .spark-end.is-neg { fill:var(--zone-neg); } .spark-end.is-alarm { fill:var(--zone-alarm); }
+
+  /* Firm vs tentative. The 30 days ahead count only shifts that can no longer be unenrolled from;
+     the end of the calendar also counts ones that can, so everything about it is drawn outlined
+     and dashed instead of filled: same zone colours, less certainty. */
+  .duty-th-note { display:block; font-size:11px; font-weight:500; color:var(--muted); letter-spacing:.02em; }
+  .forecast-stats .duty-th-note { display:inline; margin-left:4px; }
+  .duty-firm-note { margin:8px 2px 0; font-size:13px; }
+  .forecast-firm-note { margin:-6px 0 14px; font-size:13px; }
+  .duty-dist-label small { display:block; font-size:11px; font-weight:500; }
+
+  .duty-tile.is-tentative { border-style:dashed; box-shadow:none; }
+  .duty-tile.is-tentative.is-neg { background:var(--surface); border-color:var(--neg); }
+  .duty-tile.is-tentative.is-alarm { background:var(--surface); border-color:var(--zone-alarm); color:var(--ink); }
+  .duty-tile.is-tentative.is-alarm strong { color:var(--zone-alarm); }
+  .duty-tile.is-tentative.is-alarm .duty-tile-label, .duty-tile.is-tentative.is-alarm .duty-tile-note { color:var(--muted); }
+
+  .duty-dist.is-tentative .duty-dist-seg { box-shadow:none; border:1px dashed; background:transparent; }
+  .duty-dist.is-tentative .duty-dist-seg.is-good { border-color:var(--zone-good); }
+  .duty-dist.is-tentative .duty-dist-seg.is-warn { border-color:var(--zone-warn); }
+  .duty-dist.is-tentative .duty-dist-seg.is-neg { border-color:var(--zone-neg); }
+  .duty-dist.is-tentative .duty-dist-seg.is-alarm { border-color:var(--zone-alarm); background:var(--zone-neg-fill); color:var(--zone-alarm); }
+
+  .chip.is-tentative { background:transparent; border-style:dashed; }
+  .chip-alarm.is-tentative { color:var(--zone-alarm, #8E1B1B); }
+  .zone-alarm.is-tentative { background:transparent; color:var(--zone-alarm); border:1px dashed var(--zone-alarm); }
+  .spark-line.is-tentative { stroke-dasharray:3 2.5; }
   /* @mentions: the rendered link (core/mentions.py) and the composer's picker (mention.ts). */
   [data-mention] { font-weight:600; color:var(--green); text-decoration:none; }
   a[data-mention]:hover { text-decoration:underline; }

@@ -1,12 +1,13 @@
 """What goes into a resident's subscribed calendar, by their CalendarSubscription's choices.
 
-Each source renders its own entries; this only picks them. Kitchen and cleaning shifts join here once
+Each source renders its own entries; this only picks them. Cleaning shifts join here once
 they exist.
 
   * **Begivenheder** — every event the resident can see, or only those they said ja to. The title
     says where they stand when it is not "kommer" ("Ikke svaret: Fællesspisning"), because the title
     is what every calendar app shows; only a ja blocks the time.
   * **Fødselsdage** — the active alumneliste's birthdays (residents.birthdays), as all-day entries.
+  * **Køkkenvagter** — the resident's own kitchen shifts (kitchen.icalendar), always included.
 """
 
 import datetime
@@ -20,6 +21,7 @@ from events import access
 from events import icalendar as event_ics
 from events.models import ICAL_UID_DOMAIN, Answer, Rsvp
 from events.services import my_state
+from kitchen import icalendar as kitchen_ics
 from residents import birthdays
 from residents.models import Resident
 
@@ -95,6 +97,9 @@ def _birthday_entries() -> list[str]:
 def render(subscription: CalendarSubscription) -> str:
     resident = subscription.resident
     body = _event_entries(resident, subscription.events)
+    # Your own kitchen shifts, always: there is no switch for them yet, and a shift you hold is
+    # one you want in your calendar.
+    body += kitchen_ics.vevents_for(resident.pk, current_datetime() - LOOKBACK)
     if subscription.include_birthdays:
         body += _birthday_entries()
     return document(body, name=NAME)

@@ -525,6 +525,27 @@ def mark_not_done(rows: QuerySet[Notification]) -> int:
     return restored
 
 
+def withdraw(*, url: str, category_in: Iterable[str], group_key: str | None = None) -> int:
+    """Take back what was said about `url` in the categories `category_in`: delete those rows, and
+    refresh the open bells of whoever could see one, so neither badge nor panel shows what is gone.
+    Read, unread and done rows alike: a withdrawn row leaves the "Færdige" tab too, read and done
+    state with it. A push already shown on a phone cannot be taken back. Returns how many rows were
+    deleted.
+
+    `group_key` narrows it to the rows with that key — "" for ungrouped rows only. A feature that
+    also collects (notify_collected) passes "", so a collected row that still names other items is
+    never deleted here; withdraw_collected takes the item out of those."""
+    rows = Notification.objects.filter(url=url, category__in=list(category_in))
+    if group_key is not None:
+        rows = rows.filter(group_key=group_key)
+    # Read before the DELETE: afterwards there is nothing left to say whose they were.
+    recipients = list(rows.filter(in_app=True).values_list("recipient_id", flat=True).distinct())
+    deleted, _ = rows.delete()
+    if recipients:
+        live.inbox_changed(recipients)
+    return deleted
+
+
 def unseen_count(resident_id: int) -> int:
     """The bell's badge. Only what the dropdown can show — a push-only row is not unseen in-app."""
     return Notification.objects.filter(recipient_id=resident_id).visible().unseen().count()
