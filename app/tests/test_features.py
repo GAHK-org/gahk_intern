@@ -8,7 +8,7 @@ from collections.abc import Callable
 from runpy import run_path
 
 import pytest
-from django.contrib.auth.hashers import PBKDF2PasswordHasher, identify_hasher, make_password
+from django.contrib.auth.hashers import PBKDF2PasswordHasher, check_password, identify_hasher, make_password
 from django.core import mail
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -52,6 +52,27 @@ def test_only_local_development_hashes_passwords_quickly(
         assert hasher.decode(encoded)["iterations"] == iterations
         assert hasher.verify("hemmelig", encoded)
         assert not hasher.must_update(encoded)  # a login does not hash it again
+
+
+def test_a_login_with_debug_on_never_weakens_a_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Should DEBUG ever be on in production by accident, logging in must leave the stored hash alone.
+    A password hashed meanwhile is brought up to full strength once DEBUG is off again."""
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    hashers = {}
+    for debug in ("0", "1"):
+        monkeypatch.setenv("DJANGO_DEBUG", debug)
+        hashers[debug] = run_path(config_settings.__file__)["PASSWORD_HASHERS"]
+    rehashed: list[str] = []
+
+    with override_settings(PASSWORD_HASHERS=hashers["0"]):
+        strong = make_password("hemmelig")
+    with override_settings(PASSWORD_HASHERS=hashers["1"]):
+        assert check_password("hemmelig", strong, rehashed.append)
+        assert rehashed == []
+        weak = make_password("hemmelig")
+    with override_settings(PASSWORD_HASHERS=hashers["0"]):
+        assert check_password("hemmelig", weak, rehashed.append)
+        assert rehashed == ["hemmelig"]
 
 
 def test_production_defaults_name_each_host(monkeypatch: pytest.MonkeyPatch) -> None:

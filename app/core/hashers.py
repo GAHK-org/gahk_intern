@@ -44,7 +44,12 @@ class GahkLegacySHA256PasswordHasher(BasePasswordHasher):
 class LocalDevPBKDF2PasswordHasher(PBKDF2PasswordHasher):
     """Django's default hasher with almost no work in it, for local development only (settings.py picks
     it when DEBUG is on). The real one takes about a second per hash, which was a minute of every
-    `task seed`. Same algorithm and format, so either verifies the other's hashes, and a login
-    re-hashes a password stored with the other's iteration count."""
+    `task seed`. Same algorithm and format, so either verifies the other's hashes."""
 
     iterations = 10
+
+    def must_update(self, encoded: str) -> bool:
+        # Django would otherwise re-hash a full-strength password with these 10 iterations at login:
+        # every resident's, should DEBUG ever be on in production. The default hasher still upgrades
+        # a hash made here at the first login with DEBUG off.
+        return False
