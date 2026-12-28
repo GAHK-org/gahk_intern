@@ -2972,10 +2972,10 @@
   .duty-slot.is-free.is-critical, .duty-offer.is-free.is-critical { border:2px solid var(--duty-critical); margin:-1px;
     box-shadow:0 0 0 2px rgb(178 58 58 / .35); }
   .duty-slot.is-empty { cursor:default; border-style:dashed; background:transparent; }
-  /* Køkkengruppen, after the shift: an empty spot someone can still be put on, offered on hover. */
-  .duty-slot.is-empty.is-assignable { cursor:pointer; }
-  .duty-slot.is-assignable .duty-name { color:var(--muted); font-weight:500; visibility:hidden; }
-  .duty-slot.is-assignable:hover .duty-name, .duty-slot.is-assignable:focus-visible .duty-name { visibility:visible; }
+  /* Køkkengruppen, after the shift: an empty spot leads to the shift's page, said on hover. */
+  .duty-slot.is-empty.is-openable { cursor:pointer; }
+  .duty-slot.is-openable .duty-name { color:var(--muted); font-weight:500; visibility:hidden; }
+  .duty-slot.is-openable:hover .duty-name, .duty-slot.is-openable:focus-visible .duty-name { visibility:visible; }
   /* Extra spot of a multi-spot holder: shown as theirs, but taken over on click like a free spot. */
   .duty-slot.is-override { border-color:var(--green); color:var(--green-700);
     background:repeating-linear-gradient(135deg, var(--warn-bg) 0 6px, var(--green-100) 6px 12px); }
@@ -3064,7 +3064,7 @@
   .duty-absence-form > p:first-of-type { margin:0 0 10px; }
 
   .duty-shift-admin > form, .duty-shift-admin > p { margin:0; padding:14px 18px; }
-  .duty-shift-admin > * + * { border-top:1px solid var(--border); }
+  .duty-shift-admin > * + *:not(dialog) { border-top:1px solid var(--border); }
 
   /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
      The next 90 days as slot-like rows, the rest as a quiet list. */
@@ -3126,6 +3126,18 @@
     text-align:center; color:var(--muted); font-size:12px; font-weight:600; text-decoration:none;
     background:repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--border) 5px 6px); }
   .duty-cancelled:hover { border-color:var(--muted); color:var(--ink); }
+  /* A shift that gives other points than the schedule says: an arrow for more or fewer, and a violet
+     used nowhere else in the sheet, whatever colour the slot has. After the slots' and offers' own
+     points colours, which are as specific. */
+  :root { --changed:#6B3FA0; --changed-bg:#EFE7F8; }
+  .duty-pts.is-more::after, .duty-points-changed.is-more::after { content:"▲"; content:"▲" / ""; }
+  .duty-pts.is-less::after, .duty-points-changed.is-less::after { content:"▼"; content:"▼" / ""; }
+  .duty-pts:is(.is-more, .is-less)::after { margin-left:2px; font-size:8px; }
+  :is(.duty-slot, .duty-offer) .duty-pts:is(.is-more, .is-less) { background:var(--changed-bg); border-color:var(--changed); color:var(--changed); }
+  .duty-shift-facts .is-changed { border-color:var(--changed); background:var(--changed-bg); }
+  .duty-points-changed { color:var(--changed); }
+  .duty-points-changed::after { margin-left:3px; font-size:12px; vertical-align:2px; }
+
   /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
      points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
      spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
@@ -3166,10 +3178,11 @@
     border-radius:var(--radius); background:var(--surface); color:var(--ink); box-shadow:0 20px 50px rgb(0 0 0 / .3); }
   .duty-dialog::backdrop { background:rgba(15, 30, 22, .45); }
   .duty-dialog h2 { margin:0 0 10px; font-size:20px; }
-  .duty-dialog-assign { margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
-  .duty-dialog-assign-row { display:flex; gap:8px; align-items:center; margin-top:4px; }
-  .duty-dialog-assign-row select { flex:1; min-width:0; width:auto; }
-  .duty-dialog [data-duty-dialog-text] { font-weight:600; }
+  .duty-dialog-admin { display:flex; align-items:center; gap:12px; margin-top:16px; padding-top:14px; border-top:1px solid var(--border); }
+  .duty-dialog-admin[hidden] { display:none; }
+  .duty-dialog-admin > p { flex:1; margin:0; }
+  .duty-dialog-admin > .btn { flex:none; }
+  .duty-dialog [data-duty-dialog-text], .duty-dialog-lead { font-weight:600; }
   .duty-dialog [data-duty-dialog-spots]:empty { display:none; }
   .duty-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
 
