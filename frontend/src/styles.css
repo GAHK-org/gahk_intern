@@ -3138,6 +3138,15 @@
   .duty-points-changed { color:var(--changed); }
   .duty-points-changed::after { margin-left:3px; font-size:12px; vertical-align:2px; }
 
+  /* Fraflyttede: a phone leaves out the latest entry's date, so the rest fits without scrolling. */
+  .duty-moved-out { width:100%; border-collapse:collapse; font-size:14px; }
+  .duty-moved-out th { text-align:left; } .duty-moved-out .col-when { white-space:nowrap; }
+  .duty-moved-out .num { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width: 640px) {
+    .duty-moved-out th, .duty-moved-out td { padding:8px 6px; }
+    .duty-moved-out .col-latest { display:none; }
+  }
+
   /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
      points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
      spots, to take one or see who has them. width:0 + min-width:100% keeps the folded text out of
@@ -3253,15 +3262,6 @@
   .duty-dist-seg.is-neg { background:var(--zone-neg-fill); box-shadow:inset 0 0 0 1px var(--zone-neg); }
   .duty-dist-seg.is-alarm { background:var(--zone-alarm); color:#fff; }
   .duty-dist-note { margin:12px 0 0; font-size:13px; }
-
-  /* Fraflyttede: a phone leaves out the latest entry's date, so the rest fits without scrolling. */
-  .duty-moved-out { width:100%; border-collapse:collapse; font-size:14px; }
-  .duty-moved-out th { text-align:left; } .duty-moved-out .col-when { white-space:nowrap; }
-  .duty-moved-out .num { text-align:right; font-variant-numeric:tabular-nums; }
-  @media (max-width: 640px) {
-    .duty-moved-out th, .duty-moved-out td { padding:8px 6px; }
-    .duty-moved-out .col-latest { display:none; }
-  }
 
   .duty-table-scroll { overflow-x:auto; }
   .duty-table { width:100%; border-collapse:collapse; font-size:14px; }
