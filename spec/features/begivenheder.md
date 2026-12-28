@@ -340,7 +340,7 @@ Two paths, both from `visible_to`:
 
 The iCalendar output is **hand-rolled**: the format in `core/icalendar.py`, an event's VEVENT in
 `events/icalendar.py`. No dependency: CI runs
-`pip-audit` over a frozen lockfile, and this codebase has already made exactly this call once —
+Trivy over a frozen lockfile, and this codebase has already made exactly this call once —
 `core/push.py` explains dropping `django-webpush` for ~30 lines of direct code.
 
 What the format decisions are, and why:
@@ -390,7 +390,7 @@ What the format decisions are, and why:
 | No archive | Keeping events, with a "tidligere" tab. Retention is the shape the list and calendar are built around, not a policy bolted on afterwards. |
 | Moderators cannot see private events | "Inspektionen sees everything". It falsifies the one promise a private event makes. The admin is the escape hatch. |
 | Subqueries in `visible_to` | `Q(invites__resident=r)` joins. An event you are both co-organiser of and invited to comes back twice — a duplicate card, and two VEVENTs sharing one UID, which some clients resolve by dropping both. `.distinct()` patches it and silently stops being enough the moment anyone adds an `annotate(Count(...))`. |
-| Hand-rolled iCalendar | A library. CI runs `pip-audit` over a frozen lockfile; `core/push.py` made the same call for the same reason. |
+| Hand-rolled iCalendar | A library. CI runs Trivy over a frozen lockfile; `core/push.py` made the same call for the same reason. |
 | Feed outside the intranet's URLconf | Inside it. A proxy gate or `LoginRequiredMiddleware` would kill every subscription **silently**. |
 | `core.rollout` extracted | A third copy of the gate. `opslagstavle/access.py` said verbatim that a third feature wanting it is the point to extract it. This was the third. |
 

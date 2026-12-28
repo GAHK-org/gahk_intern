@@ -67,14 +67,37 @@ jobs:
         with: { enable-cache: true }
       - run: uv run python -m pytest -q
 
+  # Known vulnerabilities in the locked dependencies (Trivy). ignore-unfixed: only those with a fixed
+  # release fail the job, since there is nothing to bump to for the others.
+  # The action is pinned to a commit, not a tag: its tags were replaced with malicious code in March
+  # 2026 (GHSA-69fq-xp46-6x23). Dependabot bumps the commit and the version comment together. Give this
+  # job no secrets and no more than read access.
   security:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-      # Audit the locked prod dependencies (exported from uv.lock, no requirements file committed).
-      - run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt
-      - run: uvx pip-audit -r /tmp/req.txt
+      - name: Python packages in production
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: uv.lock
+          scanners: vuln
+          ignore-unfixed: true
+          exit-code: "1"
+      # Dev dependencies too: they are the build tools that make the JavaScript and CSS we ship.
+      - name: Frontend packages
+        if: ${{ !cancelled() }} # report both, also when the first finds something
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          scan-type: fs
+          scan-ref: frontend/package-lock.json
+          scanners: vuln
+          ignore-unfixed: true
+          exit-code: "1"
 
   # Builds the production image on every run. On a push to main it is also pushed to GHCR as
   # :sha-<commit>, but not yet as :main — the tag production deploys (DEPLOY.md §4a); see `publish`.

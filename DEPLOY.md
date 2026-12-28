@@ -117,7 +117,7 @@ every mail goes through `core.mail`'s outbox.) In running use, a refused mail fa
 
 ## 3. CI (GitHub Actions — `.github/workflows/ci.yml`) **[you: create the repo]**
 Fresh repo (do **not** import the legacy history — it contains plaintext secrets, scope §5). Jobs:
-`lint` (ruff + bandit), `test` (pytest against a Postgres service), `security` (pip-audit), `build`
+`lint` (ruff + bandit), `test` (pytest against a Postgres service), `security` (Trivy), `build`
 (the production image; on `main` also pushed to GHCR) and `publish` (moves `:main`, §4a). Add **Dependabot**. mypy is optional (code is currently untyped) — add later with django-stubs.
 
 ## 4. Hosting (Hetzner) **[you]**

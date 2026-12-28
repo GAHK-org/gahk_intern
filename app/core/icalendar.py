@@ -5,8 +5,8 @@ birthday); this module is the format they share.
 
 Hand-rolled, and that is the same call core.push made about django-webpush. We only ever EMIT, and
 only VCALENDAR + VEVENT with about a dozen properties. The `icalendar` package is a parser as well
-as a builder, and the parsing half would be permanent attack surface and a permanent pip-audit
-obligation for code nothing here would ever call. CI runs pip-audit over the locked production
+as a builder, and the parsing half would be permanent attack surface and a permanent security-scan
+obligation for code nothing here would ever call. CI runs Trivy over the locked production
 dependencies on every push; a text format does not earn a place in that set.
 
 `icalendar` IS a dev dependency, used by one test as an independent oracle: hand-rolled in
