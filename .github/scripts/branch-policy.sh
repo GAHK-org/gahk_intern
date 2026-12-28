@@ -7,8 +7,8 @@
 set -euo pipefail
 
 # Which branches may open a pull request into main and into dev (bash regexes on the head branch).
-# Dependabot opens version updates against dev and security updates against main.
-INTO_MAIN='^(dev|hotfix/.+|dependabot/.+)$'
+# Dependabot's go into dev only, security updates included (see dependabot.yml).
+INTO_MAIN='^(dev|hotfix/.+)$'
 INTO_DEV='^((feature|fix|copilot|dependabot)/.+|automation/sync-main-[0-9a-f]+)$'
 
 # `git commit-tree` below needs an identity; the trial merges it makes are never pushed.
@@ -65,7 +65,7 @@ judge_flow() {  # base head sha cross_repository
   local base=$1 head=$2 sha=$3 cross=$4
   if [ "$base" = main ]; then
     if [ "$cross" = true ] || ! [[ $head =~ $INTO_MAIN ]]; then
-      post "$sha" branch-flow failure "Only dev, hotfix/** and dependabot/** may merge into main"
+      post "$sha" branch-flow failure "Only dev and hotfix/** may merge into main"
       return
     fi
     # A hotfix may hold commits of its own and of main, but none that are on dev and not yet released.

@@ -75,7 +75,7 @@ næste release, og `main` er det, der kører i produktion.
 | `dev` (release) | – | `main` | **Create a merge commit** |
 | `hotfix/…` | `main` | `main` | **Squash and merge** |
 | `automation/sync-main-…` (branch og PR laves automatisk) | – | `dev` | **Create a merge commit** – aldrig squash |
-| Dependabot | – | `dev`; sikkerhedsopdateringer: `main` | **Squash and merge** (patch-opdateringer merges automatisk) |
+| Dependabot (også sikkerhedsopdateringer) | – | `dev` | **Squash and merge** (patch-opdateringer merges automatisk) |
 
 **Release:** Åbn en PR fra `dev` til `main`, og merge med "Create a merge commit". Squash eller rebase
 aldrig en release: så deler `main` og `dev` ikke længere historik, og hver release giver de samme
@@ -91,15 +91,18 @@ konflikter igen.
    åbnet PR'en, så du må godt godkende den selv.
 
 Indtil sync-PR'en er merget, er PR'er ind i `dev` blokeret – så rettelsen ikke går tabt i næste
-release. Det samme gælder, når Dependabot har merget en sikkerhedsopdatering ind i `main`.
+release.
+
+**Sikkerhedsopdateringer** fra Dependabot går ind i `dev` og kommer i drift med næste release. Kan en
+af dem ikke vente, så lav den som et hotfix. Dependabot åbner dem altid mod repoets standardbranch
+(*Settings → General → Default branch*), så den skal være `dev`.
 
 **Tjekkene `branch-flow` og `in-sync`** (`.github/workflows/branch-policy.yml`) håndhæver reglerne:
 
 - `branch-flow` fejler: branchen må ikke merges derind (tjek navnet og målet), eller en hotfix
   indeholder upubliceret arbejde fra `dev` – lav den forfra fra `main`.
 - `in-sync`: *"main has changes dev lacks"* – merge sync-PR'en ind i `dev` først.
-- `in-sync`: *"main has moved on"* – klik "Update branch" (på Dependabots PR'er: kommentér
-  `@dependabot rebase`).
+- `in-sync`: *"main has moved on"* – klik "Update branch".
 
 ## Licens
 

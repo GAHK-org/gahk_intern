@@ -2,10 +2,10 @@ name: Branch policy
 
 # Posts two commit statuses on every open pull request into main and dev, for the rulesets to require:
 #
-#   branch-flow  Which branches may merge where. Into main: dev, hotfix/** and dependabot/**, and a
-#                hotfix must be branched from main, not carry unreleased work from dev. Into dev:
-#                feature/**, fix/**, copilot/**, dependabot/** and the sync branches
-#                sync-main-to-dev.yml pushes. README.md ("Branches og pull requests") is the guide.
+#   branch-flow  Which branches may merge where. Into main: dev and hotfix/**, and a hotfix must be
+#                branched from main, not carry unreleased work from dev. Into dev: feature/**,
+#                fix/**, copilot/**, dependabot/** and the sync branches sync-main-to-dev.yml
+#                pushes. README.md ("Branches og pull requests") is the guide.
 #   in-sync      Into main: the branch already has every change on main, so the CI that ran on it is CI
 #                on the files that land. Into dev: dev will have every change on main once it is merged,
 #                so only the sync pull request can merge while main is ahead and dev cannot drift.
@@ -26,10 +26,11 @@ name: Branch policy
 # A pull request is judged when CI starts on it: GitHub blocks pull_request_target on public
 # repositories unless an Actions policy allows it (since 2026-12-02), and pull_request would run this
 # file as the pull request has it, so a pull request could loosen its own check. workflow_run always
-# runs this file and the script as they are on main, with a token that can post statuses, and only
-# for CI runs on pull requests (CI's own runs on pushes to main are covered by `push` here). The
-# script only reads the pull requests' commits with git; it never checks out or runs them. A change to
-# this file or the script therefore takes effect for pull request runs once it is released to main.
+# runs this file and the script as they are on the default branch (dev), with a token that can post
+# statuses, and only for CI runs on pull requests (CI's own runs on pushes to main are covered by
+# `push` here). The script only reads the pull requests' commits with git; it never checks out or runs
+# them. A change to this file or the script therefore takes effect for pull request runs once it is
+# merged into dev.
 # Changing a pull request's base starts no CI run; the next push to main or dev judges it.
 #
 # workflow_dispatch is for sync-main-to-dev.yml: GitHub starts no workflow for the pull request it

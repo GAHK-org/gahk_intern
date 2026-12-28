@@ -1,7 +1,8 @@
 version: 2
-# Version updates go to dev and ship with the next release, like any other change. Security updates
-# ignore target-branch and always open against main (the default branch); they are hotfixes, and
-# sync-main-to-dev.yml carries them back to dev.
+# Everything goes to dev and ships with the next release, like any other change. target-branch does
+# that for version updates only: security updates ignore it and always open against the repository's
+# default branch, so that has to be dev too (Settings > General > Default branch). branch-policy.sh
+# lets no Dependabot branch into main. A fix that cannot wait for the next release is a hotfix.
 updates:
   # Python dependencies (pyproject.toml + uv.lock).
   - package-ecosystem: "uv"
