@@ -74,10 +74,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       # Audit the locked prod dependencies (exported from uv.lock, no requirements file committed).
       - run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt
-      # Ignored until Pillow 13.1.0 is out, which fixes it (13.0.0 is the newest release): a crash in
-      # ImageMath's integer divide/modulo, which neither the app nor its dependencies use. Remove the
-      # flag when bumping Pillow.
-      - run: uvx pip-audit -r /tmp/req.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
+      - run: uvx pip-audit -r /tmp/req.txt
 
   # Builds the production image on every run. On a push to main it is also pushed to GHCR as
   # :sha-<commit>, but not yet as :main — the tag production deploys (DEPLOY.md §4a); see `publish`.
