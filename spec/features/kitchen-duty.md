@@ -126,6 +126,7 @@ No kitchen page scrolls sideways. Up to 700 px wide:
 - The calendar (and the history page) is one row per day instead of columns: morning, midday and evening side by side, each under its own time, two spots stacked, and special shifts on a line below.
 - Account entries fold to two lines: the text and the amount, then the date, the kind and the balance after. The balance before is left out.
 - The overview's tables fold to the name with the three balances, then the next shift and the number of shifts. The small forecast curves are left out.
+- The list of residents who have moved out folds to the name and the balance, then when they moved out and the date of the latest entry.
 
 Between that and a full screen the calendar scrolls sideways inside its own box. On a touch screen "Åbn" on an administrator's empty spot after the shift is always visible, as there is no hover.
 

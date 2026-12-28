@@ -26,8 +26,8 @@
     <table class="zebra duty-moved-out">
       <thead>
         <tr>
-          <th>Beboer</th>
-          <th>Fraflyttet</th>
+          <th class="col-name">Beboer</th>
+          <th class="col-when">Fraflyttet</th>
           <th class="num">Saldo</th>
           <th class="col-latest">Seneste postering</th>
         </tr>
@@ -35,7 +35,7 @@
       <tbody>
         {% for row in rows %}
           <tr>
-            <td>{% resident_link row.resident %}</td>
+            <td class="col-name">{% resident_link row.resident %}</td>
             <td class="col-when">{% if row.resident.move_out_date %}{{ row.resident.move_out_date|date:"j. M Y" }}{% else %}<span class="muted" title="Ingen fraflytningsdato; sidst på alumnelisten for {{ row.last_month|date:'F Y' }}">efter {{ row.last_month|date:"M Y" }}</span>{% endif %}</td>
             <td class="num"><strong class="zone-{{ row.zone }}">{{ row.balance }}</strong></td>
             <td class="col-latest">{% if row.latest %}{{ row.latest|date:"j. M Y" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>

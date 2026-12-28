@@ -3148,14 +3148,10 @@
   .duty-points-changed { color:var(--changed); }
   .duty-points-changed::after { margin-left:3px; font-size:12px; vertical-align:2px; }
 
-  /* Fraflyttede: a phone leaves out the latest entry's date, so the rest fits without scrolling. */
+  /* Fraflyttede (folded to two lines in "Køkkenvagter on a phone" below). */
   .duty-moved-out { width:100%; border-collapse:collapse; font-size:14px; }
   .duty-moved-out th { text-align:left; } .duty-moved-out .col-when { white-space:nowrap; }
   .duty-moved-out .num { text-align:right; font-variant-numeric:tabular-nums; }
-  @media (max-width: 640px) {
-    .duty-moved-out th, .duty-moved-out td { padding:8px 6px; }
-    .duty-moved-out .col-latest { display:none; }
-  }
 
   /* Særlige: each special shift folded to the height of one slot (name; time and spots taken; its
      points in the slot's points box), so a day with one keeps an ordinary row. Opening it shows the
@@ -3393,6 +3389,19 @@
     .duty-ledger .col-date, .duty-ledger .col-kind, .duty-ledger .col-after { font-size:13px; color:var(--muted);
       font-variant-numeric:tabular-nums; }
     .duty-ledger td[colspan] { grid-column:1 / -1; }
+
+    /* Name and balance; under them when they moved out and the latest entry (below it at 320 px). */
+    .duty-moved-out, .duty-moved-out thead, .duty-moved-out tbody { display:block; }
+    .duty-moved-out tr { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; padding:7px 4px; }
+    .duty-moved-out th, .duty-moved-out td { padding:0; }
+    .duty-moved-out th.col-when, .duty-moved-out th.col-latest { display:none; }
+    .duty-moved-out .col-name { flex:1 1 calc(100% - 4rem); min-width:0; overflow-wrap:anywhere; }
+    .duty-moved-out .num { flex:none; }
+    .duty-moved-out td.col-when, .duty-moved-out td.col-latest { order:1; font-size:12px; color:var(--muted); white-space:nowrap; }
+    .duty-moved-out td.col-when { flex:1 0 auto; }
+    .duty-moved-out td.col-when::before { content:"Fraflyttet: "; }
+    .duty-moved-out td.col-latest::before { content:"Postering: "; }
+    .duty-moved-out td[colspan] { flex:1 0 100%; }
   }
   /* @mentions: the rendered link (core/mentions.py) and the composer's picker (mention.ts). */
   [data-mention] { font-weight:600; color:var(--green); text-decoration:none; }
