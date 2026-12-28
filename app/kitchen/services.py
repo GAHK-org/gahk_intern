@@ -10,12 +10,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.db.models import Count, F, QuerySet, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Count, F, IntegerField, OuterRef, Q, QuerySet, Subquery, Sum
+from django.db.models.functions import Coalesce, ExtractDay, ExtractMonth, ExtractYear
 from django.urls import reverse
 from django.utils import timezone
 
-from core.clock import current_datetime
+from core.clock import current_date, current_datetime
 from core.danish import MONTHS, WEEKDAYS_SHORT
 from notifications import categories
 from notifications import services as notifications
@@ -781,6 +781,37 @@ def _current_resident_ids() -> list[int]:
     for a Residency queryset is the wrong id."""
     year, month = active_period()
     return list(Residency.objects.filter(year=year, month=month).values_list("resident_id", flat=True))
+
+
+def moved_out_residents() -> QuerySet[Resident]:
+    """Everyone who has lived here but is not on this month's alumneliste, whose residents the
+    overview covers; the most recently moved out first.
+
+    The move-out date is typed in by hand and may be missing. Then the last alumneliste they were on
+    (`last_period`, as YYYYMM) says when: they sort after every date in that month and before the next."""
+    year, month = active_period()
+    earlier = Residency.objects.filter(
+        Q(year__lt=year) | Q(year=year, month__lt=month), resident=OuterRef("pk")
+    ).order_by("-year", "-month")
+    moved_out = F("move_out_date")
+    return (
+        Resident.objects.exclude(
+            pk__in=Residency.objects.filter(year=year, month=month).values("resident_id")
+        )
+        .annotate(
+            last_period=Subquery(
+                earlier.values(period=F("year") * 100 + F("month"))[:1], output_field=IntegerField()
+            )
+        )
+        .filter(Q(last_period__isnull=False) | Q(move_out_date__lte=current_date()))
+        .annotate(
+            moved_out_order=Coalesce(
+                ExtractYear(moved_out) * 10000 + ExtractMonth(moved_out) * 100 + ExtractDay(moved_out),
+                F("last_period") * 100 + 99,
+            )
+        )
+        .order_by("-moved_out_order", "first_name", "last_name", "pk")
+    )
 
 
 def _negative_resident_ids(below: int) -> list[int]:

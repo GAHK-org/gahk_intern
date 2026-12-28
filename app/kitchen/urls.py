@@ -25,5 +25,6 @@ urlpatterns = [
     path("tildeling/<int:pk>/remove", views.admin_remove, name="admin_remove"),
     path("admin", views.admin_overview, name="admin"),
     path("oversigt", views.dashboard, name="dashboard"),
+    path("oversigt/fraflyttede", views.moved_out, name="moved_out"),
     path("oversigt/beboer/<int:pk>", views.resident_overview, name="resident"),
 ]
