@@ -97,7 +97,7 @@ From the overview, administrators (not Inspektionen) open a list of everyone who
 ## Assignment of shifts
 A resident may self enroll on any free spot of a shift until the shift ends, so a spot nobody took can still be filled while the shift runs. Taken within the hour before it starts, or while it runs, there is no regret window.
 
-In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a heavy red outline, within 24 hours (or running now) a dark red one with a red halo. A cancelled shift is grey and hatched.
+In the shift calendar a resident's own spots are blue, spots they can take green, spots for sale yellow, and spots they can take over from someone holding more than one green and yellow striped. A free spot reads "Ledig"; one that starts within 72 hours gets a heavy red outline, within 24 hours (or running now) a dark red one with a red halo. A cancelled shift is grey and hatched. The spots of one shift are joined by a small neck, so a pair reads as an 8 on its side: spots of the same kind share one outline in their colour, different ones keep their own.
 If the shift is more than 30 days into the future, the resident may unenroll without any consequences.
 
 ### Shifts with multiple spots
@@ -123,7 +123,9 @@ Last, the calendar view, allowing signing up for shifts in the greater future.
 
 ### On a phone
 No kitchen page scrolls sideways. Up to 700 px wide:
-- The calendar (and the history page) is one row per day instead of columns: morning, midday and evening side by side, each under its own time, two spots stacked, and special shifts on a line below.
+- The calendar (and the history page) has two layouts, chosen with a switch above it ("Skema | Dage") and remembered on the device. In both, the weekend shares the weekdays' columns for morning, midday and evening, and special shifts go on a line under their day.
+  - "Skema", the default, is the sheet from a wider screen with one line per day. Each run of weekdays and each weekend has its own head with its times ("Man-fre", "Lør-søn"), which sticks to the top while scrolling until the next one slides over it.
+  - "Dage" shows each shift under its own time, with two spots stacked.
 - Account entries fold to two lines: the text and the amount, then the date, the kind and the balance after. The balance before is left out.
 - The overview's tables fold to the name with the three balances, then the next shift and the number of shifts. The small forecast curves are left out.
 - The list of residents who have moved out folds to the name and the balance, then when they moved out and the date of the latest entry.

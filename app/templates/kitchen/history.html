@@ -19,6 +19,7 @@
       <strong>{{ start|date:"j. M Y" }} – {{ last|date:"j. M Y" }}</strong>
       {% if older %}<a class="btn btn-secondary" href="?til={{ older|date:'Y-m-d' }}">Ældre ›</a>{% endif %}
     </nav>
+    {% include "kitchen/_duty_layout.html" %}
     <p class="duty-legend">
       <span class="duty-slot is-mine">Din vagt</span>
       <span class="duty-slot is-absent"><span class="duty-name">Udeblevet</span></span>

@@ -72,6 +72,7 @@
   <div class="duty-head">
     <h2>Vagtplan</h2>
     <a class="btn btn-secondary" href="{% url 'kitchen:history' %}">Tidligere vagter</a>
+    {% include "kitchen/_duty_layout.html" %}
     <p class="duty-legend">
       <span class="duty-slot is-mine">Din vagt</span>
       <span class="duty-slot is-sale">Til salg</span>

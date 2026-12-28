@@ -1,0 +1,11 @@
+{% comment %}
+  Phone only: switches the plan between the sheet and one block per day (styles.css, "Køkkenvagter on a
+  phone"; kitchen.ts). The choice is kept on the device; set here, before the plan is drawn.
+{% endcomment %}
+<script>
+  try { if (localStorage.getItem("duty-layout") === "days") document.documentElement.classList.add("duty-days"); } catch (e) {}
+</script>
+<div class="duty-layout" role="group" aria-label="Visning">
+  <button type="button" data-duty-layout="sheet" aria-pressed="true">Skema</button>
+  <button type="button" data-duty-layout="days" aria-pressed="false">Dage</button>
+</div>
