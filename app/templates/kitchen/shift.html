@@ -161,7 +161,7 @@
     {% endfor %}
   </ul>
 
-  {% if is_admin and assignable or is_admin and can_assign or is_admin and not shift.completed_at %}
+  {% if is_admin and assignable or is_admin and can_assign or can_set_points or is_admin and not shift.completed_at %}
     <h2>Administration</h2>
     <div class="card-flat duty-shift-admin mb-4">
       {% if assignable %}
@@ -185,16 +185,17 @@
       {% elif can_assign %}
         <p class="muted text-sm">Vagten er fuld. Fjern en tilmeldt for at skrive en anden på.</p>
       {% endif %}
-      {% if not shift.completed_at and shift.kind != "special" %}
-        <form method="post" action="{% url 'kitchen:set_points' shift.pk %}">
+      {% if can_set_points %}
+        <form method="post" action="{% url 'kitchen:set_points' shift.pk %}"{% if assignments or shift.has_started %} data-duty-points-confirm{% endif %}>
           {% csrf_token %}
           <div class="duty-inline">
             <label for="shift-points">Point pr. plads</label>
             <input id="shift-points" type="number" name="points" min="0" max="{{ max_points }}" value="{{ shift.base_points }}" required aria-describedby="shift-points-note">
             <button type="submit" class="btn btn-secondary">Gem point</button>
           </div>
-          <p class="muted text-sm" id="shift-points-note">Fra 0 til {{ max_points }}. Normalt giver vagten {{ shift.points_per_spot }}; skriv det for at gå tilbage.</p>
+          <p class="muted text-sm" id="shift-points-note">Fra 0 til {{ max_points }}. Normalt giver vagten {{ shift.points_per_spot }}; skriv det for at gå tilbage. Kan ændres op til {{ absence_days }} dage efter vagten.</p>
         </form>
+        {% if assignments or shift.has_started %}{% include "kitchen/_points_dialog.html" %}{% endif %}
       {% endif %}
       {% if not shift.completed_at %}
         <form method="post" action="{% url 'kitchen:set_bonus' shift.pk %}">

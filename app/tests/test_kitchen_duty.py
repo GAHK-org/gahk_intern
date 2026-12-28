@@ -502,8 +502,83 @@ def test_kitchen_group_sets_what_a_standard_shift_gives(make_resident: Callable)
     _end(shift)
     services.complete_shift(shift)
     assert _balance(r) == 4
-    with pytest.raises(services.ShiftError, match="allerede uddelt"):
-        services.set_points(shift, 3)
+
+
+def _notices(resident: object) -> list[str]:
+    return list(
+        Notification.objects.filter(recipient=resident, title__contains="andre point")
+        .order_by("pk")
+        .values_list("body", flat=True)
+    )
+
+
+def test_changing_an_ended_shifts_points_corrects_the_accounts_within_45_days(
+    make_resident: Callable,
+) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    present, absent = make_resident(email="p@gahk.dk"), make_resident(email="a@gahk.dk")
+    shift = _standard_shift()
+    for r in (present, absent):
+        services.enroll(shift, r)
+    _end(shift)
+    services.complete_shift(shift)
+    assignment = KitchenAssignment.objects.get(shift=shift, resident=absent)
+    services.mark_absent(assignment, 1, officer)
+    assert (_balance(present), _balance(absent)) == (3, -1)
+
+    services.set_points(shift, 2, officer)
+    assert (_balance(present), _balance(absent)) == (2, -1)  # nothing to correct for the absent
+    entry = present.kitchen_entries.first()
+    assert (entry.amount, entry.kind, entry.created_by) == (-1, "shift", officer)
+    assert "fra 3 til 2 point" in entry.message
+    assert "1 point er trukket fra din konto" in _notices(present)[0]
+    assert "Din konto ændres ikke" in _notices(absent)[0]
+    services.set_points(shift, 5, officer)
+    assert _balance(present) == 5 and "3 point er lagt til din konto" in _notices(present)[1]
+
+    # Withdrawn, the absence gives what the shift gives now; taken off, everything goes back.
+    assignment.refresh_from_db()
+    services.withdraw_absence(assignment, officer)
+    assert _balance(absent) == 5
+    services.admin_unenroll(KitchenAssignment.objects.get(shift=shift, resident=present), officer)
+    assert _balance(present) == 0
+
+    for days, allowed in ((44, True), (46, False)):
+        shift.starts_at = timezone.now() - datetime.timedelta(days=days)
+        shift.save()
+        page_client = Client()
+        page_client.force_login(officer)
+        page = page_client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+        assert ('name="points"' in page) == allowed
+    with pytest.raises(services.ShiftError, match="45 dage"):
+        services.set_points(shift, 1, officer)
+
+
+def test_changing_points_ahead_tells_those_on_the_shift_and_asks_first(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    r, other = make_resident(email="r@gahk.dk", first_name="Rasmus"), make_resident(email="o@gahk.dk")
+    shift = _standard_shift()
+    url = reverse("kitchen:shift", args=[shift.pk])
+    client = Client()
+    client.force_login(officer)
+    assert "data-duty-points-confirm" not in client.get(url).content.decode()  # nobody to ask about
+
+    services.enroll(shift, r)
+    page = client.get(url).content.decode()
+    assert "data-duty-points-confirm" in page and "Er du sikker?" in page
+    dialog = page[page.index('<dialog class="duty-dialog" data-duty-points-dialog') :]
+    assert "Rasmus" in dialog[: dialog.index("</dialog>")]
+    services.set_points(shift, 2, officer)
+    assert len(_notices(r)) == 1 and "2 point pr. plads i stedet for 3" in _notices(r)[0]
+    assert "konto" not in _notices(r)[0] and _balance(r) == 0  # not handed out yet
+    assert not _notices(other)
+    with pytest.raises(services.ShiftError, match="allerede 2 point"):
+        services.set_points(shift, 2, officer)
+    assert len(_notices(r)) == 1
+
+    past = _standard_shift(-datetime.timedelta(days=1))  # over, though nobody was on it
+    page = client.get(reverse("kitchen:shift", args=[past.pk])).content.decode()
+    assert "data-duty-points-confirm" in page and "Ingen står på vagten." in page
 
 
 def test_only_the_kitchen_group_sets_points_and_only_on_standard_shifts(make_resident: Callable) -> None:
@@ -519,29 +594,26 @@ def test_only_the_kitchen_group_sets_points_and_only_on_standard_shifts(make_res
 
     special = _shift(datetime.timedelta(days=3))
     with pytest.raises(services.ShiftError, match="faste vagter"):
-        services.set_points(special, 2)
+        services.set_points(special, 2, make_resident(email="a@gahk.dk"))
     client.force_login(make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,)))
     assert 'name="points"' not in client.get(reverse("kitchen:shift", args=[special.pk])).content.decode()
     assert 'name="points"' in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
 
 
 def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
     client = Client()
     client.force_login(make_resident())
     shift = _standard_shift(datetime.timedelta(days=2))  # in the sheet and among the offers above it
 
-    def pages() -> tuple[str, str]:
-        market = client.get(reverse("kitchen:market")).content.decode()
-        # The legend explains both marks, so only what comes before and after it counts.
-        market = market.replace(
-            '<span class="duty-pts is-less"></span><span class="duty-pts is-more"></span>', ""
-        )
-        return market, client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    def pages() -> list[str]:
+        urls = (reverse("kitchen:market"), reverse("kitchen:shift", args=[shift.pk]))
+        return [client.get(url).content.decode() for url in urls]
 
     for page in pages():
         assert "normalt 3" not in page and "is-less" not in page and "is-more" not in page
 
-    services.set_points(shift, 2)
+    services.set_points(shift, 2, officer)
     market, detail = pages()
     assert 'class="duty-pts is-less" title="2 point pr. plads (normalt 3)"' in market
     assert 'class="duty-pts is-less" title="2 point (normalt 3)"' in market  # the offer
@@ -556,7 +628,7 @@ def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident:
     assert all("is-more" in page for page in pages())
 
     services.set_bonus(shift, 0)
-    services.set_points(shift, 3)  # the schedule's own number puts it back
+    services.set_points(shift, 3, officer)  # the schedule's own number puts it back
     shift.refresh_from_db()
     assert shift.adjusted_points is None and shift.points_trend == ""
 

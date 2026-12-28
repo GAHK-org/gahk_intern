@@ -472,6 +472,9 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "is_admin": is_admin,
             "can_assign": can_assign,
             "can_remove": can_change,
+            "can_set_points": is_admin and services.can_set_points(shift),
+            # Whose accounts a change of the points corrects, once they are handed out.
+            "points_receivers": [a.resident for a in assignments if not a.is_absent],
             # Whether "Fjern" and "Udeblevet" are both offered, so the page explains the difference.
             "absence_possible": any(
                 a.can_mark_absent or a.can_withdraw_absence  # type: ignore[attr-defined]
@@ -630,7 +633,11 @@ def enable(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 def set_points(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     shift = get_object_or_404(KitchenShift, pk=pk)
     points = _int(request.POST.get("points"), -1)
-    _attempt(request, lambda: services.set_points(shift, points), "Vagtens point er opdateret.")
+    _attempt(
+        request,
+        lambda: services.set_points(shift, points, current_resident(request)),
+        "Vagtens point er opdateret.",
+    )
     return redirect("kitchen:shift", pk=pk)
 
 

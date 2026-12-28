@@ -266,7 +266,7 @@ def seed(residents: list[Resident], now: datetime.datetime, rng: random.Random) 
     state.save(update_fields=["year", "month"])
 
     # ---- the plan ahead -----------------------------------------------------------------------
-    _plan_ahead(residents, by_email, profile, now, rng)
+    _plan_ahead(residents, by_email, profile, officer, now, rng)
     return KitchenPointEntry.objects.filter(resident__in=residents).count()
 
 
@@ -473,6 +473,7 @@ def _plan_ahead(
     residents: list[Resident],
     by_email: dict[str, Resident],
     profile: dict[int, str],
+    officer: Resident,
     now: datetime.datetime,
     rng: random.Random,
 ) -> None:
@@ -496,7 +497,7 @@ def _plan_ahead(
         kind=Kind.EVENING, points_per_spot=3, is_disabled=False, date__gte=today + datetime.timedelta(days=5)
     ).first()
     if quiet:
-        services.set_points(quiet, 2)
+        services.set_points(quiet, 2, officer)
 
     plan = _Plan(now, rng)
     # Arranged first, while the plan still has room for them: beboer@'s shift for sale inside the

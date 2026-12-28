@@ -96,7 +96,7 @@
     <section class="card" aria-labelledby="rules-absent">
       <h2 id="rules-absent">Udeblivelse</h2>
       <p>Tager du ikke en vagt, du står på, kan Køkkengruppen markere dig som udeblevet op til {{ absence_days }} dage efter. Så trækkes vagtens point fra igen, plus en bøde – som udgangspunkt lige så mange point, som vagten var værd. Er det sket ved en fejl, kan Køkkengruppen trække udeblivelsen tilbage igen.</p>
-      <p>Inden for de samme {{ absence_days }} dage kan Køkkengruppen også rette, hvem der stod på en vagt: skrive en på, som tog den (vedkommende får pointene), eller fjerne en, der ikke skulle have stået der (det vagten gav, trækkes tilbage – også en eventuel bøde).</p>
+      <p>Inden for de samme {{ absence_days }} dage kan Køkkengruppen også rette, hvem der stod på en vagt: skrive en på, som tog den (vedkommende får pointene), eller fjerne en, der ikke skulle have stået der (det vagten gav, trækkes tilbage – også en eventuel bøde). De kan også ændre, hvor mange point en af de faste vagter gav; så rettes kontoen hos dem, der fik dem.</p>
     </section>
 
     <section class="card" aria-labelledby="rules-notify">
@@ -104,6 +104,7 @@
       <p>Du får besked under kategorien Køkkenvagter, og vælger selv i dine indstillinger, hvordan. En besked forsvinder, når vagten er startet.</p>
       <ul>
         <li>Alle: når en vagt de næste 7 dage sættes til salg, og når ingen har taget en vagt de næste 24 timer.</li>
+        <li>Står du på en vagt: når Køkkengruppen ændrer, hvor mange point den giver.</li>
         <li>I minus: når ingen har taget en vagt de næste 72 timer.</li>
         <li>Under -10: hver uge, om vagter de næste 7 dage, som ingen har taget.</li>
       </ul>
@@ -119,7 +120,6 @@
         <span class="duty-slot is-sale">Til salg</span>
         <span class="duty-slot is-override">Kan overtages</span>
         <span class="duty-cancelled">Aflyst</span>
-        {% include "kitchen/_duty_points_legend.html" %}
       </p>
     </section>
   </div>

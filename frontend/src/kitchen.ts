@@ -44,6 +44,29 @@ document.addEventListener("submit", (event) => {
   );
 });
 
+// "Gem point" on a shift that has started or that someone is on (data-duty-points-confirm): asks first,
+// as it changes what residents get, or already got. Saving the number it has asks nothing.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || form.dataset.dutyPointsConfirm === undefined) return;
+  const dialog = document.querySelector<HTMLDialogElement>("[data-duty-points-dialog]");
+  const input = form.querySelector<HTMLInputElement>("input[name=points]");
+  if (!dialog || !input || Number(input.value) === Number(input.defaultValue)) return;
+
+  event.preventDefault();
+  const points = dialog.querySelector<HTMLElement>("[data-duty-points-new]");
+  if (points) points.textContent = String(Number(input.value));
+  dialog.returnValue = "";
+  dialog.showModal();
+  dialog.addEventListener(
+    "close",
+    () => {
+      if (dialog.returnValue === "confirm") form.submit();
+    },
+    { once: true },
+  );
+});
+
 // "Udeblevet…" on the shift page: opens the fine form it controls (aria-controls) under the row.
 document.addEventListener("click", (event) => {
   const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-duty-toggle]");

@@ -1,0 +1,19 @@
+{% comment %}
+  Asked by kitchen.ts before "Gem point" on a shift that has started or that someone is on: what
+  changes, and for whom. The new number is filled in from the form.
+{% endcomment %}
+<dialog class="duty-dialog" data-duty-points-dialog aria-labelledby="duty-points-dialog-title">
+  <form method="dialog">
+    <h2 id="duty-points-dialog-title">Er du sikker?</h2>
+    <p class="duty-dialog-lead">{{ shift.title }}, {{ shift.starts_at|date:"l j. F" }}: fra {{ shift.base_points }} til <span data-duty-points-new></span> point pr. plads.</p>
+    {% if shift.completed_at %}
+      <p class="muted text-sm">Vagtens point er allerede uddelt.{% if points_receivers %} Forskellen bliver lagt til eller trukket fra kontoen hos {% for r in points_receivers %}{{ r.full_name }}{% if not forloop.last %}{% if forloop.revcounter == 2 %} og {% else %}, {% endif %}{% endif %}{% endfor %}.{% endif %}</p>
+    {% elif shift.has_ended %}<p class="muted text-sm">Vagten er slut.</p>
+    {% elif shift.has_started %}<p class="muted text-sm">Vagten er i gang.</p>{% endif %}
+    <p class="muted text-sm">{% if assignments %}{% for a in assignments %}{{ a.resident.full_name }}{% if not forloop.last %}{% if forloop.revcounter == 2 %} og {% else %}, {% endif %}{% endif %}{% endfor %} står på vagten og får besked.{% else %}Ingen står på vagten.{% endif %}</p>
+    <div class="duty-dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary">Annuller</button>
+      <button type="submit" value="confirm" class="btn" autofocus>Ja, ændr point</button>
+    </div>
+  </form>
+</dialog>

@@ -69,7 +69,7 @@ If it has been deemed that a resident has not taken their shift, an administrato
 A transcation will revert the obtained points plus a fine. By default the fine is equivalent to the amount of points the shift is worth, however, administrators may adjust the fine. An absence registered by mistake may be withdrawn within the same 45 days: what it took (the points and the fine) is booked back, and the resident is notified.
 Taking someone off a shift is a correction, not a punishment: no fine. The shift page says so above its list whenever an absence can be registered there, keeps "Fjern fra vagten" a neutral button, and puts a red "Udeblevet…" beside it, in the same order as the explanation, which opens the fine form under the row.
 
-Administrators may change how many points a shift of the standard week gives per spot, on its page: 0 to 25, both included, e.g. 2 instead of 3 for an evening in a holiday with little to do. It is possible until the points are handed out, and applies to everyone on the shift, those already signed up included. Setting the schedule's own number puts it back. A special shift is made with its own points, so this is not offered there.
+Administrators may change how many points a shift of the standard week gives per spot, on its page: 0 to 25, both included, e.g. 2 instead of 3 for an evening in a holiday with little to do. It is possible before the shift and up to 45 days after it started (the absence window), and applies to everyone on the shift, those already signed up included. Once the points are handed out, the difference is booked as an entry of its own for each who got them; someone marked absent has had them taken back, so nothing is booked for them and the fine stays, but withdrawing the absence gives them what the shift gives now. Everyone on the shift is notified, with what it did to their account. If the shift has started or someone is on it, "Gem point" asks first, in a dialog that says who is affected. Setting the schedule's own number puts it back. A special shift is made with its own points, so this is not offered there.
 
 Administrators may add bonus points to specific shifts, that are awarded on top.
 
@@ -127,6 +127,9 @@ Sent under the notification category Køkkenvagter, so each resident chooses in-
 All residents will be notified if:
 - A shift is put for sale and the shift takes place within the next 7 days
 - There are any unassigned shifts within the next 24 hours
+
+Residents on a shift will be notified if:
+- An administrator changes how many points it gives (also after the shift; that one stays until its usual expiry)
 
 All residents with a negative balance will be notified if:
 - There are any unassigned shifts within the next 72 hours

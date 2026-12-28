@@ -3064,7 +3064,7 @@
   .duty-absence-form > p:first-of-type { margin:0 0 10px; }
 
   .duty-shift-admin > form, .duty-shift-admin > p { margin:0; padding:14px 18px; }
-  .duty-shift-admin > * + * { border-top:1px solid var(--border); }
+  .duty-shift-admin > * + *:not(dialog) { border-top:1px solid var(--border); }
 
   /* Administration: the form beside the special shifts already made (stacked on a narrow screen).
      The next 90 days as slot-like rows, the rest as a quiet list. */
@@ -3133,9 +3133,7 @@
   .duty-pts.is-more::after, .duty-points-changed.is-more::after { content:"▲"; content:"▲" / ""; }
   .duty-pts.is-less::after, .duty-points-changed.is-less::after { content:"▼"; content:"▼" / ""; }
   .duty-pts:is(.is-more, .is-less)::after { margin-left:2px; font-size:8px; }
-  .duty-pts:empty::after { margin-left:0; }
   :is(.duty-slot, .duty-offer) .duty-pts:is(.is-more, .is-less) { background:var(--changed-bg); border-color:var(--changed); color:var(--changed); }
-  .duty-legend .duty-slot:has(.duty-pts) { padding:0; }
   .duty-shift-facts .is-changed { border-color:var(--changed); background:var(--changed-bg); }
   .duty-points-changed { color:var(--changed); }
   .duty-points-changed::after { margin-left:3px; font-size:12px; vertical-align:2px; }
@@ -3184,7 +3182,7 @@
   .duty-dialog-admin[hidden] { display:none; }
   .duty-dialog-admin > p { flex:1; margin:0; }
   .duty-dialog-admin > .btn { flex:none; }
-  .duty-dialog [data-duty-dialog-text] { font-weight:600; }
+  .duty-dialog [data-duty-dialog-text], .duty-dialog-lead { font-weight:600; }
   .duty-dialog [data-duty-dialog-spots]:empty { display:none; }
   .duty-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
 
