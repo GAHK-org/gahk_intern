@@ -16,18 +16,25 @@ The directory is made under a staging name and renamed to its real one only once
 so the sweep never sees a directory between its creation and its lock. One killed in exactly that
 moment is left empty under the staging name, and is removed by age instead; so is a directory whose
 lock file is gone, which only its owner's own removal, under way or killed midway, leaves.
+
+Windows has no `flock`, and only local development runs there: a job directory is a plain temporary
+directory, and the sweep leaves everything alone, as it cannot tell a held directory from an
+abandoned one.
 """
 
-import fcntl
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+if sys.platform != "win32":
+    import fcntl
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +54,12 @@ def job_directory(kind: str, *, root: Path | None = None) -> Iterator[Path]:
     what left it.
     """
     root = root or Path(tempfile.gettempdir())
+    if sys.platform == "win32":
+        with tempfile.TemporaryDirectory(
+            prefix=f"{PREFIX}{kind}-", dir=root, ignore_cleanup_errors=True
+        ) as plain:
+            yield Path(plain)
+        return
     staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=root))
     lock = os.open(staging / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -78,6 +91,8 @@ def remove_abandoned_job_directories(root: Path | None = None) -> Removed:
     """
     root = root or Path(tempfile.gettempdir())
     removed = Removed()
+    if sys.platform == "win32":
+        return removed
     try:
         entries = list(root.iterdir())
     except OSError:
