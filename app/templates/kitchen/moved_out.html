@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% load kitchen_names %}
+{% block title %}Fraflyttede - Køkkenvagter{% endblock %}
+
+{% block content %}
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">Køkkenvagter · Oversigt</p>
+      <h1>Fraflyttede</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-secondary" href="{% url 'kitchen:dashboard' %}">‹ Til oversigten</a>
+    </div>
+  </div>
+
+  <p class="muted">Alle, der har boet her, men ikke er på månedens alumneliste. Senest fraflyttede først.</p>
+
+  <form method="get" role="search" class="mb-4 flex flex-wrap items-center gap-2">
+    <input type="search" name="q" value="{{ q }}" placeholder="Søg navn eller e-mail…" aria-label="Søg navn eller e-mail"
+           class="flex-1 min-w-[12rem] rounded-md border border-line-strong px-3 py-2 text-sm">
+    <button type="submit" class="btn">Søg</button>
+    {% if q %}<a class="btn btn-secondary" href="{% url 'kitchen:moved_out' %}">Ryd</a>{% endif %}
+  </form>
+
+  <section class="card">
+    <table class="zebra duty-moved-out">
+      <thead>
+        <tr>
+          <th>Beboer</th>
+          <th>Fraflyttet</th>
+          <th class="num">Saldo</th>
+          <th class="col-latest">Seneste postering</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>{% resident_link row.resident %}</td>
+            <td>{% if row.resident.move_out_date %}{{ row.resident.move_out_date|date:"j. M Y" }}{% else %}<span class="muted" title="Ingen fraflytningsdato; sidst på alumnelisten for {{ row.last_month|date:'F Y' }}">efter {{ row.last_month|date:"M Y" }}</span>{% endif %}</td>
+            <td class="num"><strong class="zone-{{ row.zone }}">{{ row.balance }}</strong></td>
+            <td class="col-latest">{% if row.latest %}{{ row.latest|date:"j. M Y" }}{% else %}<span class="muted">Ingen</span>{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="muted">{% if q %}Ingen fraflyttede matcher “{{ q }}”.{% else %}Ingen fraflyttede.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% include "cms/_pager.html" %}
+{% endblock %}

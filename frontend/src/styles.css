@@ -3189,7 +3189,7 @@
   /* ---- Køkkenvagter: the balance forecast on Min køkkenkonto ----
      Zone colours are read by frontend/src/kitchen-forecast.ts from these properties, so the chart's
      bands and this legend cannot drift apart. Under -6 is the alarm zone: deeper red and hatched. */
-  .forecast, .duty-dash, .rules { --zone-good:#0CA30C; --zone-warn:#E3A008; --zone-neg:#D03B3B; --zone-alarm:#8E1B1B;
+  .forecast, .duty-dash, .duty-moved-out, .rules { --zone-good:#0CA30C; --zone-warn:#E3A008; --zone-neg:#D03B3B; --zone-alarm:#8E1B1B;
     --zone-good-fill:rgba(12,163,12,.10); --zone-warn-fill:rgba(250,178,25,.24);
     --zone-neg-fill:rgba(208,59,59,.12); --zone-alarm-fill:rgba(208,59,59,.30);
     --zone-alarm-hatch:rgba(142,27,27,.45); }
@@ -3253,6 +3253,15 @@
   .duty-dist-seg.is-neg { background:var(--zone-neg-fill); box-shadow:inset 0 0 0 1px var(--zone-neg); }
   .duty-dist-seg.is-alarm { background:var(--zone-alarm); color:#fff; }
   .duty-dist-note { margin:12px 0 0; font-size:13px; }
+
+  /* Fraflyttede: a phone leaves out the latest entry's date, so the rest fits without scrolling. */
+  .duty-moved-out { width:100%; border-collapse:collapse; font-size:14px; }
+  .duty-moved-out th { text-align:left; }
+  .duty-moved-out .num { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width: 640px) {
+    .duty-moved-out th, .duty-moved-out td { padding:8px 6px; }
+    .duty-moved-out .col-latest { display:none; }
+  }
 
   .duty-table-scroll { overflow-x:auto; }
   .duty-table { width:100%; border-collapse:collapse; font-size:14px; }
