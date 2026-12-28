@@ -14,6 +14,7 @@ class CoreConfig(AppConfig):
             check_media_storage_prefix,
             check_media_storage_url,
             check_media_url,
+            check_production_platform,
             check_vapid_public_key,
         )
 
@@ -26,6 +27,8 @@ class CoreConfig(AppConfig):
         register(check_media_storage_prefix)
         # Something replacing EMAIL_BACKEND would send every mail past the outbox (core.mail).
         register(check_mail_outbox)
+        # Production's worker-job safeguards need Linux; on Windows they would fail without a word.
+        register(check_production_platform)
 
         # Connects the Celery signals that keep each task's log for the worker-jobs page, and the
         # worker/beat signals that start the heartbeats /health reads.

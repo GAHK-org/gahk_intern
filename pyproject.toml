@@ -44,7 +44,7 @@ dependencies = [
     "requests>=2.32", # e-conomic REST API client (residents.economic) for alumneregning automation
     "fpdf2>=2.8", # renders alumneregning statement PDFs from the local ledger; pure Python, no
     # system binary (unlike wkhtmltopdf/weasyprint), so the Docker image needs no extra packages
-    "pypdf>=6.21.4,<7", # merges the regnskab-uploaded følgebrev PDF in front of the generated alumneregning
+    "pypdf>=7.2.0,<8", # merges the regnskab-uploaded følgebrev PDF in front of the generated alumneregning
     # statement into one PDF; pure Python, no system binary
     "rawpy>=0.27", # LibRaw: decodes camera RAW files (CR2, NEF, ARW, DNG, …) for the photo album's copies
     # exiv2: copies EXIF/IPTC/XMP into the photo album's HD copies and reads RAW files' metadata. Its
@@ -58,11 +58,10 @@ dev = [
     "pytest-django>=4.8",
     "ruff>=0.6",
     "bandit>=1.7",
-    "pip-audit>=2.7",
     "faker>=30.0", # fake data for the seed_demo dev fixture command
     # DEV ONLY, and deliberately so: events/icalendar.py hand-rolls RFC 5545 output, and one test
-    # parses it back with an independent implementation. pip-audit runs against the production
-    # lockfile (--no-dev), so a parser used purely as a test oracle costs nothing in that job.
+    # parses it back with an independent implementation. CI's security scan covers
+    # only the production packages, so a parser used purely as a test oracle costs nothing there.
     "icalendar>=6.0", # independent parser, used only to check our own .ics output
     # Attach a real IDE debugger to `task debug`. DAP, so it is VS Code's Python debugger and also
     # anything else speaking that protocol; PyCharm uses its own pydevd and does not need this.
@@ -80,8 +79,11 @@ package = false
 # Type checking. Run from the repo root as `mypy app` (see `task typecheck`); django-stubs resolves the
 # ORM's dynamic attributes so annotations added for ANN are actually verified. Migrations (generated)
 # and tests are excluded. Pragmatic baseline — tighten (disallow_untyped_defs, strict) incrementally.
+# Checked as Linux, where it runs, also on a Windows dev machine: POSIX-only modules (fcntl, SIGUSR1)
+# then type-check, and the Windows fallbacks beside them are the unchecked branches.
 [tool.mypy]
 python_version = "3.13"
+platform = "linux"
 plugins = ["mypy_django_plugin.main"]
 mypy_path = "app"
 namespace_packages = true

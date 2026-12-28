@@ -48,8 +48,7 @@ def _restore_seed_data_after_the_run(request: pytest.FixtureRequest) -> Iterator
             connection.creation.deserialize_db_from_string(contents)
 
 
-@pytest.fixture(autouse=True)
-def _isolate_from_dotenv(settings: object, tmp_path: Path) -> None:
+def _isolated_settings(media_root: Path) -> dict[str, object]:
     """Neutralise the developer's app/.env for the whole suite.
 
     config/settings.py calls `load_dotenv(BASE_DIR / ".env")`, so anything a developer puts there to
@@ -65,26 +64,52 @@ def _isolate_from_dotenv(settings: object, tmp_path: Path) -> None:
         different (fake) endpoint_url, making core.storage.PublicEndpointS3Storage presign against a
         host that has nothing to do with the test's own fixture bucket.
 
-    Autouse and unconditional, because in every case the symptom points somewhere other than the
+    Applied to every test by _isolate_from_dotenv, because in every case the symptom points somewhere other than the
     cause, and no individual test should have to remember. Anything else added to .env that changes
     behaviour rather than merely configuring an address belongs here too.
     """
-    settings.STORAGES = {  # type: ignore[attr-defined]
-        **settings.STORAGES,  # type: ignore[attr-defined]
-        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    from django.conf import settings
+
+    return {
+        "STORAGES": {
+            **settings.STORAGES,
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        },
+        # Files a test saves go to its own directory, never the developer's app/media: that is the dev
+        # data, and the Docker dev container leaves root-owned folders in it that tests cannot write to.
+        "MEDIA_ROOT": media_root,
+        "GAHK_WEB_KEY": "",
+        "S3_PUBLIC_ENDPOINT_URL": "",
+        # A developer's cache directory would otherwise collect test files and serve them across tests;
+        # the cache tests (test_photo_album_cache.py) turn it on with their own tmp_path.
+        "PHOTO_ALBUM_CACHE_DIR": "",
+        "MEDIA_CACHE_DIR": "",  # likewise; test_attachment_cache.py
+        # Off by default under DEBUG, so a dev .env would decide whether the suite's alumneregninger reach
+        # Django's test outbox; tests always take the real path (the test runner's locmem backend sends nothing).
+        "ALUMNEREGNING_SEND_MAIL": True,
     }
-    # Files a test saves go to its own directory, never the developer's app/media: that is the dev
-    # data, and the Docker dev container leaves root-owned folders in it that tests cannot write to.
-    settings.MEDIA_ROOT = tmp_path / "media"  # type: ignore[attr-defined]
-    settings.GAHK_WEB_KEY = ""  # type: ignore[attr-defined]
-    settings.S3_PUBLIC_ENDPOINT_URL = ""  # type: ignore[attr-defined]
-    # A developer's cache directory would otherwise collect test files and serve them across tests;
-    # the cache tests (test_photo_album_cache.py) turn it on with their own tmp_path.
-    settings.PHOTO_ALBUM_CACHE_DIR = ""  # type: ignore[attr-defined]
-    settings.MEDIA_CACHE_DIR = ""  # type: ignore[attr-defined]  # likewise; test_attachment_cache.py
-    # Off by default under DEBUG, so a dev .env would decide whether the suite's alumneregninger reach
-    # Django's test outbox; tests always take the real path (the test runner's locmem backend sends nothing).
-    settings.ALUMNEREGNING_SEND_MAIL = True  # type: ignore[attr-defined]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_from_dotenv(settings: object, tmp_path: Path) -> None:
+    """See _isolated_settings."""
+    for name, value in _isolated_settings(tmp_path / "media").items():
+        setattr(settings, name, value)
+
+
+@pytest.fixture(scope="session")
+def isolated_settings() -> Callable[[Path], dict[str, object]]:
+    """The settings every test runs with, given where files go: for a fixture shared by several tests,
+    which is set up before the ones above and must not reach a developer's bucket or mail server."""
+    return lambda media_root: {**_isolated_settings(media_root), **_OUTBOX_SETTINGS}
+
+
+# Every mail goes through core.mail's outbox and is delivered through locmem (_mail_through_the_outbox).
+_OUTBOX_SETTINGS: dict[str, object] = {
+    "EMAIL_BACKEND": "core.mail.OutboxBackend",
+    "MAIL_DELIVERY_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
+    "MAIL_RATE_LIMIT": 1000,  # no test sends that much bulk mail by accident
+}
 
 
 @pytest.fixture(autouse=True)
@@ -95,9 +120,8 @@ def _mail_through_the_outbox(settings: object, monkeypatch: pytest.MonkeyPatch) 
     a test of the queue itself asks for `mail_stays_queued` instead."""
     from core import mail as outbox
 
-    settings.EMAIL_BACKEND = "core.mail.OutboxBackend"  # type: ignore[attr-defined]
-    settings.MAIL_DELIVERY_BACKEND = "django.core.mail.backends.locmem.EmailBackend"  # type: ignore[attr-defined]
-    settings.MAIL_RATE_LIMIT = 1000  # type: ignore[attr-defined]  # no test sends that much bulk mail by accident
+    for name, value in _OUTBOX_SETTINGS.items():
+        setattr(settings, name, value)
     monkeypatch.setattr(outbox, "_schedule_delivery", lambda mail_kind: outbox.deliver())
 
 

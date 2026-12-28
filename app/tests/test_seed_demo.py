@@ -1,37 +1,124 @@
 """Smoke test for the seed_demo dev fixture command: it should run, be idempotent, and produce
-data that lights up the app's real queries (active period, roles, derived ølkælder balances)."""
+data that lights up the app's real queries (active period, roles, derived ølkælder balances).
 
-from typing import Any
+A seed takes up to a minute, most of it encoding GAHKFlix's films, so the tests here share one
+(`seeded`): each starts from it and has its own changes rolled back. Only
+test_seeding_again_replaces_everything seeds once more."""
+
+import random
+import shutil
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 import pytest
+from django.contrib.auth.hashers import PBKDF2PasswordHasher
+from django.core import mail as django_mail
 from django.core.management import call_command
-from django.test import Client
+from django.db import transaction
+from django.test import Client, override_settings
+from pytest_django import DjangoDbBlocker
 
 from audit import trail
 from audit.models import AuditEvent
 from den_hurtige.models import QuickPost
 from oelkaelder.models import Shopper
+from photo_album.models import Media
 from residents.models import Resident, active_period
 from residents.permissions import real_roles
 
+# Low enough for the demo's dozen residents' ølkælder overview to fill the window (dev's is 10).
+MAIL_RATE_LIMIT = 3
+
+
+@dataclass(frozen=True)
+class Seeded:
+    now: datetime  # the moment the demo is dated from: when the seed began
+    media: Path
+    mails_sent: int
+
+
+def _seed() -> datetime:
+    from core.management.commands.seed_demo import Command
+
+    command = Command()
+    # --force because Django's test runner forces DEBUG=False, which the safety guard blocks. Audited as
+    # outside the tests, so the history's shell fixes are recorded (as System).
+    with override_settings(AUDIT_FALLBACK=True):
+        call_command(command, "--fresh", "--force", "--residents", "12", verbosity=0)
+    return command.now
+
+
+@pytest.fixture(scope="module")
+def seeded(
+    django_db_setup: None,
+    django_db_blocker: DjangoDbBlocker,
+    isolated_settings: Callable[[Path], dict[str, object]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Seeded]:
+    """The database as one seed leaves it, in a transaction around the whole module's tests: each
+    test's own transaction is a savepoint in it."""
+    from core import mail as outbox
+
+    media = tmp_path_factory.mktemp("seed") / "media"
+    around_the_module = transaction.atomic()
+    with django_db_blocker.unblock():
+        around_the_module.__enter__()
+        try:
+            with (
+                override_settings(**{**isolated_settings(media), "MAIL_RATE_LIMIT": MAIL_RATE_LIMIT}),
+                pytest.MonkeyPatch.context() as monkeypatch,
+            ):
+                # As conftest does for a test: a mail whose delivery is started goes out there and then.
+                monkeypatch.setattr(outbox, "_schedule_delivery", lambda mail_kind: outbox.deliver())
+                django_mail.outbox = []
+                now = _seed()
+                seeded = Seeded(now, media, len(django_mail.outbox))
+        except BaseException:
+            transaction.set_rollback(True)
+            around_the_module.__exit__(None, None, None)
+            raise
+    yield seeded
+    with django_db_blocker.unblock():
+        transaction.set_rollback(True)
+        around_the_module.__exit__(None, None, None)
+
+
+@pytest.fixture(autouse=True)
+def _with_the_seeds_settings(seeded: Seeded, settings: object) -> None:
+    settings.MEDIA_ROOT = seeded.media  # type: ignore[attr-defined]
+    settings.MAIL_RATE_LIMIT = MAIL_RATE_LIMIT  # type: ignore[attr-defined]
+
+
+def _demo_files() -> set[str]:
+    """Every stored file under the photo album's and GAHKFlix's prefixes."""
+    from core.management.commands.seed_demo import WIPED_STORAGE_PREFIXES
+    from photo_album.management.commands.delete_photo_album import _keys_under
+
+    return {
+        key
+        for get_storage, prefixes in WIPED_STORAGE_PREFIXES
+        for prefix in prefixes
+        for key in _keys_under(get_storage(), prefix)
+    }
+
 
 @pytest.mark.django_db
-def test_seed_demo_populates_and_is_idempotent() -> None:
-    # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+def test_seed_demo_populates_residents_and_residencies() -> None:
     # 12 seeded residents, one of whom then moves out and is replaced by a newly created one, so the
     # current month stays full (see _seed_residencies). That keeps a leaver for the regnskab page
     # without leaving the alumneliste a person short.
-    first_count = Resident.objects.count()
-    assert first_count == 13
-    first_trail = AuditEvent.objects.count()
+    assert Resident.objects.count() == 13
 
-    # Re-running with --fresh must not duplicate or raise (idempotent).
-    # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    assert Resident.objects.count() == first_count
-    # The append-only trail too: emptied and written again, not doubled.
-    assert AuditEvent.objects.count() == first_trail
+    # The documented logins (README.md) are hashed as any account; everyone else quickly, but validly.
+    quick_hash = "pbkdf2_sha256$10$"
+    quick = Resident.objects.filter(password__startswith=quick_hash)
+    assert set(Resident.objects.exclude(password__startswith=quick_hash).values_list("email", flat=True)) == {
+        f"{login}@gahk.dk"
+        for login in ("admin", "formand", "ak", "oel", "regnskab", "beboer", "koekken", "inspektion")
+    }
+    assert all(PBKDF2PasswordHasher().verify("demo1234", r.password) for r in quick)
 
     # active_period follows the seeded current-month residencies.
     year, month = active_period()
@@ -89,8 +176,6 @@ def test_seed_demo_fills_the_board_including_the_two_awkward_cases() -> None:
 
     from opslagstavle.models import Notice
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-
     assert Notice.objects.count() >= 6
     assert Notice.objects.pinned().count() == 1
     assert Notice.objects.pinned().first().pinned_by is not None, "a pin with no attributor"
@@ -115,8 +200,6 @@ def test_seed_demo_gives_the_gahkflix_player_everything_it_offers() -> None:
     from gahkflix import services
     from gahkflix.models import Video
     from gahkflix.views import _subtitle_tracks
-
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
 
     def menu(title: str) -> list[tuple[str, bool, bool]]:
         video = Video.objects.get(title=title)
@@ -145,7 +228,6 @@ def test_seed_demo_gives_the_gahkflix_player_everything_it_offers() -> None:
 def test_seed_demo_leaves_one_tombstone_with_its_replies_intact() -> None:
     """Awkward to reach by hand — deleting a freshly posted message takes the silent path — so the
     seeder makes one, with replies."""
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
 
     tombstones = QuickPost.objects.filter(deleted_at__isnull=False)
 
@@ -162,7 +244,6 @@ def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     from notifications.categories import Importance
     from notifications.models import Notification
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     beboer = Resident.objects.get(email="beboer@gahk.dk")
     # Leave out what GAHKFlix tells beboer@ about their own uploads (gahkflix.demo): this test is about
     # the rows notifications.demo seeds.
@@ -184,13 +265,9 @@ def test_seed_demo_gives_the_logins_notifications_in_every_state() -> None:
     assert services.purge_expired() == 5  # one long-expired row per documented login
     assert beboer.notification_preferences.filter(push=False).exists()
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)  # still idempotent
-    again = Notification.objects.filter(recipient__email="beboer@gahk.dk")
-    assert again.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 9
-
 
 @pytest.mark.django_db
-def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa: ANN401
+def test_seed_demo_writes_weeks_of_audit_history() -> None:
     """The rest of the seed is unaudited (loading demo data is nobody's action), so without its own
     step the audit page would be empty on a fresh checkout. The step writes the weeks before today:
     every kind of line the page shows, by different people from different addresses, with before and
@@ -202,8 +279,6 @@ def test_seed_demo_writes_weeks_of_audit_history(settings: Any) -> None:  # noqa
 
     from residents.models import Role, RoleAssignment
 
-    settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     events = AuditEvent.objects.all()
 
     assert {
@@ -269,7 +344,6 @@ def test_seed_demo_has_a_match_for_every_search_group() -> None:
     from django.test import Client
     from django.urls import reverse
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     client = Client()
     client.force_login(Resident.objects.get(email="formand@gahk.dk"))  # a CMS editor: Hjemmeside too
 
@@ -286,7 +360,7 @@ def test_seed_demo_has_a_match_for_every_search_group() -> None:
 
 
 @pytest.mark.django_db
-def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits(settings: Any) -> None:  # noqa: ANN401
+def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits() -> None:
     """The content is seeded unaudited, so the change log needs its own history: every type and
     person its filters offer, text diffs, a rename, a restore, and a change made outside the editor."""
     from datetime import timedelta
@@ -299,8 +373,6 @@ def test_seed_demo_gives_the_hjemmeside_change_log_weeks_of_edits(settings: Any)
     from cms.models import Page, PageVersion
     from cms.views import LOG_KINDS
 
-    settings.AUDIT_FALLBACK = True  # as outside the tests, so the shell fix is recorded (as System)
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     cms_events = AuditEvent.objects.filter(
         pk__in=AuditEntity.objects.filter(kind__startswith="cms.").values("event_id")
     )
@@ -359,7 +431,6 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
     from photo_album import approvals
     from photo_album.models import Album, Media, MediaStatus
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     formand = Resident.objects.get(email="formand@gahk.dk")
     beboer = Resident.objects.get(email="beboer@gahk.dk")
     requests = approvals.pending_requests()
@@ -427,27 +498,23 @@ def test_seed_demo_gives_the_godkend_page_a_request_of_every_kind(client: Client
 
 
 @pytest.mark.django_db
-def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object) -> None:
+def test_seed_demo_fills_the_outbox_with_every_kind_and_status(seeded: Seeded) -> None:
     """The mail page needs a mail in every state, and seeding must send none of them (core.demo)."""
     from datetime import timedelta
 
     from django.conf import settings as django_settings
-    from django.core import mail as django_mail
-    from django.utils import timezone
 
     from core import mail as outbox
     from core.models import OutgoingMail
 
     Status, Kind = OutgoingMail.Status, OutgoingMail.Kind
-    # Low enough for the demo's dozen residents' ølkælder overview to fill the window (dev's is 10).
-    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]
-
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    now = timezone.now()
+    # The seed's own moment, not the clock: the greylisted reset is due a minute after it, which a slow
+    # seed outlasts.
+    now = seeded.now
     mails = OutgoingMail.objects.all()
 
-    # Nothing went out: conftest delivers any mail whose delivery is started, through locmem.
-    assert django_mail.outbox == []
+    # Nothing went out: any mail whose delivery is started is delivered, through locmem (see `seeded`).
+    assert seeded.mails_sent == 0
     assert {m.status for m in mails} == set(Status.values)
     assert {m.kind for m in mails} == set(Kind.values)
     residents = set(Resident.objects.values_list("email", flat=True))
@@ -482,14 +549,18 @@ def test_seed_demo_fills_the_outbox_with_every_kind_and_status(settings: object)
 
 
 @pytest.mark.django_db
-def test_seed_demo_leaves_no_mail_waiting_for_a_backend_that_really_sends(settings: object) -> None:
+def test_seed_demo_leaves_no_mail_waiting_for_a_backend_that_really_sends(
+    seeded: Seeded, settings: object
+) -> None:
     """A queued mail is sent by deliver_mail's next run: with SMTP configured, to the demo's gahk.dk addresses."""
+    from core.demo import seed as seed_mail
     from core.models import OutgoingMail
 
     settings.MAIL_DELIVERY_BACKEND = "django.core.mail.backends.smtp.EmailBackend"  # type: ignore[attr-defined]
-    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    # Only the mails, again: the rest of the seed does not look at the backend.
+    OutgoingMail.objects.all().delete()
+    seed_mail(list(Resident.objects.order_by("pk")), seeded.now, random.Random(1))
 
     assert not OutgoingMail.objects.filter(status=OutgoingMail.Status.QUEUED).exists()
     assert OutgoingMail.objects.filter(status=OutgoingMail.Status.FAILED).exists()
@@ -503,8 +574,6 @@ def test_seed_demo_gives_the_logins_calendar_subscriptions_in_each_state() -> No
     from django.urls import reverse
 
     from calendars.models import CalendarSubscription
-
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
 
     def page(email: str) -> str:
         client = Client()
@@ -529,7 +598,7 @@ def test_seed_demo_gives_the_logins_calendar_subscriptions_in_each_state() -> No
 
 
 @pytest.mark.django_db
-def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
+def test_the_seeded_outbox_shows_on_the_mail_page(seeded: Seeded, monkeypatch: pytest.MonkeyPatch) -> None:
     """`task seed` gives Administration → Mails something in every place: each status in the filter,
     the bulk mails the rate limit holds back, the mails waiting again, a failure to send again — and
     the admin summary's MAILS section a failure of last month."""
@@ -538,8 +607,8 @@ def test_the_seeded_outbox_shows_on_the_mail_page(settings: object) -> None:
 
     from core.models import OutgoingMail
 
-    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the test above
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
+    # The bulk mails are held back for minutes after the seed's moment, however long ago that is by now.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: seeded.now)
     client = Client()
     client.force_login(Resident.objects.get(email="formand@gahk.dk"))
 
@@ -564,8 +633,6 @@ def test_the_seeded_mails_carry_their_groups_sender_and_reply_to(settings: objec
     from core import mail as outbox
     from core.models import OutgoingMail
 
-    settings.MAIL_RATE_LIMIT = 3  # type: ignore[attr-defined]  # see the outbox test above
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     kept = OutgoingMail.objects.exclude(payload={})
 
     overview = kept.filter(subject__startswith="Ølkælderoversigt", status=OutgoingMail.Status.QUEUED).first()
@@ -587,7 +654,6 @@ def test_seed_demo_fills_the_worker_jobs_page_in_every_state(client: Client) -> 
     from core.worker_jobs_demo import task_id
     from residents.views_admin import JobFilters, _child_jobs, _history_counts, _job_details, _running
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     now = timezone.now()
 
     running = _running(now)
@@ -625,11 +691,6 @@ def test_seed_demo_fills_the_worker_jobs_page_in_every_state(client: Client) -> 
     page = client.get(reverse("siteadmin:worker_job_detail", args=[task_id("encode-running")]))
     assert "(ffmpeg) · indtil nu" in page.content.decode()
 
-    # Seeding again replaces the jobs rather than adding to them.
-    total = WorkerJobLog.objects.count()
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    assert WorkerJobLog.objects.count() == total
-
 
 @pytest.mark.django_db
 def test_seed_demo_gives_gahkflix_premieres_partial_dates_and_drafts_in_every_state() -> None:
@@ -643,7 +704,6 @@ def test_seed_demo_gives_gahkflix_premieres_partial_dates_and_drafts_in_every_st
     from gahkflix.dating import DatePrecision, DateSource
     from gahkflix.models import MAX_DRAFTS, FileState, PremiereBlur, Video, VideoEvent
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     now = timezone.now()
 
     # `Kommer snart`, soonest first: the series' next episode, then beboer@'s own film.
@@ -699,7 +759,6 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
     from kitchen.models import KitchenAssignment, KitchenPointEntry, KitchenShift
     from residents.models import Residency
 
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
     now = timezone.now()
 
     # Statements: an unbroken chain of balances, in time order, ending where the profile said.
@@ -737,7 +796,7 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
     assert (
         KitchenShift.objects.filter(starts_at__gt=now, is_disabled=True).exclude(disabled_reason="").exists()
     )
-    assert KitchenShift.objects.filter(starts_at__gt=now, bonus_points__gt=0).exists()
+    assert {"more", "less"} <= {s.points_trend for s in KitchenShift.objects.filter(starts_at__gt=now)}
     assert KitchenShift.objects.filter(starts_at__gt=now, kind="special").exists()
     ahead = KitchenAssignment.objects.filter(shift__starts_at__gt=now)
     assert ahead.filter(spots=2).exists(), "nobody holds both spots of an evening"
@@ -756,6 +815,32 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
         client.force_login(Resident.objects.get(email=email))
         assert client.get(reverse("kitchen:dashboard")).status_code == status, email
 
-    entries = KitchenPointEntry.objects.count()
-    call_command("seed_demo", "--fresh", "--force", "--residents", "12", verbosity=0)
-    assert KitchenPointEntry.objects.count() == entries
+
+@pytest.mark.django_db
+def test_seeding_again_replaces_everything(seeded: Seeded, settings: object, tmp_path: Path) -> None:
+    """--fresh must not duplicate or raise. The append-only audit trail too: emptied and written again."""
+    from core.models import WorkerJobLog
+    from kitchen.models import KitchenPointEntry
+    from notifications import categories
+    from notifications.models import Notification
+
+    # Its own copy of the files: the rows it deletes come back for the other tests, files would not.
+    settings.MEDIA_ROOT = shutil.copytree(seeded.media, tmp_path / "seeded")  # type: ignore[attr-defined]
+
+    def counts() -> dict[str, int]:
+        return {
+            m.__name__: m.objects.count() for m in (Resident, AuditEvent, WorkerJobLog, KitchenPointEntry)
+        }
+
+    before = counts()
+    first_files = _demo_files()
+    _seed()
+
+    assert counts() == before
+    # The first seed's photos and films went with their rows; the second seed's files are there.
+    second_files = _demo_files()
+    assert first_files and second_files
+    assert not first_files & second_files
+    assert {m.original.name for m in Media.objects.all()} <= second_files
+    bell = Notification.objects.filter(recipient__email="beboer@gahk.dk")
+    assert bell.exclude(category=categories.GAHKFLIX_UPLOADS).count() == 9
