@@ -1,4 +1,4 @@
-"""Legacy password hasher.
+"""Password hashers: the legacy one, and a fast one for local development (at the end).
 
 The old site stored passwords as a *salt-less* SHA-256 hex digest in `intern_alumne.password`
 (01-infrastructure.md A4). The ETL imports them as ``gahk_sha256$$<hexdigest>``. This hasher lets
@@ -10,7 +10,7 @@ password with the default (strong) hasher on the next successful login — the u
 import hashlib
 from typing import TYPE_CHECKING, Any, Literal
 
-from django.contrib.auth.hashers import BasePasswordHasher
+from django.contrib.auth.hashers import BasePasswordHasher, PBKDF2PasswordHasher
 from django.utils.crypto import constant_time_compare
 
 if TYPE_CHECKING:
@@ -39,3 +39,12 @@ class GahkLegacySHA256PasswordHasher(BasePasswordHasher):
 
     def harden_runtime(self, password: str, encoded: str) -> None:
         return
+
+
+class LocalDevPBKDF2PasswordHasher(PBKDF2PasswordHasher):
+    """Django's default hasher with almost no work in it, for local development only (settings.py picks
+    it when DEBUG is on). The real one takes about a second per hash, which was a minute of every
+    `task seed`. Same algorithm and format, so either verifies the other's hashes, and a login
+    re-hashes a password stored with the other's iteration count."""
+
+    iterations = 10

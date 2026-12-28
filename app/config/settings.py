@@ -184,8 +184,12 @@ AUTH_USER_MODEL = "residents.Resident"
 
 # First hasher = default for new/upgraded passwords. The legacy hasher (last) only verifies the old
 # unsalted sha256 hashes, then Django re-hashes on next login (upgrade-on-login, scope §5).
+# Local development hashes with 10 iterations instead of Django's 1,000,000, so seeding and logging in
+# are quick. Never in production, where DEPLOY.md requires DJANGO_DEBUG=0.
 PASSWORD_HASHERS = [
-    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "core.hashers.LocalDevPBKDF2PasswordHasher"
+    if DEBUG
+    else "django.contrib.auth.hashers.PBKDF2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
     "django.contrib.auth.hashers.ScryptPasswordHasher",
     "core.hashers.GahkLegacySHA256PasswordHasher",

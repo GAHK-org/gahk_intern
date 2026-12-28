@@ -31,7 +31,6 @@ from datetime import date, timedelta
 from io import BytesIO
 
 from django.conf import settings
-from django.contrib.auth.hashers import make_password
 from django.core.files.base import ContentFile
 from django.core.files.storage import Storage
 from django.core.management.base import BaseCommand, CommandError
@@ -257,8 +256,6 @@ class Command(BaseCommand):
         self.now = timezone.now()
         today = timezone.localdate()
         self.year, self.month = today.year, today.month
-        # One hash for everyone: PBKDF2 takes about a second per hash, a minute of every seed.
-        self.password = make_password(DEMO_PASSWORD)
         self.stale_files: list[tuple[Storage, list[str]]] = []
 
         with transaction.atomic():
@@ -458,7 +455,7 @@ class Command(BaseCommand):
             ),
             **extra,
         )
-        r.password = self.password
+        r.set_password(DEMO_PASSWORD)
         r.save()
         return r
 
@@ -569,7 +566,7 @@ class Command(BaseCommand):
             study=self.rng.choice([r.study for r in residents if r.study] or [""]),
             economic_account_number=4201 + account_number,
         )
-        newcomer.password = self.password
+        newcomer.set_password(DEMO_PASSWORD)
         newcomer.save()
 
         this_month = Residency.objects.filter(year=self.year, month=self.month)
