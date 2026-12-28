@@ -18,6 +18,7 @@ Deterministic logins (all password `demo1234`):
     formand@gahk.dk    administrator role (all internal tools)
     ak@gahk.dk         AK role
     oel@gahk.dk        Ølkælder role
+    regnskab@gahk.dk   Regnskab role
     beboer@gahk.dk     plain resident (no roles)
     koekken@gahk.dk    Køkkengruppen role (kitchen administration and overview)
     inspektion@gahk.dk Inspektionen role (sees the kitchen overview, administers nothing there)
@@ -31,6 +32,7 @@ from datetime import date, timedelta
 from io import BytesIO
 
 from django.conf import settings
+from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.core.files.base import ContentFile
 from django.core.files.storage import Storage
 from django.core.management.base import BaseCommand, CommandError
@@ -109,6 +111,9 @@ from stats.models import DailyVisitCount, PageViewDay
 from .seed_rooms import build_rooms
 
 DEMO_PASSWORD = "demo1234"  # noqa: S105 — public demo credential, not a secret
+# For everyone but the documented logins. Django's default takes about a second per hash, which was a
+# minute of every seed. Such a resident can still log in; Django then stores a full-strength hash.
+QUICK_HASH_ITERATIONS = 10
 
 # Where the photo album and GAHKFlix keep their files: prefixes of their own, every file in them owned
 # by a row the wipe deletes. Deleting those rows removes no file (a service does that, not the model),
@@ -231,6 +236,11 @@ def _ascii_slug(text: str) -> str:
     text = "".join(swaps.get(c, c) for c in text)
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     return "".join(c for c in text.lower() if c.isalnum())
+
+
+def _quick_hash() -> str:
+    hasher = PBKDF2PasswordHasher()
+    return hasher.encode(DEMO_PASSWORD, hasher.salt(), iterations=QUICK_HASH_ITERATIONS)
 
 
 class Command(BaseCommand):
@@ -403,6 +413,8 @@ class Command(BaseCommand):
         ]
         for email, first, last, extra in fixtures:
             r = self._make_resident(email, first, last, **extra)
+            r.set_password(DEMO_PASSWORD)  # hashed as any real account's: these are the ones logged in to
+            r.save(update_fields=["password"])
             residents.append(r)
             seen_emails.add(email)
 
@@ -455,7 +467,7 @@ class Command(BaseCommand):
             ),
             **extra,
         )
-        r.set_password(DEMO_PASSWORD)
+        r.password = _quick_hash()
         r.save()
         return r
 
@@ -566,7 +578,7 @@ class Command(BaseCommand):
             study=self.rng.choice([r.study for r in residents if r.study] or [""]),
             economic_account_number=4201 + account_number,
         )
-        newcomer.set_password(DEMO_PASSWORD)
+        newcomer.password = _quick_hash()
         newcomer.save()
 
         this_month = Residency.objects.filter(year=self.year, month=self.month)

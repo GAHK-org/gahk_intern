@@ -28,6 +28,7 @@ kan køres igen når som helst (`--fresh` rydder først). Logins (kodeord `demo1
 | `formand@gahk.dk` | administrator-rolle |
 | `ak@gahk.dk` | AK-rolle |
 | `oel@gahk.dk` | Ølkælder-rolle |
+| `regnskab@gahk.dk` | Regnskab-rolle (regnskabssiden og alumneregninger) |
 | `beboer@gahk.dk` | almindelig beboer (kan bruge opslagstavlen, men ikke Den Hurtige endnu) |
 | `koekken@gahk.dk` | Køkkengruppen-rolle (køkkenvagternes administration og oversigt) |
 | `inspektion@gahk.dk` | Inspektionen-rolle (ser køkkenoversigten, men administrerer intet der) |
