@@ -3256,7 +3256,7 @@
 
   /* Fraflyttede: a phone leaves out the latest entry's date, so the rest fits without scrolling. */
   .duty-moved-out { width:100%; border-collapse:collapse; font-size:14px; }
-  .duty-moved-out th { text-align:left; }
+  .duty-moved-out th { text-align:left; } .duty-moved-out .col-when { white-space:nowrap; }
   .duty-moved-out .num { text-align:right; font-variant-numeric:tabular-nums; }
   @media (max-width: 640px) {
     .duty-moved-out th, .duty-moved-out td { padding:8px 6px; }
