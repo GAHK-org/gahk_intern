@@ -29,7 +29,7 @@ from .models import KitchenAssignment, KitchenPointEntry, KitchenShift
 
 ADMIN_ROLES = (Role.KOKKENGRUPPE, Role.ADMINISTRATOR)
 # The overview and every resident's forecast and statement: Inspektionen too, read-only. Everything
-# that changes something (special shifts, cancelling, points, bonus, absence, manual entries) is ADMIN_ROLES.
+# that changes something (special shifts, cancelling, points, absence, manual entries) is ADMIN_ROLES.
 VIEW_ROLES = (*ADMIN_ROLES, Role.INSPEKTION)
 
 
@@ -471,8 +471,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "max_spots": free + overridable,
             "is_admin": is_admin,
             "can_assign": can_assign,
-            "can_remove": can_change,
-            "can_set_points": is_admin and services.can_set_points(shift),
+            "can_change": can_change,
             # Whose accounts a change of the points corrects, once they are handed out.
             "points_receivers": [a.resident for a in assignments if not a.is_absent],
             # Whether "Fjern" and "Udeblevet" are both offered, so the page explains the difference.
@@ -482,7 +481,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             ),
             "absence_days": services.ABSENCE_WINDOW_DAYS,
             "assignable": _assignable_residents() if can_assign and free else [],
-            "max_points": services.MAX_SHIFT_POINTS,
+            "max_points": services.max_points(shift),
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "sale_message_max": services.SALE_MESSAGE_MAX,
@@ -638,15 +637,6 @@ def set_points(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         lambda: services.set_points(shift, points, current_resident(request)),
         "Vagtens point er opdateret.",
     )
-    return redirect("kitchen:shift", pk=pk)
-
-
-@require_POST
-@role_required(*ADMIN_ROLES)
-def set_bonus(request: HttpRequest, pk: int) -> HttpResponseRedirect:
-    shift = get_object_or_404(KitchenShift, pk=pk)
-    bonus = _int(request.POST.get("bonus"), -1)
-    _attempt(request, lambda: services.set_bonus(shift, bonus), "Bonus er opdateret.")
     return redirect("kitchen:shift", pk=pk)
 
 

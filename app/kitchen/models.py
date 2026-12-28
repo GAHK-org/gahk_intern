@@ -23,13 +23,11 @@ class KitchenShift(models.Model):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     spots = models.PositiveSmallIntegerField(default=1)
-    # What the standard week gives (services.STANDARD_WEEK), or what a special shift was made with.
+    # What the standard week gives (services.STANDARD_WEEK); for a special shift, simply its points.
     points_per_spot = models.PositiveSmallIntegerField()
     # Køkkengruppen's own number for this one standard shift, in place of points_per_spot (say, fewer
     # in a holiday); null while it gives what the schedule says. Written by services.set_points.
     adjusted_points = models.PositiveSmallIntegerField(null=True, blank=True)
-    # Awarded per spot, on top of either.
-    bonus_points = models.PositiveSmallIntegerField(default=0)
     description = models.CharField(max_length=255, blank=True)
     is_disabled = models.BooleanField(default=False)
     disabled_reason = models.CharField(max_length=255, blank=True)
@@ -60,17 +58,13 @@ class KitchenShift(models.Model):
 
     @property
     def points_per_spot_total(self) -> int:
-        return self.base_points + self.bonus_points
-
-    @property
-    def base_points(self) -> int:
-        """Points per spot before any bonus."""
+        """What a spot gives, whether that is the schedule's points or Køkkengruppen's own number."""
         return self.points_per_spot if self.adjusted_points is None else self.adjusted_points
 
     @property
     def points_trend(self) -> str:
-        """'more' or 'less' when a spot gives something else than the schedule says, bonus included;
-        '' when it does not. A special shift is not on the schedule, so it never deviates from it."""
+        """'more' or 'less' when a spot gives something else than the schedule says; '' when
+        it does not. A special shift is not on the schedule, so it never deviates from it."""
         if self.kind == self.Kind.SPECIAL or self.points_per_spot_total == self.points_per_spot:
             return ""
         return "more" if self.points_per_spot_total > self.points_per_spot else "less"

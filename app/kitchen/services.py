@@ -35,7 +35,10 @@ REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
 ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
-MAX_SHIFT_POINTS = 25  # the most set_points may give a standard shift, per spot
+# The most a shift may give per spot: a standard one (set_points), and a special one, which may be a
+# whole day's work.
+MAX_SHIFT_POINTS = 25
+MAX_SPECIAL_POINTS = 100
 SALE_MESSAGE_MAX = 250  # KitchenAssignment.sale_message
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on
@@ -719,40 +722,38 @@ def enable_shift(shift: KitchenShift) -> None:
     shift.save(update_fields=["is_disabled", "disabled_reason", "updated_at"])
 
 
-def can_set_points(shift: KitchenShift) -> bool:
-    """A special shift is made with its own points; any other may be changed as long as its residents
-    may (admin_can_change), also after its points are handed out."""
-    return shift.kind != Kind.SPECIAL and admin_can_change(shift)
+def max_points(shift: KitchenShift) -> int:
+    return MAX_SPECIAL_POINTS if shift.kind == Kind.SPECIAL else MAX_SHIFT_POINTS
 
 
 @transaction.atomic
 def set_points(shift: KitchenShift, points: int, admin: Resident) -> None:
-    """Køkkengruppen decides what one standard shift gives per spot, in place of the schedule's
-    points; the schedule's own number puts it back. Any bonus still comes on top. Once the shift's
-    points are handed out, the difference is booked for everyone who got them. Everyone on the shift
-    is told."""
+    """Køkkengruppen decides what one shift gives per spot, before it or within ABSENCE_WINDOW_DAYS
+    after. On a standard shift that is in place of the schedule's points, and the schedule's own number
+    puts it back; a special shift's points are simply its own. Once the shift's points are handed out,
+    the difference is booked for everyone who got them. Everyone on the shift is told."""
     # Locked, so the points cannot change while complete_shift hands them out.
     shift = _locked_shift(shift.pk)
-    if shift.kind == Kind.SPECIAL:
-        raise ShiftError("Kun de faste vagters point kan ændres.")
     if not admin_can_change(shift):
         raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
-    if not 0 <= points <= MAX_SHIFT_POINTS:
-        raise ShiftError(f"Point skal være et helt tal fra 0 til {MAX_SHIFT_POINTS}.")
-    if points == shift.base_points:
-        raise ShiftError(f"Vagten giver allerede {points} point pr. plads.")
+    if not 0 <= points <= max_points(shift):
+        raise ShiftError(f"Point skal være et helt tal fra 0 til {max_points(shift)}.")
     before = shift.points_per_spot_total
-    shift.adjusted_points = None if points == shift.points_per_spot else points
-    shift.save(update_fields=["adjusted_points", "updated_at"])
-    after = shift.points_per_spot_total
+    if points == before:
+        raise ShiftError(f"Vagten giver allerede {points} point pr. plads.")
+    if shift.kind == Kind.SPECIAL:
+        shift.points_per_spot = points
+    else:
+        shift.adjusted_points = None if points == shift.points_per_spot else points
+    shift.save(update_fields=["points_per_spot", "adjusted_points", "updated_at"])
     for a in shift.assignments.select_for_update():
-        account = _correct_awarded_points(shift, a, before, after, admin) if shift.completed_at else ""
+        account = _correct_awarded_points(shift, a, before, points, admin) if shift.completed_at else ""
         _notify_admin_change(
             shift,
             a.resident_id,
             admin,
             "En af dine køkkenvagter giver nu andre point",
-            f"{after} point pr. plads i stedet for {before}.{account}",
+            f"{points} point pr. plads i stedet for {before}.{account}",
         )
 
 
@@ -777,15 +778,6 @@ def _correct_awarded_points(
         created_by=admin,
     )
     return f" {abs(difference)} point er {'lagt til' if difference > 0 else 'trukket fra'} din konto."
-
-
-def set_bonus(shift: KitchenShift, bonus: int) -> None:
-    if shift.completed_at:
-        raise ShiftError("Pointene for vagten er allerede uddelt.")
-    if bonus < 0:
-        raise ShiftError("Bonus kan ikke være negativ.")
-    shift.bonus_points = bonus
-    shift.save(update_fields=["bonus_points", "updated_at"])
 
 
 # --- notifications --------------------------------------------------------------------------------

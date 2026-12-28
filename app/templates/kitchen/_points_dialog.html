@@ -5,7 +5,7 @@
 <dialog class="duty-dialog" data-duty-points-dialog aria-labelledby="duty-points-dialog-title">
   <form method="dialog">
     <h2 id="duty-points-dialog-title">Er du sikker?</h2>
-    <p class="duty-dialog-lead">{{ shift.title }}, {{ shift.starts_at|date:"l j. F" }}: fra {{ shift.base_points }} til <span data-duty-points-new></span> point pr. plads.</p>
+    <p class="duty-dialog-lead">{{ shift.title }}, {{ shift.starts_at|date:"l j. F" }}: fra {{ shift.points_per_spot_total }} til <span data-duty-points-new></span> point pr. plads.</p>
     {% if shift.completed_at %}
       <p class="muted text-sm">Vagtens point er allerede uddelt.{% if points_receivers %} Forskellen bliver lagt til eller trukket fra kontoen hos {% for r in points_receivers %}{{ r.full_name }}{% if not forloop.last %}{% if forloop.revcounter == 2 %} og {% else %}, {% endif %}{% endif %}{% endfor %}.{% endif %}</p>
     {% elif shift.has_ended %}<p class="muted text-sm">Vagten er slut.</p>

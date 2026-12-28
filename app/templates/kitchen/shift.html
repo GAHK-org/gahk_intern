@@ -29,7 +29,7 @@
       </p>
     </div>
     <dl class="duty-shift-facts">
-      <div{% if shift.points_trend %} class="is-changed"{% endif %}><dt>Point</dt><dd>{% if shift.points_trend %}<span class="duty-points-changed is-{{ shift.points_trend }}">{{ shift.points_per_spot_total }}</span>{% else %}{{ shift.points_per_spot_total }}{% endif %} <small>pr. plads{% if shift.bonus_points %}, inkl. {{ shift.bonus_points }} bonus{% endif %}{% include "kitchen/_duty_points_note.html" %}</small></dd></div>
+      <div{% if shift.points_trend %} class="is-changed"{% endif %}><dt>Point</dt><dd>{% if shift.points_trend %}<span class="duty-points-changed is-{{ shift.points_trend }}">{{ shift.points_per_spot_total }}</span>{% else %}{{ shift.points_per_spot_total }}{% endif %} <small>pr. plads{% include "kitchen/_duty_points_note.html" %}</small></dd></div>
       <div><dt>Pladser</dt><dd>{{ shift.spots }}</dd></div>
       <div{% if free and not shift.has_ended and not shift.is_disabled %} class="is-free"{% endif %}><dt>Ledige</dt><dd>{{ free }}</dd></div>
     </dl>
@@ -55,7 +55,7 @@
   </section>
 
   <h2>Tilmeldte</h2>
-  {% if can_remove and absence_possible %}
+  {% if can_change and absence_possible %}
     {% comment %} Taking someone off is a correction, an absence a punishment: said once, above the list. {% endcomment %}
     <div class="duty-explain" role="note">
       <div>
@@ -81,9 +81,9 @@
           </div>
 
           {% comment %} In the explainer's order: the correction first, then the absence. {% endcomment %}
-          {% if can_remove or a.can_mark_absent or a.can_withdraw_absence %}
+          {% if can_change or a.can_mark_absent or a.can_withdraw_absence %}
             <div class="duty-person-actions">
-              {% if can_remove %}
+              {% if can_change %}
                 <form method="post" action="{% url 'kitchen:admin_remove' a.pk %}"
                       onsubmit="return confirm('Fjern {{ a.resident.full_name|escapejs }} fra vagten? Det er ikke en udeblivelse: {{ a.resident.first_name|escapejs }} får ingen bøde.{% if shift.completed_at %} Det, vagten har givet {{ a.resident.first_name|escapejs }}, trækkes tilbage{% if a.is_absent %} – også udeblivelsen og bøden{% endif %}.{% endif %} {{ a.resident.first_name|escapejs }} får besked.');">
                   {% csrf_token %}<button type="submit" class="btn btn-secondary">Fjern fra vagten</button>
@@ -161,7 +161,7 @@
     {% endfor %}
   </ul>
 
-  {% if is_admin and assignable or is_admin and can_assign or can_set_points or is_admin and not shift.completed_at %}
+  {% if can_change %}
     <h2>Administration</h2>
     <div class="card-flat duty-shift-admin mb-4">
       {% if assignable %}
@@ -185,28 +185,16 @@
       {% elif can_assign %}
         <p class="muted text-sm">Vagten er fuld. Fjern en tilmeldt for at skrive en anden på.</p>
       {% endif %}
-      {% if can_set_points %}
-        <form method="post" action="{% url 'kitchen:set_points' shift.pk %}"{% if assignments or shift.has_started %} data-duty-points-confirm{% endif %}>
-          {% csrf_token %}
-          <div class="duty-inline">
-            <label for="shift-points">Point pr. plads</label>
-            <input id="shift-points" type="number" name="points" min="0" max="{{ max_points }}" value="{{ shift.base_points }}" required aria-describedby="shift-points-note">
-            <button type="submit" class="btn btn-secondary">Gem point</button>
-          </div>
-          <p class="muted text-sm" id="shift-points-note">Fra 0 til {{ max_points }}. Normalt giver vagten {{ shift.points_per_spot }}; skriv det for at gå tilbage. Kan ændres op til {{ absence_days }} dage efter vagten.</p>
-        </form>
-        {% if assignments or shift.has_started %}{% include "kitchen/_points_dialog.html" %}{% endif %}
-      {% endif %}
-      {% if not shift.completed_at %}
-        <form method="post" action="{% url 'kitchen:set_bonus' shift.pk %}">
-          {% csrf_token %}
-          <div class="duty-inline">
-            <label for="shift-bonus">Bonuspoint pr. plads</label>
-            <input id="shift-bonus" type="number" name="bonus" min="0" value="{{ shift.bonus_points }}">
-            <button type="submit" class="btn btn-secondary">Gem bonus</button>
-          </div>
-        </form>
-      {% endif %}
+      <form method="post" action="{% url 'kitchen:set_points' shift.pk %}"{% if assignments or shift.has_started %} data-duty-points-confirm{% endif %}>
+        {% csrf_token %}
+        <div class="duty-inline">
+          <label for="shift-points">Point pr. plads</label>
+          <input id="shift-points" type="number" name="points" min="0" max="{{ max_points }}" value="{{ shift.points_per_spot_total }}" required aria-describedby="shift-points-note">
+          <button type="submit" class="btn btn-secondary">Gem point</button>
+        </div>
+        <p class="muted text-sm" id="shift-points-note">Fra 0 til {{ max_points }}.{% if shift.kind != "special" %} Normalt giver vagten {{ shift.points_per_spot }}; skriv det for at gå tilbage.{% endif %} Kan ændres op til {{ absence_days }} dage efter vagten.</p>
+      </form>
+      {% if assignments or shift.has_started %}{% include "kitchen/_points_dialog.html" %}{% endif %}
       {% if not shift.has_started %}
         {% if shift.is_disabled %}
           <form method="post" action="{% url 'kitchen:enable' shift.pk %}">

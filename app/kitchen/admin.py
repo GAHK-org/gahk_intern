@@ -21,7 +21,6 @@ class KitchenShiftAdmin(ReadOnlyAdmin):
         "spots",
         "points_per_spot",
         "adjusted_points",
-        "bonus_points",
         "is_disabled",
     ]
     list_filter = ["kind", "is_disabled"]

@@ -827,7 +827,6 @@ erDiagram
         int spots
         int points_per_spot
         int adjusted_points
-        int bonus_points
         string description
         bool is_disabled
         string disabled_reason
@@ -1923,7 +1922,6 @@ erDiagram
         int spots
         int points_per_spot
         int adjusted_points
-        int bonus_points
         string description
         bool is_disabled
         string disabled_reason

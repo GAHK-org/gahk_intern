@@ -132,16 +132,6 @@ def test_two_holders_each_get_their_own_spot(make_resident: Callable) -> None:
     assert (_balance(a), _balance(b)) == (3, 3)
 
 
-def test_bonus_points_are_awarded_on_top(make_resident: Callable) -> None:
-    r = make_resident()
-    shift = _shift(datetime.timedelta(days=1), points=3)
-    services.enroll(shift, r)
-    services.set_bonus(shift, 2)
-    _end(shift)
-    services.complete_finished_shifts()
-    assert _balance(r) == 5
-
-
 def test_full_shift_refuses_but_multi_spot_holder_can_be_overridden(make_resident: Callable) -> None:
     a, b, c = (make_resident(email=f"{x}@gahk.dk") for x in "abc")
     shift = _shift(datetime.timedelta(days=1), spots=2)
@@ -581,7 +571,7 @@ def test_changing_points_ahead_tells_those_on_the_shift_and_asks_first(make_resi
     assert "data-duty-points-confirm" in page and "Ingen står på vagten." in page
 
 
-def test_only_the_kitchen_group_sets_points_and_only_on_standard_shifts(make_resident: Callable) -> None:
+def test_only_the_kitchen_group_sets_points(make_resident: Callable) -> None:
     shift = _standard_shift()
     client = Client()
     for email, roles in (("r@gahk.dk", ()), ("i@gahk.dk", (Role.INSPEKTION,))):
@@ -592,12 +582,57 @@ def test_only_the_kitchen_group_sets_points_and_only_on_standard_shifts(make_res
     shift.refresh_from_db()
     assert shift.adjusted_points is None
 
-    special = _shift(datetime.timedelta(days=3))
-    with pytest.raises(services.ShiftError, match="faste vagter"):
-        services.set_points(special, 2, make_resident(email="a@gahk.dk"))
     client.force_login(make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,)))
-    assert 'name="points"' not in client.get(reverse("kitchen:shift", args=[special.pk])).content.decode()
     assert 'name="points"' in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+
+
+def test_a_special_shifts_points_are_simply_its_own(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    r = make_resident(email="r@gahk.dk")
+    shift = _shift(datetime.timedelta(days=3), points=4)
+    services.enroll(shift, r)
+    client = Client()
+    client.force_login(officer)
+    url = reverse("kitchen:set_points", args=[shift.pk])
+
+    page = client.post(url, {"points": "100"}, follow=True).content.decode()  # as many as one is made with
+    shift.refresh_from_db()
+    assert (shift.points_per_spot_total, shift.adjusted_points, shift.points_trend) == (100, None, "")
+    assert 'max="100"' in page and "Fra 0 til 100." in page and "ormalt" not in page
+    page = client.post(url, {"points": "101"}, follow=True).content.decode()
+    assert "Point skal være et helt tal fra 0 til 100." in page
+    assert "100 point pr. plads i stedet for 4" in _notices(r)[0]
+
+    _end(shift)
+    services.complete_shift(shift)
+    client.post(url, {"points": "6"})  # and after it, the account follows
+    assert _balance(r) == 6
+
+
+def test_the_migration_folds_a_bonus_into_the_points_so_no_shift_changes() -> None:
+    """0005 against stand-in rows: the column is gone from the real model."""
+    import importlib
+    from types import SimpleNamespace
+
+    def shift(kind: str, points: int, adjusted: int | None, bonus: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            kind=kind,
+            points_per_spot=points,
+            adjusted_points=adjusted,
+            bonus_points=bonus,
+            save=lambda update_fields: None,
+        )
+
+    rows = [
+        shift("evening", 3, None, 2),
+        shift("evening", 3, 1, 4),
+        shift("evening", 3, 1, 2),  # back at the schedule's number
+        shift("special", 4, None, 2),
+    ]
+    model = SimpleNamespace(objects=SimpleNamespace(filter=lambda **_: rows))
+    migration = importlib.import_module("kitchen.migrations.0005_fold_bonus_into_points")
+    migration.fold(SimpleNamespace(get_model=lambda *_: model), None)
+    assert [(r.points_per_spot, r.adjusted_points) for r in rows] == [(3, 5), (3, 5), (3, None), (6, None)]
 
 
 def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident: Callable) -> None:
@@ -620,14 +655,9 @@ def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident:
     assert "· 2 point (normalt 3)" in market  # the take dialog
     assert "duty-points-changed is-less" in detail and "(normalt 3)" in detail
 
-    shift.refresh_from_db()
-    services.set_bonus(shift, 1)  # 2 + 1 is what the schedule says after all
-    shift.refresh_from_db()
-    assert shift.points_trend == ""
-    services.set_bonus(shift, 2)  # a bonus counts too
+    services.set_points(shift, 4, officer)
     assert all("is-more" in page for page in pages())
 
-    services.set_bonus(shift, 0)
     services.set_points(shift, 3, officer)  # the schedule's own number puts it back
     shift.refresh_from_db()
     assert shift.adjusted_points is None and shift.points_trend == ""
@@ -732,7 +762,7 @@ def test_inspektion_sees_the_overview_and_forecasts_but_nothing_administrative(
     assert response.status_code == 403 and _balance(resident) == before
     assert client.get(reverse("kitchen:admin")).status_code == 403
     assert client.post(reverse("kitchen:disable", args=[shift.pk]), {"reason": "x"}).status_code == 403
-    assert client.post(reverse("kitchen:set_bonus", args=[shift.pk]), {"bonus": "2"}).status_code == 403
+    assert client.post(reverse("kitchen:set_points", args=[shift.pk]), {"points": "2"}).status_code == 403
 
 
 def test_resident_enrolls_through_the_view(make_resident: Callable) -> None:
