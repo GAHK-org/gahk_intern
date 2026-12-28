@@ -4,6 +4,7 @@ data that lights up the app's real queries (active period, roles, derived ølkæ
 from typing import Any
 
 import pytest
+from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.core.management import call_command
 from django.test import Client
 
@@ -11,8 +12,22 @@ from audit import trail
 from audit.models import AuditEvent
 from den_hurtige.models import QuickPost
 from oelkaelder.models import Shopper
+from photo_album.models import Media
 from residents.models import Resident, active_period
 from residents.permissions import real_roles
+
+
+def _demo_files() -> set[str]:
+    """Every stored file under the photo album's and GAHKFlix's prefixes."""
+    from core.management.commands.seed_demo import WIPED_STORAGE_PREFIXES
+    from photo_album.management.commands.delete_photo_album import _keys_under
+
+    return {
+        key
+        for get_storage, prefixes in WIPED_STORAGE_PREFIXES
+        for prefix in prefixes
+        for key in _keys_under(get_storage(), prefix)
+    }
 
 
 @pytest.mark.django_db
@@ -25,6 +40,7 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
     first_count = Resident.objects.count()
     assert first_count == 13
     first_trail = AuditEvent.objects.count()
+    first_files = _demo_files()
 
     # Re-running with --fresh must not duplicate or raise (idempotent).
     # --force because Django's test runner forces DEBUG=False, which the safety guard blocks.
@@ -32,6 +48,20 @@ def test_seed_demo_populates_and_is_idempotent() -> None:
     assert Resident.objects.count() == first_count
     # The append-only trail too: emptied and written again, not doubled.
     assert AuditEvent.objects.count() == first_trail
+    # The first seed's photos and films went with their rows; the second seed's files are there.
+    second_files = _demo_files()
+    assert first_files and second_files
+    assert not first_files & second_files
+    assert {m.original.name for m in Media.objects.all()} <= second_files
+
+    # The documented logins (README.md) are hashed as any account; everyone else quickly, but validly.
+    quick_hash = "pbkdf2_sha256$10$"
+    quick = Resident.objects.filter(password__startswith=quick_hash)
+    assert set(Resident.objects.exclude(password__startswith=quick_hash).values_list("email", flat=True)) == {
+        f"{login}@gahk.dk"
+        for login in ("admin", "formand", "ak", "oel", "regnskab", "beboer", "koekken", "inspektion")
+    }
+    assert all(PBKDF2PasswordHasher().verify("demo1234", r.password) for r in quick)
 
     # active_period follows the seeded current-month residencies.
     year, month = active_period()
