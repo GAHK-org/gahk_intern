@@ -595,13 +595,13 @@ def test_a_special_shifts_points_are_simply_its_own(make_resident: Callable) -> 
     client.force_login(officer)
     url = reverse("kitchen:set_points", args=[shift.pk])
 
-    page = client.post(url, {"points": "100"}, follow=True).content.decode()  # as many as one is made with
+    page = client.post(url, {"points": "25"}, follow=True).content.decode()
     shift.refresh_from_db()
-    assert (shift.points_per_spot_total, shift.adjusted_points, shift.points_trend) == (100, None, "")
-    assert 'max="100"' in page and "Fra 0 til 100." in page and "ormalt" not in page
-    page = client.post(url, {"points": "101"}, follow=True).content.decode()
-    assert "Point skal være et helt tal fra 0 til 100." in page
-    assert "100 point pr. plads i stedet for 4" in _notices(r)[0]
+    assert (shift.points_per_spot_total, shift.adjusted_points, shift.points_trend) == (25, None, "")
+    assert 'max="25"' in page and "Fra 0 til 25." in page and "ormalt" not in page
+    page = client.post(url, {"points": "26"}, follow=True).content.decode()
+    assert "Point skal være et helt tal fra 0 til 25." in page
+    assert "25 point pr. plads i stedet for 4" in _notices(r)[0]
 
     _end(shift)
     services.complete_shift(shift)
@@ -715,20 +715,20 @@ def test_admin_pages_require_kitchen_role(make_resident: Callable) -> None:
     client.force_login(officer)
     assert client.get(reverse("kitchen:admin")).status_code == 200
     day = timezone.localdate() + datetime.timedelta(days=5)
-    response = client.post(
-        reverse("kitchen:admin"),
-        {
-            "description": "Julefrokost",
-            "date": day.isoformat(),
-            "start": "16:00",
-            "end": "23:00",
-            "points_per_spot": 5,
-            "spots": 4,
-        },
-    )
+    form = {
+        "description": "Julefrokost",
+        "date": day.isoformat(),
+        "start": "16:00",
+        "end": "23:00",
+        "points_per_spot": 25,
+        "spots": 4,
+    }
+    client.post(reverse("kitchen:admin"), {**form, "points_per_spot": 26})
+    assert not KitchenShift.objects.filter(kind="special").exists()  # over the most a shift may give
+    response = client.post(reverse("kitchen:admin"), form)
     special = KitchenShift.objects.get(kind="special")
     assert response.status_code == 302
-    assert (special.title, special.spots, special.points_per_spot) == ("Julefrokost", 4, 5)
+    assert (special.title, special.spots, special.points_per_spot) == ("Julefrokost", 4, 25)
     assert client.get(reverse("kitchen:shift", args=[special.pk])).status_code == 200
 
     client.post(reverse("kitchen:resident", args=[resident.pk]), {"amount": "3", "message": "Ekstra"})

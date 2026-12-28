@@ -35,10 +35,7 @@ REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
 ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
-# The most a shift may give per spot: a standard one (set_points), and a special one, which may be a
-# whole day's work.
-MAX_SHIFT_POINTS = 25
-MAX_SPECIAL_POINTS = 100
+MAX_SHIFT_POINTS = 25  # the most any shift may give per spot
 SALE_MESSAGE_MAX = 250  # KitchenAssignment.sale_message
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on
@@ -722,10 +719,6 @@ def enable_shift(shift: KitchenShift) -> None:
     shift.save(update_fields=["is_disabled", "disabled_reason", "updated_at"])
 
 
-def max_points(shift: KitchenShift) -> int:
-    return MAX_SPECIAL_POINTS if shift.kind == Kind.SPECIAL else MAX_SHIFT_POINTS
-
-
 @transaction.atomic
 def set_points(shift: KitchenShift, points: int, admin: Resident) -> None:
     """Køkkengruppen decides what one shift gives per spot, before it or within ABSENCE_WINDOW_DAYS
@@ -736,8 +729,8 @@ def set_points(shift: KitchenShift, points: int, admin: Resident) -> None:
     shift = _locked_shift(shift.pk)
     if not admin_can_change(shift):
         raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
-    if not 0 <= points <= max_points(shift):
-        raise ShiftError(f"Point skal være et helt tal fra 0 til {max_points(shift)}.")
+    if not 0 <= points <= MAX_SHIFT_POINTS:
+        raise ShiftError(f"Point skal være et helt tal fra 0 til {MAX_SHIFT_POINTS}.")
     before = shift.points_per_spot_total
     if points == before:
         raise ShiftError(f"Vagten giver allerede {points} point pr. plads.")

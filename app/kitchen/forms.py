@@ -17,7 +17,7 @@ class SpecialShiftForm(forms.Form):
     start = forms.TimeField(label="Start", widget=forms.TimeInput(attrs={"type": "time"}))
     end = forms.TimeField(label="Slut", widget=forms.TimeInput(attrs={"type": "time"}))
     points_per_spot = forms.IntegerField(
-        label="Point pr. plads", min_value=0, max_value=services.MAX_SPECIAL_POINTS, initial=1
+        label="Point pr. plads", min_value=0, max_value=services.MAX_SHIFT_POINTS, initial=1
     )
     spots = forms.IntegerField(label="Antal pladser", min_value=1, max_value=50, initial=1)
 

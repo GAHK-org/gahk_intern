@@ -481,7 +481,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             ),
             "absence_days": services.ABSENCE_WINDOW_DAYS,
             "assignable": _assignable_residents() if can_assign and free else [],
-            "max_points": services.max_points(shift),
+            "max_points": services.MAX_SHIFT_POINTS,
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "sale_message_max": services.SALE_MESSAGE_MAX,
