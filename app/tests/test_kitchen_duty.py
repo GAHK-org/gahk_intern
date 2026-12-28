@@ -610,29 +610,24 @@ def test_a_special_shifts_points_are_simply_its_own(make_resident: Callable) -> 
 
 
 def test_the_migration_folds_a_bonus_into_the_points_so_no_shift_changes() -> None:
-    """0005 against stand-in rows: the column is gone from the real model."""
+    """0004 against stand-in rows: the column is gone from the real model."""
     import importlib
     from types import SimpleNamespace
 
-    def shift(kind: str, points: int, adjusted: int | None, bonus: int) -> SimpleNamespace:
+    def shift(kind: str, points: int, bonus: int) -> SimpleNamespace:
         return SimpleNamespace(
             kind=kind,
             points_per_spot=points,
-            adjusted_points=adjusted,
+            adjusted_points=None,
             bonus_points=bonus,
             save=lambda update_fields: None,
         )
 
-    rows = [
-        shift("evening", 3, None, 2),
-        shift("evening", 3, 1, 4),
-        shift("evening", 3, 1, 2),  # back at the schedule's number
-        shift("special", 4, None, 2),
-    ]
+    rows = [shift("evening", 3, 2), shift("special", 4, 2)]
     model = SimpleNamespace(objects=SimpleNamespace(filter=lambda **_: rows))
-    migration = importlib.import_module("kitchen.migrations.0005_fold_bonus_into_points")
+    migration = importlib.import_module("kitchen.migrations.0004_shift_adjusted_points")
     migration.fold(SimpleNamespace(get_model=lambda *_: model), None)
-    assert [(r.points_per_spot, r.adjusted_points) for r in rows] == [(3, 5), (3, 5), (3, None), (6, None)]
+    assert [(r.points_per_spot, r.adjusted_points) for r in rows] == [(3, 5), (6, None)]
 
 
 def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident: Callable) -> None:
