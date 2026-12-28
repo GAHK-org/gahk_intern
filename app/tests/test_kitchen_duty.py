@@ -760,6 +760,89 @@ def test_inspektion_sees_the_overview_and_forecasts_but_nothing_administrative(
     assert client.post(reverse("kitchen:set_points", args=[shift.pk]), {"points": "2"}).status_code == 403
 
 
+def _months_ago(months: int) -> tuple[int, int]:
+    year, month = active_period()
+    then = services.add_months(datetime.date(year, month, 1), -months)
+    return then.year, then.month
+
+
+def test_moved_out_lists_former_residents_the_most_recent_first(make_resident: Callable) -> None:
+    """By move-out date; without one, by the last alumneliste they were on."""
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    _live_here(officer)
+    year, month = active_period()
+    this_month = datetime.date(year, month, 1)
+    long_gone = make_resident(email="a@gahk.dk", move_out_date=this_month - datetime.timedelta(days=400))
+    no_date = make_resident(email="b@gahk.dk")
+    _live_here(no_date, *_months_ago(3))
+    _live_here(no_date, *_months_ago(2))
+    just_left = make_resident(email="c@gahk.dk", move_out_date=this_month)
+    _live_here(just_left, *_months_ago(1))
+    in_that_month = make_resident(email="d@gahk.dk", move_out_date=datetime.date(*_months_ago(2), 20))
+    # Not moved out: still on the list although the date has passed, and not yet moved in.
+    _live_here(make_resident(email="e@gahk.dk", move_out_date=this_month))
+    _live_here(make_resident(email="f@gahk.dk"), *_months_ago(-1))
+    services.manual_entry(just_left, -5, "Mangler vagter", officer)
+    services.manual_entry(just_left, 2, "Hjalp til", officer)
+
+    client = Client()
+    client.force_login(officer)
+    assert reverse("kitchen:moved_out") in client.get(reverse("kitchen:dashboard")).content.decode()
+    response = client.get(reverse("kitchen:moved_out"))
+    rows = response.context["rows"]
+    assert [row["resident"] for row in rows] == [just_left, no_date, in_that_month, long_gone]
+    assert [row["balance"] for row in rows] == [-3, 0, 0, 0]
+    assert rows[0]["latest"] is not None and rows[1]["latest"] is None
+    assert rows[1]["last_month"] == datetime.date(*_months_ago(2), 1)
+    page = response.content.decode()
+    assert reverse("kitchen:resident", args=[just_left.pk]) in page
+    assert client.get(reverse("kitchen:resident", args=[just_left.pk])).status_code == 200
+
+
+def test_moved_out_is_paged_by_20_and_searched_across_all_pages(make_resident: Callable) -> None:
+    admin = make_resident(email="admin@gahk.dk", roles=(Role.ADMINISTRATOR,))
+    _live_here(admin)
+    today = timezone.localdate()
+    gone = [
+        make_resident(
+            email=f"r{i}@gahk.dk",
+            first_name="Vilma" if i in (3, 21) else "Anders",
+            last_name=f"Nr{i}",
+            move_out_date=today - datetime.timedelta(days=i),
+        )
+        for i in range(22)
+    ]
+    client = Client()
+    client.force_login(admin)
+    url = reverse("kitchen:moved_out")
+
+    def shown(**params: str) -> list[object]:
+        return [row["resident"] for row in client.get(url, params).context["rows"]]
+
+    assert shown() == gone[:20]
+    assert shown(page="2") == gone[20:]
+    assert shown(q="vilma") == [gone[3], gone[21]]
+    assert shown(q="vilma nr21") == [gone[21]]
+    assert shown(q="r21@gahk") == [gone[21]]
+    assert shown(q="ukendt") == []
+    # The other pages keep the search.
+    assert "?q=gahk+r&amp;page=2" in client.get(url, {"q": "gahk r"}).content.decode()
+
+
+def test_only_the_kitchen_group_and_administrators_see_who_has_moved_out(make_resident: Callable) -> None:
+    client = Client()
+    for email, roles, status in (
+        ("k@gahk.dk", (Role.KOKKENGRUPPE,), 200),
+        ("adm@gahk.dk", (Role.ADMINISTRATOR,), 200),
+        ("i@gahk.dk", (Role.INSPEKTION,), 403),
+        ("r@gahk.dk", (), 403),
+    ):
+        client.force_login(make_resident(email=email, roles=roles))
+        assert client.get(reverse("kitchen:moved_out")).status_code == status, email
+    client.force_login(make_resident(email="i2@gahk.dk", roles=(Role.INSPEKTION,)))
+    assert reverse("kitchen:moved_out") not in client.get(reverse("kitchen:dashboard")).content.decode()
+
+
 def test_resident_enrolls_through_the_view(make_resident: Callable) -> None:
     r = make_resident()
     shift = _shift(datetime.timedelta(days=3))

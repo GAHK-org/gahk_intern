@@ -90,6 +90,9 @@ Everything tentative (the end-of-calendar figures and the forecast after 30 days
 
 Each resident links to a page with their forecast, upcoming shifts and statement; administrators also make manual transactions there.
 
+### Residents who have moved out
+From the overview, administrators (not Inspektionen) open a list of everyone who has lived here but is not on this month's alumneliste, with when they moved out, their balance and the date of their latest entry; each name links to the resident's page. The most recently moved out come first, 20 to a page. If no move-out date is registered, the last alumneliste they were on says when ("efter nov. 2026"). A search field finds them by name or e-mail across all pages.
+
 
 ## Assignment of shifts
 A resident may self enroll on any free spot of a shift until the shift ends, so a spot nobody took can still be filled while the shift runs. Taken within the hour before it starts, or while it runs, there is no regret window.

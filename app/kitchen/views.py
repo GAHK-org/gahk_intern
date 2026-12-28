@@ -10,12 +10,14 @@ from functools import cached_property
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Prefetch, QuerySet, Sum
+from django.core.paginator import Paginator
+from django.db.models import Max, Prefetch, Q, QuerySet, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import urlencode
 from django.views.decorators.http import require_POST
 
 from core.clock import current_datetime
@@ -72,6 +74,7 @@ def _attempt(request: HttpRequest, action: Callable[[], object], success: str) -
 
 
 SHEET_DAYS = 30
+MOVED_OUT_PAGE_SIZE = 20
 
 
 def _sheet_url(shift: KitchenShift) -> str:
@@ -861,6 +864,50 @@ def dashboard(request: HttpRequest) -> HttpResponse:
             "yellow_max": services.YELLOW_MAX,
             "alarm_below": services.ALARM_BELOW,
             "is_admin": _is_admin(request),
+        },
+    )
+
+
+@role_required(*ADMIN_ROLES)
+def moved_out(request: HttpRequest) -> HttpResponse:
+    """The balance of everyone who has moved out, the most recent first."""
+    _backstops()
+    query = (request.GET.get("q") or "").strip()
+    residents = services.moved_out_residents()
+    for word in query.split():
+        residents = residents.filter(
+            Q(first_name__icontains=word) | Q(last_name__icontains=word) | Q(email__icontains=word)
+        )
+    page = Paginator(residents, MOVED_OUT_PAGE_SIZE).get_page(request.GET.get("page"))
+    accounts = {
+        account["resident"]: account
+        for account in KitchenPointEntry.objects.filter(resident__in=[r.pk for r in page])
+        .order_by()
+        .values("resident")
+        .annotate(balance=Sum("amount"), latest=Max("created_at"))
+    }
+    rows = []
+    for resident in page:
+        account = accounts.get(resident.pk)
+        balance = account["balance"] if account else 0
+        last_period = resident.last_period  # type: ignore[attr-defined]  # annotated
+        rows.append(
+            {
+                "resident": resident,
+                "last_month": last_period and datetime.date(last_period // 100, last_period % 100, 1),
+                "balance": balance,
+                "zone": services.zone(balance),
+                "latest": account and account["latest"],
+            }
+        )
+    return render(
+        request,
+        "kitchen/moved_out.html",
+        {
+            "rows": rows,
+            "page_obj": page,
+            "q": query,
+            "pager_query": urlencode({"q": query}) if query else "",
         },
     )
 
