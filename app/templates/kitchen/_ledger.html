@@ -1,17 +1,18 @@
 {% load kitchen_names %}{% load ui_extras %}
-<table cellpadding="6" style="width:100%; border-collapse:collapse">
-  <thead><tr style="text-align:left; border-bottom:1px solid #e6e8ec">
+{% comment %} On a phone each entry folds to two lines (styles.css, .duty-ledger). {% endcomment %}
+<table class="duty-ledger">
+  <thead><tr>
     <th>Dato</th><th>Saldo før</th><th>Beløb</th><th>Saldo efter</th><th>Type</th><th>Tekst</th>
   </tr></thead>
   <tbody>
   {% for e in entries %}
-    <tr style="border-bottom:1px solid #f0f1f4">
-      <td>{{ e.created_at|date:"Y-m-d H:i" }}</td>
-      <td>{{ e.balance_before }}</td>
-      <td class="{{ e.amount|sign_class }}">{{ e.amount }}</td>
-      <td>{{ e.balance_after }}</td>
-      <td>{{ e.get_kind_display }}</td>
-      <td>{{ e.message }}{% if e.created_by %} <span class="muted">({% resident_link e.created_by %})</span>{% endif %}</td>
+    <tr>
+      <td class="col-date">{{ e.created_at|date:"Y-m-d H:i" }}</td>
+      <td class="col-before">{{ e.balance_before }}</td>
+      <td class="col-amount {{ e.amount|sign_class }}">{{ e.amount }}</td>
+      <td class="col-after">{{ e.balance_after }}</td>
+      <td class="col-kind">{{ e.get_kind_display }}</td>
+      <td class="col-text">{{ e.message }}{% if e.created_by %} <span class="muted">({% resident_link e.created_by %})</span>{% endif %}</td>
     </tr>
   {% empty %}<tr><td colspan="6" class="muted">Ingen posteringer endnu.</td></tr>{% endfor %}
   </tbody>

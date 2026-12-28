@@ -208,6 +208,8 @@ def sheet_rows(request: HttpRequest) -> HttpResponse:
         current_resident(request).pk,
         is_admin=_is_admin(request),
     )
+    # The days before are on the page already, so only a Monday or a Saturday starts a new line of times.
+    context["continues_run"] = start.weekday() not in (0, 5)
     return render(request, "kitchen/_duty_rows.html", context)
 
 

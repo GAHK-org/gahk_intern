@@ -1,3 +1,4 @@
+{% regroup columns by kind as kinds %}
 {% for row in rows %}
   {% if row.month_label %}
     <tr class="duty-month"><th colspan="{{ colspan }}" scope="rowgroup">{{ row.month_label }}</th></tr>
@@ -10,6 +11,22 @@
       </td>
     </tr>
   {% endif %}
+  {% comment %}
+    Only in a phone's sheet, where the weekend shares the weekdays' columns: each run of weekdays and each
+    weekend opens with its times (the columns are in start order, and the weekend starts later). Not on
+    days htmx adds in the middle of a run, which already has its line.
+  {% endcomment %}
+  {% ifchanged row.is_weekend %}
+    {% if not forloop.first or not continues_run %}
+      <tr class="duty-times{% if row.is_weekend %} is-weekend-times{% endif %}">
+        <th>{% if row.is_weekend %}Lør-søn{% else %}Man-fre{% endif %}</th>
+        {% for kind in kinds %}
+          {% if row.is_weekend %}{% with col=kind.list|last %}<th>{{ col.start|time:"G:i" }}–{{ col.end|time:"G:i" }}</th>{% endwith %}
+          {% else %}{% with col=kind.list|first %}<th>{{ col.start|time:"G:i" }}–{{ col.end|time:"G:i" }}</th>{% endwith %}{% endif %}
+        {% endfor %}
+      </tr>
+    {% endif %}
+  {% endifchanged %}
   <tr id="dag-{{ row.date|date:'Y-m-d' }}" class="{% if row.is_weekend %}is-weekend{% endif %}{% if row.is_today %} is-today{% endif %}">
     <th class="duty-date" scope="row">
       <span class="duty-wd">{{ row.weekday }}</span> {{ row.date|date:"j/n" }}

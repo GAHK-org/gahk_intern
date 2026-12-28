@@ -2,6 +2,7 @@
 absence, administration, notifications, the balance forecast and the personal calendar feed."""
 
 import datetime
+import re
 from collections.abc import Callable
 
 import pytest
@@ -935,6 +936,44 @@ def test_sheet_shows_30_days_and_loads_more_up_to_the_horizon(make_resident: Cal
     chunk = client.get(reverse("kitchen:sheet_rows"), {"fra": f"{fra:%Y-%m-%d}"}).content.decode()
     firsts = sum((fra + datetime.timedelta(days=i)).day == 1 for i in range(30))
     assert chunk.count('class="duty-month"') == firsts
+
+
+def test_each_run_of_weekdays_and_each_weekend_opens_with_its_times(make_resident: Callable) -> None:
+    """The heads of a phone's sheet: one per run, also across the days added while scrolling."""
+    services.ensure_calendar()
+    client = Client()
+    client.force_login(make_resident(email="ida@example.com"))
+    today = timezone.localdate()
+
+    def rows(url: str, **params: str) -> list[tuple[str, str]]:
+        html = client.get(reverse(url), params).content.decode()
+        return re.findall(r'<tr (?:class="duty-times( is-weekend-times)?"|id="dag-([\d-]+)")', html)
+
+    # Every start of a chunk within a week: in the middle of a run, on a Saturday and on a Monday.
+    for days in range(31, 38):
+        start = today + datetime.timedelta(days=days)
+        shown = rows("kitchen:market", til=f"{start:%Y-%m-%d}") + rows(
+            "kitchen:sheet_rows", fra=f"{start:%Y-%m-%d}"
+        )
+        _assert_a_head_per_run(shown)
+    _assert_a_head_per_run(rows("kitchen:history"))
+
+    market = client.get(reverse("kitchen:market")).content.decode()
+    weekend = market.split('class="duty-times is-weekend-times"')[1].split("</tr>")[0]
+    assert re.findall(r"<th>(.*?)</th>", weekend) == ["Lør-søn", "8:00–10:00", "13:00–14:00", "19:00–20:00"]
+
+
+def _assert_a_head_per_run(rows: list[tuple[str, str]]) -> None:
+    head: bool | None = None  # the last head: is it a weekend's?
+    fresh = False  # no day under it yet
+    for weekend, day in rows:
+        if not day:
+            assert not fresh and bool(weekend) != head, "two heads for one run"
+            head, fresh = bool(weekend), True
+        else:
+            assert head == (datetime.date.fromisoformat(day).weekday() >= 5), day
+            fresh = False
+    assert head is not None
 
 
 def test_sheet_marks_where_free_unenrolment_starts(make_resident: Callable) -> None:

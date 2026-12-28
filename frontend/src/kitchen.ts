@@ -77,3 +77,26 @@ document.addEventListener("click", (event) => {
   button.setAttribute("aria-expanded", String(open));
   if (open) panel.querySelector<HTMLInputElement>("input[name=fine]")?.focus();
 });
+
+// "Skema | Dage" above the plan on a phone (_duty_layout.html, which also sets the saved choice before
+// the plan is drawn).
+const layoutButtons = document.querySelectorAll<HTMLButtonElement>("button[data-duty-layout]");
+
+function markLayout(): void {
+  const current = document.documentElement.classList.contains("duty-days") ? "days" : "sheet";
+  layoutButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dutyLayout === current)));
+}
+
+layoutButtons.forEach((button) =>
+  button.addEventListener("click", () => {
+    const layout = button.dataset.dutyLayout ?? "sheet";
+    document.documentElement.classList.toggle("duty-days", layout === "days");
+    try {
+      localStorage.setItem("duty-layout", layout);
+    } catch {
+      // Storage blocked: the choice lasts until the page is left.
+    }
+    markLayout();
+  }),
+);
+markLayout();

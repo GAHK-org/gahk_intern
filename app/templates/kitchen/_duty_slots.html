@@ -3,6 +3,10 @@
 {% else %}
   <div class="duty-slots">
     {% for slot in shift.slots %}
+      {% if not forloop.first %}
+        {% comment %} Ties a shift's spots together, like an 8 on its side (styles.css, .duty-link). {% endcomment %}
+        <svg class="duty-link" viewBox="0 0 10 18" preserveAspectRatio="none" aria-hidden="true"><path class="duty-link-fill" d="M0 0Q5 8 10 0V18Q5 10 0 18Z"/><path d="M0 0Q5 8 10 0M0 18Q5 10 10 18"/></svg>
+      {% endif %}
       {% if slot and slot.overridable %}
         <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-take"
               data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point{% include 'kitchen/_duty_points_note.html' %}. Du overtager en af {{ slot.a.resident.first_name }}s pladser."
