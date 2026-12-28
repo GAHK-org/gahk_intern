@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% load kitchen_names %}
+{% load ui_extras %}
+{% block title %}Køkkenvagter - GAHK Intern{% endblock %}
+{% block body_class %}duty-page{% endblock %}
+{% block content_width %}max-w-6xl{% endblock %}
+
+{% block content %}
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">Grupper &amp; konti</p>
+      <h1>Køkkenvagter</h1>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-secondary" href="{% url 'kitchen:account' %}">Min konto (<span class="{{ balance|sign_class }}">{{ balance }}</span>)</a>
+      <a class="btn btn-secondary" href="{% url 'kitchen:rules' %}"><svg class="ni" aria-hidden="true"><use href="#i-info"></use></svg>Regler</a>
+      <a class="btn btn-secondary" href="{% url 'calendars:settings' %}">Kalenderabonnement</a>
+      {% if can_view_overview %}<a class="btn btn-secondary" href="{% url 'kitchen:dashboard' %}">Oversigt</a>{% endif %}
+      {% if is_admin %}<a class="btn" href="{% url 'kitchen:admin' %}">Administration</a>{% endif %}
+    </div>
+  </div>
+
+  {% comment %}
+    One list of what can be taken now, in start order and in the sheet's colours: green free spots in
+    the next 72 hours (outlined red by how soon), yellow shifts for sale. Seats are dots (filled = taken),
+    points sit in the sheet's points box, a seller's bonus beside it.
+  {% endcomment %}
+  <section class="duty-offers-wrap" aria-labelledby="offers-title">
+    <h2 id="offers-title">Ledige og til salg <span class="muted duty-offers-note">ledige de næste 72 timer · alt til salg</span></h2>
+    {% if offers %}
+      <ul class="duty-offers">
+        {% for o in offers %}
+          {% with shift=o.shift %}
+            <li class="duty-offer {% if o.kind == 'sale' %}is-sale{% else %}is-free{% if o.urgency %} is-{{ o.urgency }}{% endif %}{% endif %}">
+              {% comment %} The shift's name links to the shift, a seller's name to the seller (resident_link). {% endcomment %}
+              <span class="duty-offer-main"
+                    title="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }}{% if o.kind == 'sale' %}, sælges af {{ o.assignment.resident.full_name }}{% if o.message %}: „{{ o.message }}“{% endif %}{% endif %}{% include 'kitchen/_duty_urgency.html' %}">
+                <span class="duty-offer-when"><span class="duty-wd">{{ shift.starts_at|date:"D" }}</span> {{ shift.starts_at|date:"j/n" }} · {{ shift.starts_at|time:"G:i" }}–{{ shift.ends_at|time:"G:i" }}</span>
+                <span class="duty-offer-what"><a href="{% url 'kitchen:shift' shift.pk %}">{{ shift.title }}</a>{% if o.kind == "sale" %} · {% if o.mine %}{% resident_link o.assignment.resident "dig" %}{% else %}{% resident_link o.assignment.resident o.assignment.resident.first_name %}{% endif %}{% endif %}</span>
+                {% if o.message %}<span class="duty-offer-note">„{{ o.message }}“</span>{% endif %}
+              </span>
+              <span class="duty-seats" role="img" aria-label="{% if o.kind == 'sale' %}{{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} til salg{% else %}{{ o.free }} af {{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} ledig{{ o.free|pluralize:'e' }}{% endif %}">
+                {% for taken in o.seats %}<span class="duty-seat{% if taken %} is-taken{% endif %}"></span>{% endfor %}
+              </span>
+              <span class="duty-pts" title="{{ o.points }} point{% if o.bonus %} + {{ o.bonus }} ekstra fra sælgeren{% endif %}">{{ o.points }}</span>
+              {% if o.bonus %}<span class="duty-bonus" title="{{ o.bonus }} ekstra point fra sælgeren">+{{ o.bonus }}</span>{% endif %}
+              {% if o.kind == "sale" %}
+                {% if not o.mine %}
+                  <form method="post" action="{% url 'kitchen:buy' o.assignment.pk %}" class="duty-offer-form">
+                    {% csrf_token %}<button type="submit" class="duty-offer-act">Overtag</button>
+                  </form>
+                {% endif %}
+              {% else %}
+                <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-offer-form"
+                      data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ o.points }} point">
+                  {% csrf_token %}
+                  <input type="hidden" name="spots" value="1">
+                  <input type="hidden" name="next" value="market">
+                  <button type="submit" class="duty-offer-act">Tag</button>
+                </form>
+              {% endif %}
+            </li>
+          {% endwith %}
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Ingen ledige vagter de næste 72 timer, og intet til salg.</p>
+    {% endif %}
+  </section>
+
+  <div class="duty-head">
+    <h2>Vagtplan</h2>
+    <a class="btn btn-secondary" href="{% url 'kitchen:history' %}">Tidligere vagter</a>
+    <p class="duty-legend">
+      <span class="duty-slot is-mine">Din vagt</span>
+      <span class="duty-slot is-sale">Til salg</span>
+      <span class="duty-slot is-free">Ledig</span>
+      <span class="duty-slot is-free is-soon">Ledig &lt; 72 t</span>
+      <span class="duty-slot is-free is-critical">Ledig &lt; 24 t</span>
+      <span class="duty-slot is-override">Kan overtages</span>
+    </p>
+  </div>
+
+  {% include "kitchen/_duty_table.html" %}
+  {% include "kitchen/_confirm_dialog.html" %}
+{% endblock %}
