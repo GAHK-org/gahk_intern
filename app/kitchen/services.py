@@ -35,6 +35,7 @@ REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
 ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
+MAX_SHIFT_POINTS = 25  # the most set_points may give a standard shift, per spot
 SALE_MESSAGE_MAX = 250  # KitchenAssignment.sale_message
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on
@@ -710,6 +711,22 @@ def enable_shift(shift: KitchenShift) -> None:
     shift.is_disabled = False
     shift.disabled_reason = ""
     shift.save(update_fields=["is_disabled", "disabled_reason", "updated_at"])
+
+
+@transaction.atomic
+def set_points(shift: KitchenShift, points: int) -> None:
+    """Køkkengruppen decides what one standard shift gives per spot, in place of the schedule's
+    points; the schedule's own number puts it back. Any bonus still comes on top."""
+    # Locked, so the points cannot change while complete_shift hands them out.
+    shift = _locked_shift(shift.pk)
+    if shift.kind == Kind.SPECIAL:
+        raise ShiftError("Kun de faste vagters point kan ændres.")
+    if shift.completed_at:
+        raise ShiftError("Pointene for vagten er allerede uddelt.")
+    if not 0 <= points <= MAX_SHIFT_POINTS:
+        raise ShiftError(f"Point skal være et helt tal fra 0 til {MAX_SHIFT_POINTS}.")
+    shift.adjusted_points = None if points == shift.points_per_spot else points
+    shift.save(update_fields=["adjusted_points", "updated_at"])
 
 
 def set_bonus(shift: KitchenShift, bonus: int) -> None:

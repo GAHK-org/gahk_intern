@@ -22,9 +22,9 @@
     <p class="duty-legend">
       <span class="duty-slot is-mine">Din vagt</span>
       <span class="duty-slot is-absent"><span class="duty-name">Udeblevet</span></span>
+      {% include "kitchen/_duty_points_legend.html" %}
     </p>
   </div>
 
   {% include "kitchen/_duty_table.html" %}
-  {% if assignable %}{% include "kitchen/_confirm_dialog.html" %}{% endif %}
 {% endblock %}

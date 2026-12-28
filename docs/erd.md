@@ -826,6 +826,7 @@ erDiagram
         datetime ends_at
         int spots
         int points_per_spot
+        int adjusted_points
         int bonus_points
         string description
         bool is_disabled
@@ -1921,6 +1922,7 @@ erDiagram
         datetime ends_at
         int spots
         int points_per_spot
+        int adjusted_points
         int bonus_points
         string description
         bool is_disabled

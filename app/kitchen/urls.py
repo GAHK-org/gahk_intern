@@ -14,6 +14,7 @@ urlpatterns = [
     path("vagt/<int:pk>/tilmeld", views.enroll, name="enroll"),
     path("vagt/<int:pk>/aflys", views.disable, name="disable"),
     path("vagt/<int:pk>/genaabn", views.enable, name="enable"),
+    path("vagt/<int:pk>/points", views.set_points, name="set_points"),
     path("vagt/<int:pk>/bonus", views.set_bonus, name="set_bonus"),
     path("vagt/<int:pk>/add", views.admin_add, name="admin_add"),
     path("tildeling/<int:pk>/afmeld", views.unenroll, name="unenroll"),

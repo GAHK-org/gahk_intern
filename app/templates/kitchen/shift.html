@@ -29,14 +29,14 @@
       </p>
     </div>
     <dl class="duty-shift-facts">
-      <div><dt>Point</dt><dd>{{ shift.points_per_spot_total }} <small>pr. plads{% if shift.bonus_points %}, inkl. {{ shift.bonus_points }} bonus{% endif %}</small></dd></div>
+      <div{% if shift.points_trend %} class="is-changed"{% endif %}><dt>Point</dt><dd>{% if shift.points_trend %}<span class="duty-points-changed is-{{ shift.points_trend }}">{{ shift.points_per_spot_total }}</span>{% else %}{{ shift.points_per_spot_total }}{% endif %} <small>pr. plads{% if shift.bonus_points %}, inkl. {{ shift.bonus_points }} bonus{% endif %}{% include "kitchen/_duty_points_note.html" %}</small></dd></div>
       <div><dt>Pladser</dt><dd>{{ shift.spots }}</dd></div>
       <div{% if free and not shift.has_ended and not shift.is_disabled %} class="is-free"{% endif %}><dt>Ledige</dt><dd>{{ free }}</dd></div>
     </dl>
 
     {% if can_enroll %}
       <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-shift-take"
-            data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point pr. plads"
+            data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ shift.points_per_spot_total }} point pr. plads{% include 'kitchen/_duty_points_note.html' %}"
             {% if not regret %}data-duty-no-regret{% endif %}>
         {% csrf_token %}
         <div class="duty-inline">
@@ -184,6 +184,17 @@
         </form>
       {% elif can_assign %}
         <p class="muted text-sm">Vagten er fuld. Fjern en tilmeldt for at skrive en anden på.</p>
+      {% endif %}
+      {% if not shift.completed_at and shift.kind != "special" %}
+        <form method="post" action="{% url 'kitchen:set_points' shift.pk %}">
+          {% csrf_token %}
+          <div class="duty-inline">
+            <label for="shift-points">Point pr. plads</label>
+            <input id="shift-points" type="number" name="points" min="0" max="{{ max_points }}" value="{{ shift.base_points }}" required aria-describedby="shift-points-note">
+            <button type="submit" class="btn btn-secondary">Gem point</button>
+          </div>
+          <p class="muted text-sm" id="shift-points-note">Fra 0 til {{ max_points }}. Normalt giver vagten {{ shift.points_per_spot }}; skriv det for at gå tilbage.</p>
+        </form>
       {% endif %}
       {% if not shift.completed_at %}
         <form method="post" action="{% url 'kitchen:set_bonus' shift.pk %}">

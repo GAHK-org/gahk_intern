@@ -61,7 +61,7 @@ Administrators may manually disable specific kitchen shifts in the calendar (onl
 
 Administrators may create special non-reccuring shifts that also appear in the shift calendar (include description of shift, points per spot, amount of spots). Beside the form, the administration page lists the special shifts still to come: the next 90 days in full (time, name, seats taken, points, cancelled ones greyed), the rest after them as a quieter list. In the calendar a special shift is folded to its name, time, points per spot and spots taken out of all, the height of one ordinary slot, so a day with one keeps an ordinary row; opening it shows who has the spots and lets one take a free one.
 
-Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page: before it, and up to 45 days after it started (the absence window). Once the shift's points are handed out, a resident put on gets the points at once, and one taken off has everything the shift gave them cancelled by one entry: its points and, if they were marked absent, the absence with its fine. They only fill free spots, never taking spots over from a holder of several; the resident is notified of either. In the calendar, an administrator who clicks a free spot gets the usual take dialog with "…eller skriv en anden på" below it: a resident picker that puts that resident on the spot instead. Once the shift has ended, no one can take a spot themselves; for the 45 days after, an administrator's empty spot (in today's row and in Tidligere vagter) still opens the dialog with only the picker.
+Administrators may put any current resident on a shift's free spots, and take anyone off a shift, from the shift's page: before it, and up to 45 days after it started (the absence window). Once the shift's points are handed out, a resident put on gets the points at once, and one taken off has everything the shift gave them cancelled by one entry: its points and, if they were marked absent, the absence with its fine. They only fill free spots, never taking spots over from a holder of several; the resident is notified of either. In the calendar, an administrator who clicks a free spot gets the usual take dialog with "Gå til vagten" below it, a link to the shift's page, where everything administrative about it is. Once the shift has ended, no one can take a spot themselves; an administrator's empty spot (in today's row and in Tidligere vagter) then links straight to the shift's page.
 
 Administrators may make manual transactions of points for any user (include description/reason).
 
@@ -69,11 +69,15 @@ If it has been deemed that a resident has not taken their shift, an administrato
 A transcation will revert the obtained points plus a fine. By default the fine is equivalent to the amount of points the shift is worth, however, administrators may adjust the fine. An absence registered by mistake may be withdrawn within the same 45 days: what it took (the points and the fine) is booked back, and the resident is notified.
 Taking someone off a shift is a correction, not a punishment: no fine. The shift page says so above its list whenever an absence can be registered there, keeps "Fjern fra vagten" a neutral button, and puts a red "Udeblevet…" beside it, in the same order as the explanation, which opens the fine form under the row.
 
+Administrators may change how many points a shift of the standard week gives per spot, on its page: 0 to 25, both included, e.g. 2 instead of 3 for an evening in a holiday with little to do. It is possible until the points are handed out, and applies to everyone on the shift, those already signed up included. Setting the schedule's own number puts it back. A special shift is made with its own points, so this is not offered there.
+
 Administrators may add bonus points to specific shifts, that are awarded on top.
+
+A shift of the standard week that gives more or fewer points than the schedule says, bonus included, is marked: its points are violet with an arrow up or down in the calendar and in the list above it, and on the shift's page, where the schedule's number is written beside them ("normalt 3"), as in the take dialog.
 
 In the kitchen pages a resident's name links to their overview page for those who may open it (administrators and Inspektionen); for anyone else only their own name links, to their account page. Names inside the calendar's slots stay part of the slot, which leads to the shift's page.
 
-Members of Inspektionen may see the overview and every resident's forecast and statement, but nothing else administrative: no special shifts, cancelling, bonus, absence or manual transactions.
+Members of Inspektionen may see the overview and every resident's forecast and statement, but nothing else administrative: no special shifts, cancelling, points, bonus, absence or manual transactions.
 
 ### Overview
 An overview page for administrators and Inspektionen, covering everyone on this month's alumneliste:

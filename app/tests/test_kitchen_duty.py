@@ -428,65 +428,137 @@ def test_names_link_to_the_residents_kitchen_page_for_those_who_may_open_it(make
     assert holder.full_name in page and reverse("kitchen:resident", args=[holder.pk]) not in page
 
 
-def test_kitchen_group_puts_someone_else_on_from_the_calendar(make_resident: Callable) -> None:
+def test_take_dialog_leads_the_kitchen_group_to_the_shifts_page(make_resident: Callable) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
-    resident = make_resident(email="r@gahk.dk", first_name="Rasmus")
-    _live_here(resident)
-    shift = _shift(datetime.timedelta(days=20))  # on the first screen of the sheet
+    admin = make_resident(email="a@gahk.dk", roles=(Role.ADMINISTRATOR,))
+    resident = make_resident(email="r@gahk.dk")
+    shift = _shift(datetime.timedelta(days=20))  # on the first screen of the sheet, taken by nobody
+    link = f'data-duty-shift="{reverse("kitchen:shift", args=[shift.pk])}"'
     client = Client()
 
     client.force_login(resident)  # a resident's take dialog is the plain one
     page = client.get(reverse("kitchen:market")).content.decode()
-    assert "data-duty-assign=" not in page and "data-duty-assign-section" not in page
+    assert "data-duty-shift" not in page and "Gå til vagten" not in page
 
-    client.force_login(officer)
-    page = client.get(reverse("kitchen:market")).content.decode()
-    assert f'data-duty-assign="{reverse("kitchen:admin_add", args=[shift.pk])}"' in page
-    assert "…eller skriv en anden på" in page and f'<option value="{resident.pk}">' in page
-    rows = client.get(
-        reverse("kitchen:sheet_rows") + f"?fra={timezone.localdate():%Y-%m-%d}"
-    ).content.decode()
-    assert "data-duty-assign=" in rows  # the rows loaded as the sheet scrolls too
-
-    # What the dialog posts: back to the sheet, at the shift's day.
-    response = client.post(
-        reverse("kitchen:admin_add", args=[shift.pk]),
-        {"resident": resident.pk, "spots": "1", "next": "market"},
-    )
-    assert response["Location"].endswith(f"#dag-{shift.date:%Y-%m-%d}")
-    assert KitchenAssignment.objects.get(shift=shift).resident == resident
+    for user in (officer, admin):
+        client.force_login(user)
+        page = client.get(reverse("kitchen:market")).content.decode()
+        assert link in page and "Gå til vagten" in page
+        assert "Vælg beboer" not in page  # putting someone else on happens on the shift's page
+        rows = client.get(
+            reverse("kitchen:sheet_rows") + f"?fra={timezone.localdate():%Y-%m-%d}"
+        ).content.decode()
+        assert link in rows  # the rows loaded as the sheet scrolls too
 
 
-def test_kitchen_group_puts_someone_on_an_ended_shift_from_the_calendar_within_45_days(
-    make_resident: Callable,
-) -> None:
+def test_an_ended_shifts_empty_spot_leads_the_kitchen_group_to_its_page(make_resident: Callable) -> None:
     officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
     resident = make_resident(email="r@gahk.dk")
     _live_here(resident)
-    recent = _shift(-datetime.timedelta(days=1))
-    edge = _shift(-datetime.timedelta(days=44))
-    old = _shift(-datetime.timedelta(days=46))
-    add = reverse("kitchen:admin_add", args=[recent.pk])
+    shift = _shift(-datetime.timedelta(days=1))
+    url = reverse("kitchen:shift", args=[shift.pk])
     client = Client()
 
     client.force_login(resident)  # nobody can take an ended shift themselves
     page = client.get(reverse("kitchen:history")).content.decode()
-    assert "data-duty-assign" not in page and "data-duty-dialog" not in page
+    assert "is-openable" not in page and "duty-take" not in page
 
     client.force_login(officer)
     page = client.get(reverse("kitchen:history")).content.decode()
-    assert f'action="{add}" class="duty-take"' in page and "data-duty-assign-only" in page
-    older = client.get(
-        reverse("kitchen:history"), {"til": f"{edge.date + datetime.timedelta(days=1):%Y-%m-%d}"}
-    ).content.decode()
-    assert f'id="dag-{old.date:%Y-%m-%d}"' in older  # both on that page
-    assert reverse("kitchen:admin_add", args=[edge.pk]) in older
-    assert reverse("kitchen:admin_add", args=[old.pk]) not in older  # past the 45 days
-    assert "data-duty-dialog" in page and f'<option value="{resident.pk}">' in page
-    response = client.post(add, {"resident": resident.pk, "spots": "1", "next": "market"})
-    assert response["Location"].startswith(reverse("kitchen:history"))
-    assert response["Location"].endswith(f"#dag-{recent.date:%Y-%m-%d}")
+    assert f'<a href="{url}" class="duty-slot is-empty is-openable"' in page
+    assert f'<option value="{resident.pk}">' in client.get(url).content.decode()
+    response = client.post(reverse("kitchen:admin_add", args=[shift.pk]), {"resident": resident.pk})
+    assert response["Location"] == url
     assert _balance(resident) == 3  # the shift was over: its points at once
+
+
+def _standard_shift(starts_in: datetime.timedelta = datetime.timedelta(days=20)) -> KitchenShift:
+    shift = _shift(starts_in, spots=2)
+    KitchenShift.objects.filter(pk=shift.pk).update(kind=KitchenShift.Kind.EVENING)
+    shift.refresh_from_db()
+    return shift
+
+
+def test_kitchen_group_sets_what_a_standard_shift_gives(make_resident: Callable) -> None:
+    officer = make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,))
+    r = make_resident(email="r@gahk.dk")
+    shift = _standard_shift()
+    services.enroll(shift, r, spots=2)
+    client = Client()
+    client.force_login(officer)
+    url = reverse("kitchen:set_points", args=[shift.pk])
+
+    for points, expected in (("0", 0), ("25", 25), ("2", 2)):  # both ends of the range included
+        client.post(url, {"points": points})
+        shift.refresh_from_db()
+        assert (shift.points_per_spot_total, shift.points_per_spot) == (expected, 3)
+    for refused in ("26", "-1", "", "to"):
+        page = client.post(url, {"points": refused}, follow=True).content.decode()
+        assert "Point skal være et helt tal fra 0 til 25." in page
+        shift.refresh_from_db()
+        assert shift.adjusted_points == 2
+
+    assert [s.amount for s in services.forecast(r)] == [4]  # the forecast counts what it gives now
+    _end(shift)
+    services.complete_shift(shift)
+    assert _balance(r) == 4
+    with pytest.raises(services.ShiftError, match="allerede uddelt"):
+        services.set_points(shift, 3)
+
+
+def test_only_the_kitchen_group_sets_points_and_only_on_standard_shifts(make_resident: Callable) -> None:
+    shift = _standard_shift()
+    client = Client()
+    for email, roles in (("r@gahk.dk", ()), ("i@gahk.dk", (Role.INSPEKTION,))):
+        client.force_login(make_resident(email=email, roles=roles))
+        response = client.post(reverse("kitchen:set_points", args=[shift.pk]), {"points": "2"})
+        assert response.status_code == 403
+        assert 'name="points"' not in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+    shift.refresh_from_db()
+    assert shift.adjusted_points is None
+
+    special = _shift(datetime.timedelta(days=3))
+    with pytest.raises(services.ShiftError, match="faste vagter"):
+        services.set_points(special, 2)
+    client.force_login(make_resident(email="k@gahk.dk", roles=(Role.KOKKENGRUPPE,)))
+    assert 'name="points"' not in client.get(reverse("kitchen:shift", args=[special.pk])).content.decode()
+    assert 'name="points"' in client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+
+
+def test_a_shift_that_gives_other_points_than_scheduled_is_marked(make_resident: Callable) -> None:
+    client = Client()
+    client.force_login(make_resident())
+    shift = _standard_shift(datetime.timedelta(days=2))  # in the sheet and among the offers above it
+
+    def pages() -> tuple[str, str]:
+        market = client.get(reverse("kitchen:market")).content.decode()
+        # The legend explains both marks, so only what comes before and after it counts.
+        market = market.replace(
+            '<span class="duty-pts is-less"></span><span class="duty-pts is-more"></span>', ""
+        )
+        return market, client.get(reverse("kitchen:shift", args=[shift.pk])).content.decode()
+
+    for page in pages():
+        assert "normalt 3" not in page and "is-less" not in page and "is-more" not in page
+
+    services.set_points(shift, 2)
+    market, detail = pages()
+    assert 'class="duty-pts is-less" title="2 point pr. plads (normalt 3)"' in market
+    assert 'class="duty-pts is-less" title="2 point (normalt 3)"' in market  # the offer
+    assert "· 2 point (normalt 3)" in market  # the take dialog
+    assert "duty-points-changed is-less" in detail and "(normalt 3)" in detail
+
+    shift.refresh_from_db()
+    services.set_bonus(shift, 1)  # 2 + 1 is what the schedule says after all
+    shift.refresh_from_db()
+    assert shift.points_trend == ""
+    services.set_bonus(shift, 2)  # a bonus counts too
+    assert all("is-more" in page for page in pages())
+
+    services.set_bonus(shift, 0)
+    services.set_points(shift, 3)  # the schedule's own number puts it back
+    shift.refresh_from_db()
+    assert shift.adjusted_points is None and shift.points_trend == ""
 
 
 def test_rules_page_explains_the_rules_with_the_numbers_the_code_uses(make_resident: Callable) -> None:

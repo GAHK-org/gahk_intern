@@ -14,7 +14,16 @@ class KitchenAssignmentInline(ReadOnlyTabularInline):
 
 @admin.register(KitchenShift)
 class KitchenShiftAdmin(ReadOnlyAdmin):
-    list_display = ["date", "kind", "starts_at", "spots", "points_per_spot", "bonus_points", "is_disabled"]
+    list_display = [
+        "date",
+        "kind",
+        "starts_at",
+        "spots",
+        "points_per_spot",
+        "adjusted_points",
+        "bonus_points",
+        "is_disabled",
+    ]
     list_filter = ["kind", "is_disabled"]
     date_hierarchy = "date"
     inlines = [KitchenAssignmentInline]

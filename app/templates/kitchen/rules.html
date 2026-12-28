@@ -61,7 +61,7 @@
           {% endfor %}
         </tbody>
       </table>
-      <p class="muted">Køkkengruppen kan derudover lave særlige vagter (fx til en fest), give ekstra point på en vagt og aflyse vagter. En aflyst vagt giver ingen point.</p>
+      <p class="muted">Køkkengruppen kan derudover lave særlige vagter (fx til en fest), ændre, hvor mange point en vagt giver (fx færre i en ferie, hvor der er lidt at lave), og aflyse vagter. En vagt, der giver andet end normalt, er markeret med en pil ved pointene. En aflyst vagt giver ingen point.</p>
     </section>
 
     <section class="card" aria-labelledby="rules-take">
@@ -119,6 +119,7 @@
         <span class="duty-slot is-sale">Til salg</span>
         <span class="duty-slot is-override">Kan overtages</span>
         <span class="duty-cancelled">Aflyst</span>
+        {% include "kitchen/_duty_points_legend.html" %}
       </p>
     </section>
   </div>

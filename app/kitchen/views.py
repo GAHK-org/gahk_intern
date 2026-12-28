@@ -29,7 +29,7 @@ from .models import KitchenAssignment, KitchenPointEntry, KitchenShift
 
 ADMIN_ROLES = (Role.KOKKENGRUPPE, Role.ADMINISTRATOR)
 # The overview and every resident's forecast and statement: Inspektionen too, read-only. Everything
-# that changes something (special shifts, cancelling, bonus, absence, manual entries) is ADMIN_ROLES.
+# that changes something (special shifts, cancelling, points, bonus, absence, manual entries) is ADMIN_ROLES.
 VIEW_ROLES = (*ADMIN_ROLES, Role.INSPEKTION)
 
 
@@ -132,12 +132,8 @@ def _rows(
     end: datetime.date,
     columns: list[dict],
     resident_id: int,
-    *,
-    can_assign_others: bool = False,
 ) -> list[dict]:
-    """Sheet rows for the days start..end (exclusive); a month heading opens each new month. With
-    can_assign_others (Køkkengruppen) each shift says whether someone may still be put on it
-    (`can_assign`: before it and up to the absence window after)."""
+    """Sheet rows for the days start..end (exclusive); a month heading opens each new month."""
     shifts = KitchenShift.objects.filter(date__gte=start, date__lt=end).prefetch_related(_with_assignees())
     now = current_datetime()
     by_day: dict[datetime.date, list[KitchenShift]] = {}
@@ -147,9 +143,6 @@ def _rows(
         shift.urgency = _urgency(shift, now)  # type: ignore[attr-defined]
         # Taken this late, there is no regret window (services.can_unenroll).
         shift.regret = shift.starts_at - now > services.REGRET_MIN_BEFORE_START  # type: ignore[attr-defined]
-        shift.can_assign = (  # type: ignore[attr-defined]
-            can_assign_others and not shift.is_disabled and services.admin_can_change(shift)
-        )
         by_day.setdefault(shift.date, []).append(shift)
     today = current_datetime().date()
     cutoff = timezone.localtime(current_datetime() + datetime.timedelta(days=services.FREE_UNENROLL_DAYS))
@@ -185,21 +178,19 @@ def _rows(
     return rows
 
 
-def _sheet_context(
-    start: datetime.date, end: datetime.date, resident_id: int, *, can_assign_others: bool = False
-) -> dict:
+def _sheet_context(start: datetime.date, end: datetime.date, resident_id: int, *, is_admin: bool) -> dict:
     """Rows for start..end plus where the lazy-loading sentinel should continue from, if anywhere.
-    With can_assign_others (Køkkengruppen) a free spot's form also says where to put someone else on
-    it, for the take dialog's "skriv en anden på"."""
+    For is_admin (Køkkengruppen) an empty spot also leads to its shift's page: through the take
+    dialog, or directly once the shift is over."""
     columns = _grid_columns()
     horizon_end = services.calendar_horizon() + datetime.timedelta(days=1)
     end = min(end, horizon_end)
     return {
         "columns": columns,
         "colspan": len(columns) + 2,
-        "rows": _rows(start, end, columns, resident_id, can_assign_others=can_assign_others),
+        "rows": _rows(start, end, columns, resident_id),
         "more_from": end if end < horizon_end else None,
-        "can_assign_others": can_assign_others,
+        "is_admin": is_admin,
     }
 
 
@@ -212,7 +203,7 @@ def sheet_rows(request: HttpRequest) -> HttpResponse:
         start,
         start + datetime.timedelta(days=SHEET_DAYS),
         current_resident(request).pk,
-        can_assign_others=_is_admin(request),
+        is_admin=_is_admin(request),
     )
     return render(request, "kitchen/_duty_rows.html", context)
 
@@ -225,8 +216,7 @@ def history(request: HttpRequest) -> HttpResponse:
     start = end - datetime.timedelta(days=SHEET_DAYS)
     first = KitchenShift.objects.order_by("date").values_list("date", flat=True).first()
     columns = _grid_columns()
-    is_admin = _is_admin(request)
-    rows = _rows(start, end, columns, current_resident(request).pk, can_assign_others=is_admin)
+    rows = _rows(start, end, columns, current_resident(request).pk)
     rows.reverse()
     for row in rows:
         row["month_label"] = ""
@@ -241,8 +231,7 @@ def history(request: HttpRequest) -> HttpResponse:
             "last": end - datetime.timedelta(days=1),
             "older": start if first and first < start else None,
             "newer": end + datetime.timedelta(days=SHEET_DAYS) if end < today else None,
-            "can_assign_others": is_admin,
-            "assignable": _assignable_residents() if is_admin else [],
+            "is_admin": _is_admin(request),
         },
     )
 
@@ -251,7 +240,6 @@ def history(request: HttpRequest) -> HttpResponse:
 def market(request: HttpRequest) -> HttpResponse:
     _backstops()
     resident = current_resident(request)
-    is_admin = _is_admin(request)
     now = current_datetime()
     today = now.date()
     # ?til= extends the first render so a #dag- anchor beyond the first 30 days exists.
@@ -262,13 +250,11 @@ def market(request: HttpRequest) -> HttpResponse:
         "kitchen/market.html",
         {
             "offers": _offers(resident.pk, now),
-            **_sheet_context(today, end, resident.pk, can_assign_others=is_admin),
-            "assignable": _assignable_residents() if is_admin else [],
+            **_sheet_context(today, end, resident.pk, is_admin=_is_admin(request)),
             "free_unenroll_days": services.FREE_UNENROLL_DAYS,
             "regret_minutes": services.REGRET_WINDOW.seconds // 60,
             "now": now,
             "balance": KitchenPointEntry.balance_for(resident.pk),
-            "is_admin": is_admin,
             "can_view_overview": _can_view_overview(request),
         },
     )
@@ -290,6 +276,7 @@ def _offers(resident_id: int, now: datetime.datetime) -> list[dict]:
                 "assignment": a,
                 "mine": a.resident_id == resident_id,
                 "points": a.spots * a.shift.points_per_spot_total,
+                "normal_points": a.spots * a.shift.points_per_spot,
                 "bonus": a.sale_bonus,
                 "message": a.sale_message,
                 "seats": [True] * a.spots,
@@ -302,6 +289,7 @@ def _offers(resident_id: int, now: datetime.datetime) -> list[dict]:
                 "shift": shift,
                 "urgency": _urgency(shift, now),
                 "points": shift.points_per_spot_total,
+                "normal_points": shift.points_per_spot,
                 "free": shift.spots - shift.taken,  # type: ignore[attr-defined]
                 "seats": [True] * shift.taken + [False] * (shift.spots - shift.taken),  # type: ignore[attr-defined]
             }
@@ -491,6 +479,7 @@ def shift_detail(request: HttpRequest, pk: int) -> HttpResponse:
             ),
             "absence_days": services.ABSENCE_WINDOW_DAYS,
             "assignable": _assignable_residents() if can_assign and free else [],
+            "max_points": services.MAX_SHIFT_POINTS,
             "max_sale_bonus": services.MAX_SALE_BONUS,
             "sale_bonus_enabled": services.SALE_BONUS_ENABLED,
             "sale_message_max": services.SALE_MESSAGE_MAX,
@@ -581,8 +570,6 @@ def admin_add(request: HttpRequest, pk: int) -> HttpResponseRedirect:
         lambda: services.admin_enroll(shift, resident, spots, current_resident(request)),
         f"{resident.full_name} er skrevet på vagten.",
     )
-    if request.POST.get("next") == "market":
-        return redirect(_sheet_url(shift))
     return redirect("kitchen:shift", pk=pk)
 
 
@@ -635,6 +622,15 @@ def disable(request: HttpRequest, pk: int) -> HttpResponseRedirect:
 def enable(request: HttpRequest, pk: int) -> HttpResponseRedirect:
     shift = get_object_or_404(KitchenShift, pk=pk)
     _attempt(request, lambda: services.enable_shift(shift), "Vagten er genåbnet.")
+    return redirect("kitchen:shift", pk=pk)
+
+
+@require_POST
+@role_required(*ADMIN_ROLES)
+def set_points(request: HttpRequest, pk: int) -> HttpResponseRedirect:
+    shift = get_object_or_404(KitchenShift, pk=pk)
+    points = _int(request.POST.get("points"), -1)
+    _attempt(request, lambda: services.set_points(shift, points), "Vagtens point er opdateret.")
     return redirect("kitchen:shift", pk=pk)
 
 
@@ -792,7 +788,8 @@ class OverviewRow:
 
     @cached_property
     def shifts(self) -> list[services.ForecastStep]:
-        return [s for s in self.steps if s.amount > 0]
+        # The rest are the monthly charges, always negative; a shift may be set to give 0 points.
+        return [s for s in self.steps if s.amount >= 0]
 
     @property
     def shift_count(self) -> int:

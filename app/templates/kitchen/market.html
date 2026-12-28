@@ -42,7 +42,7 @@
               <span class="duty-seats" role="img" aria-label="{% if o.kind == 'sale' %}{{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} til salg{% else %}{{ o.free }} af {{ o.seats|length }} plads{{ o.seats|length|pluralize:'er' }} ledig{{ o.free|pluralize:'e' }}{% endif %}">
                 {% for taken in o.seats %}<span class="duty-seat{% if taken %} is-taken{% endif %}"></span>{% endfor %}
               </span>
-              <span class="duty-pts" title="{{ o.points }} point{% if o.bonus %} + {{ o.bonus }} ekstra fra sælgeren{% endif %}">{{ o.points }}</span>
+              <span class="duty-pts{% if shift.points_trend %} is-{{ shift.points_trend }}{% endif %}" title="{{ o.points }} point{% if shift.points_trend %} (normalt {{ o.normal_points }}){% endif %}{% if o.bonus %} + {{ o.bonus }} ekstra fra sælgeren{% endif %}">{{ o.points }}</span>
               {% if o.bonus %}<span class="duty-bonus" title="{{ o.bonus }} ekstra point fra sælgeren">+{{ o.bonus }}</span>{% endif %}
               {% if o.kind == "sale" %}
                 {% if not o.mine %}
@@ -52,7 +52,8 @@
                 {% endif %}
               {% else %}
                 <form method="post" action="{% url 'kitchen:enroll' shift.pk %}" class="duty-offer-form"
-                      data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ o.points }} point">
+                      data-duty-confirm="{{ shift.title }}, {{ shift.starts_at|date:'l j. F' }} kl. {{ shift.starts_at|time:'H:i' }}–{{ shift.ends_at|time:'H:i' }} · {{ o.points }} point{% include 'kitchen/_duty_points_note.html' %}"
+                      {% if is_admin %}data-duty-shift="{% url 'kitchen:shift' shift.pk %}"{% endif %}>
                   {% csrf_token %}
                   <input type="hidden" name="spots" value="1">
                   <input type="hidden" name="next" value="market">
@@ -78,6 +79,7 @@
       <span class="duty-slot is-free is-soon">Ledig &lt; 72 t</span>
       <span class="duty-slot is-free is-critical">Ledig &lt; 24 t</span>
       <span class="duty-slot is-override">Kan overtages</span>
+      {% include "kitchen/_duty_points_legend.html" %}
     </p>
   </div>
 

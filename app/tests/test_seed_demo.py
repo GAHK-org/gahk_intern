@@ -738,6 +738,7 @@ def test_seed_demo_gives_the_kitchen_every_zone_verdict_and_plan_state() -> None
         KitchenShift.objects.filter(starts_at__gt=now, is_disabled=True).exclude(disabled_reason="").exists()
     )
     assert KitchenShift.objects.filter(starts_at__gt=now, bonus_points__gt=0).exists()
+    assert any(s.points_trend == "less" for s in KitchenShift.objects.filter(starts_at__gt=now))
     assert KitchenShift.objects.filter(starts_at__gt=now, kind="special").exists()
     ahead = KitchenAssignment.objects.filter(shift__starts_at__gt=now)
     assert ahead.filter(spots=2).exists(), "nobody holds both spots of an evening"
