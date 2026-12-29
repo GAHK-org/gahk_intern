@@ -2,7 +2,7 @@
 
 Three months of history and the calendar's three months ahead, written through the feature's own
 services (apply_monthly_charge, complete_shift, mark_absent, manual_entry, enroll, disable_shift,
-set_bonus), so every ledger row is one the real rules would write. The ledger's timestamps are then
+set_points), so every ledger row is one the real rules would write. The ledger's timestamps are then
 moved back to when each thing happened, so a statement reads as a history rather than as everything
 booked the moment the seed ran.
 
@@ -28,7 +28,7 @@ some waiting to construct:
   * on the plan: a free spot within 24 hours (red) and one within 72 hours (light red), a lone
     holder of a two-spot evening, a resident holding both spots of one (the other spot can be taken
     over), shifts for sale (one with extra points, two with a message, one more than a week out, so
-    it was never announced), a shift with bonus points, special shifts with several spots, cancelled shifts (the
+    it was never announced), a morning set to give more points and an evening set to give fewer, special shifts with several spots, cancelled shifts (the
     Christmas closure and a kitchen being painted);
   * beboer@ with a fresh sign-up still inside the regret window, and a shift of theirs for sale;
   * the history pages: completed shifts, unmanned ones and a cancelled one.
@@ -266,7 +266,7 @@ def seed(residents: list[Resident], now: datetime.datetime, rng: random.Random) 
     state.save(update_fields=["year", "month"])
 
     # ---- the plan ahead -----------------------------------------------------------------------
-    _plan_ahead(residents, by_email, profile, now, rng)
+    _plan_ahead(residents, by_email, profile, officer, now, rng)
     return KitchenPointEntry.objects.filter(resident__in=residents).count()
 
 
@@ -473,6 +473,7 @@ def _plan_ahead(
     residents: list[Resident],
     by_email: dict[str, Resident],
     profile: dict[int, str],
+    officer: Resident,
     now: datetime.datetime,
     rng: random.Random,
 ) -> None:
@@ -480,7 +481,8 @@ def _plan_ahead(
     horizon = services.calendar_horizon()
     outlook = now + datetime.timedelta(days=services.OUTLOOK_DAYS)
 
-    # The Christmas closure, a kitchen being painted, and a Sunday morning nobody wants.
+    # The Christmas closure, a kitchen being painted, a Sunday morning nobody wants, and an evening
+    # with little to do.
     christmas = [datetime.date(today.year, 12, d) for d in (24, 25, 26)]
     for shift in KitchenShift.objects.filter(date__in=christmas, starts_at__gt=now):
         services.disable_shift(shift, "Juleferie – køkkenet er lukket")
@@ -488,9 +490,14 @@ def _plan_ahead(
     if painted:
         services.disable_shift(painted, "Køkkenet males")
     sunday = today + datetime.timedelta(days=(6 - today.weekday()) % 7 or 7)
-    bonus = KitchenShift.objects.filter(kind=Kind.MORNING, date=sunday).first()
-    if bonus:
-        services.set_bonus(bonus, 2)
+    unwanted = KitchenShift.objects.filter(kind=Kind.MORNING, date=sunday).first()
+    if unwanted:
+        services.set_points(unwanted, 3, officer)
+    quiet = KitchenShift.objects.filter(
+        kind=Kind.EVENING, points_per_spot=3, is_disabled=False, date__gte=today + datetime.timedelta(days=5)
+    ).first()
+    if quiet:
+        services.set_points(quiet, 2, officer)
 
     plan = _Plan(now, rng)
     # Arranged first, while the plan still has room for them: beboer@'s shift for sale inside the

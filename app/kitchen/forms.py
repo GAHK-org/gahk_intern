@@ -7,6 +7,7 @@ from django.utils import timezone
 from core.clock import current_datetime
 from residents.models import Resident
 
+from . import services
 from .models import KitchenShift
 
 
@@ -15,7 +16,9 @@ class SpecialShiftForm(forms.Form):
     date = forms.DateField(label="Dato", widget=forms.DateInput(attrs={"type": "date"}))
     start = forms.TimeField(label="Start", widget=forms.TimeInput(attrs={"type": "time"}))
     end = forms.TimeField(label="Slut", widget=forms.TimeInput(attrs={"type": "time"}))
-    points_per_spot = forms.IntegerField(label="Point pr. plads", min_value=0, max_value=100, initial=1)
+    points_per_spot = forms.IntegerField(
+        label="Point pr. plads", min_value=0, max_value=services.MAX_SHIFT_POINTS, initial=1
+    )
     spots = forms.IntegerField(label="Antal pladser", min_value=1, max_value=50, initial=1)
 
     def clean(self) -> dict[str, Any]:

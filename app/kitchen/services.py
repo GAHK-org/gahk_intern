@@ -35,6 +35,7 @@ REGRET_WINDOW = datetime.timedelta(minutes=10)
 REGRET_MIN_BEFORE_START = datetime.timedelta(hours=1)
 ABSENCE_WINDOW_DAYS = 45
 MAX_SALE_BONUS = 3
+MAX_SHIFT_POINTS = 25  # the most any shift may give per spot
 SALE_MESSAGE_MAX = 250  # KitchenAssignment.sale_message
 # Whether a seller may offer extra points of their own with a shift for sale. Switched off for now; the
 # rest stays (the column, the payout on a sale, the notice and display of one), so switching it back on
@@ -569,20 +570,19 @@ def can_withdraw_absence(assignment: KitchenAssignment) -> bool:
 @transaction.atomic
 def withdraw_absence(assignment: KitchenAssignment, admin: Resident) -> None:
     """Undo mark_absent: book back what the absence took (the points and the fine) and let the
-    assignment count as done again."""
+    assignment count as done again. Reckoned as what is missing for the shift to have given its
+    awarded_points, since those may have been changed after the absence (set_points)."""
     assignment = KitchenAssignment.objects.select_for_update().select_related("shift").get(pk=assignment.pk)
     if not can_withdraw_absence(assignment):
         raise ShiftError(
             f"En udeblivelse kan kun trækkes tilbage op til {ABSENCE_WINDOW_DAYS} dage efter vagten."
         )
     shift = assignment.shift
-    taken = KitchenPointEntry.objects.filter(
-        resident_id=assignment.resident_id, shift=shift, kind=KitchenPointEntry.Kind.ABSENCE
-    ).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
-    if taken:
+    missing = assignment.awarded_points - _booked_for(shift, assignment.resident_id)
+    if missing:
         post_entry(
             assignment.resident_id,
-            -taken,
+            missing,
             f"Udeblivelse fra {_label(shift)} trukket tilbage",
             KitchenPointEntry.Kind.ABSENCE,
             shift=shift,
@@ -611,6 +611,15 @@ def admin_can_change(shift: KitchenShift) -> bool:
 
 def _label(shift: KitchenShift) -> str:
     return f"{shift.title} {timezone.localtime(shift.starts_at):%d.%m.%Y}"
+
+
+def _booked_for(shift: KitchenShift, resident_id: int) -> int:
+    """What `shift` has given the resident in all: its points, less any absence with its fine."""
+    return KitchenPointEntry.objects.filter(
+        resident_id=resident_id,
+        shift=shift,
+        kind__in=[KitchenPointEntry.Kind.SHIFT, KitchenPointEntry.Kind.ABSENCE],
+    ).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
 
 
 @transaction.atomic
@@ -663,11 +672,7 @@ def admin_unenroll(assignment: KitchenAssignment, admin: Resident) -> None:
     if not admin_can_change(shift):
         raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
     resident_id = assignment.resident_id
-    booked = KitchenPointEntry.objects.filter(
-        resident_id=resident_id,
-        shift=shift,
-        kind__in=[KitchenPointEntry.Kind.SHIFT, KitchenPointEntry.Kind.ABSENCE],
-    ).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+    booked = _booked_for(shift, resident_id)
     assignment.delete()
     if booked:
         post_entry(
@@ -681,12 +686,14 @@ def admin_unenroll(assignment: KitchenAssignment, admin: Resident) -> None:
     _notify_admin_change(shift, resident_id, admin, "Du er fjernet fra en køkkenvagt")
 
 
-def _notify_admin_change(shift: KitchenShift, resident_id: int, admin: Resident, title: str) -> None:
+def _notify_admin_change(
+    shift: KitchenShift, resident_id: int, admin: Resident, title: str, detail: str = ""
+) -> None:
     notifications.notify(
         [resident_id],
         category=categories.KITCHEN,
         title=title,
-        body=f"{_shift_line(shift)} (Køkkengruppen)",
+        body=f"{_shift_line(shift)}{': ' + detail if detail else ''} (Køkkengruppen)",
         url=reverse("kitchen:shift", args=[shift.pk]),
         # About a shift still to come: gone once it starts. About one that has been: kept until read.
         expires_at=shift.starts_at if shift.starts_at > current_datetime() else None,
@@ -712,13 +719,58 @@ def enable_shift(shift: KitchenShift) -> None:
     shift.save(update_fields=["is_disabled", "disabled_reason", "updated_at"])
 
 
-def set_bonus(shift: KitchenShift, bonus: int) -> None:
-    if shift.completed_at:
-        raise ShiftError("Pointene for vagten er allerede uddelt.")
-    if bonus < 0:
-        raise ShiftError("Bonus kan ikke være negativ.")
-    shift.bonus_points = bonus
-    shift.save(update_fields=["bonus_points", "updated_at"])
+@transaction.atomic
+def set_points(shift: KitchenShift, points: int, admin: Resident) -> None:
+    """Køkkengruppen decides what one shift gives per spot, before it or within ABSENCE_WINDOW_DAYS
+    after. On a standard shift that is in place of the schedule's points, and the schedule's own number
+    puts it back; a special shift's points are simply its own. Once the shift's points are handed out,
+    the difference is booked for everyone who got them. Everyone on the shift is told."""
+    # Locked, so the points cannot change while complete_shift hands them out.
+    shift = _locked_shift(shift.pk)
+    if not admin_can_change(shift):
+        raise ShiftError(f"Vagter kan kun ændres op til {ABSENCE_WINDOW_DAYS} dage efter.")
+    if not 0 <= points <= MAX_SHIFT_POINTS:
+        raise ShiftError(f"Point skal være et helt tal fra 0 til {MAX_SHIFT_POINTS}.")
+    before = shift.points_per_spot_total
+    if points == before:
+        raise ShiftError(f"Vagten giver allerede {points} point pr. plads.")
+    if shift.kind == Kind.SPECIAL:
+        shift.points_per_spot = points
+    else:
+        shift.adjusted_points = None if points == shift.points_per_spot else points
+    shift.save(update_fields=["points_per_spot", "adjusted_points", "updated_at"])
+    for a in shift.assignments.select_for_update():
+        account = _correct_awarded_points(shift, a, before, points, admin) if shift.completed_at else ""
+        _notify_admin_change(
+            shift,
+            a.resident_id,
+            admin,
+            "En af dine køkkenvagter giver nu andre point",
+            f"{points} point pr. plads i stedet for {before}.{account}",
+        )
+
+
+def _correct_awarded_points(
+    shift: KitchenShift, assignment: KitchenAssignment, before: int, after: int, admin: Resident
+) -> str:
+    """Book the difference for one resident whose points for `shift` are handed out already. Returns
+    what that did to their account, for the notification. Someone marked absent has had the points
+    taken back, so theirs stays as it is, and so does the fine; should the absence be withdrawn, they
+    get what the shift gives now (withdraw_absence)."""
+    difference = assignment.spots * (after - before)
+    assignment.awarded_points += difference
+    assignment.save(update_fields=["awarded_points", "updated_at"])
+    if assignment.is_absent:
+        return " Din konto ændres ikke, da du er registreret som udeblevet."
+    post_entry(
+        assignment.resident_id,
+        difference,
+        f"{_label(shift)}: ændret fra {before} til {after} point pr. plads af Køkkengruppen",
+        KitchenPointEntry.Kind.SHIFT,
+        shift=shift,
+        created_by=admin,
+    )
+    return f" {abs(difference)} point er {'lagt til' if difference > 0 else 'trukket fra'} din konto."
 
 
 # --- notifications --------------------------------------------------------------------------------
